@@ -1,0 +1,27 @@
+# Example job: several takes from one setup. Run with:
+#   .\scripts\uv.ps1 run steno batch examples/jobs/blood_spatter.yaml --scripts-only   (review)
+#   .\scripts\uv.ps1 run steno batch examples/jobs/blood_spatter.yaml                  (render)
+# Never put API keys in job files; use `steno keys set ...` (see `steno keys help`).
+name: blood-spatter
+idea: >
+  A criminal trial for an aggravated assault in an apartment stairwell. A forensic
+  bloodstain-pattern analyst testifies about blood spatter, cast-off patterns, and the
+  position of the people involved.
+guidance: Keep the analyst precise and a little pedantic; include one spelled name.
+include:
+  - term: blood spatter
+    min: 3
+  - term: confabulate        # any form counts: confabulated, confabulation, ...
+  - trajectory
+exclude:
+  - murder
+engine: qwen3tts
+voices: {}                   # e.g. {A: irish_f} to give the witness an Irish accent
+llm:
+  provider: ollama           # local; or anthropic / openai with a key
+  model: gemma4:26b
+variants:
+  - {category: qa, minutes: 10, wpm: 200, speakers: 4}
+  - {category: qa, minutes: 5, wpm: 225}
+  - {category: jury_charge, minutes: 3, wpm: 200}
+  - {category: literary, minutes: 3, wpm: 180}

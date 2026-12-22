@@ -1,0 +1,27 @@
+# Original fictional deposition excerpt (written for this project). One utterance per line.
+Q. Please state your full name for the record.
+A. My name is Dolores Ann Whitfield, W-H-I-T-F-I-E-L-D.
+Q. And where do you currently reside?
+A. I live at 418 Maple Ridge Road in Saratoga Springs, New York.
+Q. How long have you lived at that address?
+A. Since about June of 2009, so a little over fifteen years now.
+Q. Directing your attention to the evening of March 4th, 2023, do you recall where you were at approximately 9:30 p.m.?
+A. Yes. I was driving home from my sister's house on Route 50.
+Q. Was anyone else in the vehicle with you?
+A. No, I was alone.
+Q. What was the weather like that evening?
+A. It had been raining most of the day, and the road was wet, but it wasn't foggy.
+Q. At some point did you observe the intersection with Henderson Avenue?
+A. I did. I was stopped at the red light in the left-hand lane.
+Q. Tell us what happened next.
+A. The light turned green, and before I could pull forward, a gray pickup truck came through from my right side without slowing down.
+Q. Did you see the color of the traffic signal facing the pickup truck?
+A. Not directly, but my light was green, so I assumed his was red.
+Q. How fast would you estimate the truck was traveling?
+A. I'm not an expert, but I would say at least forty-five miles an hour, maybe faster.
+Q. Did the pickup truck strike any other vehicle?
+A. Yes, it hit a blue sedan that was crossing from the opposite direction.
+Q. What did you do after the collision?
+A. I put my hazards on, pulled over to the shoulder, and called 911 on my cell phone.
+Q. Do you remember approximately how long you were on the phone with the dispatcher?
+A. Maybe four or five minutes. She asked me to stay on the line until the first officer arrived.

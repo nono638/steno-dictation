@@ -1,0 +1,15 @@
+{
+  "id": "indian_m",
+  "name": "Indian English witness (M)",
+  "gender": "male",
+  "accent": "Indian English",
+  "role": "witness",
+  "description": "A man in his forties, a witness testifying in court. Clear, natural delivery. Speaks English with an Indian accent.",
+  "ref_text": "I was standing near the corner of Fifth and Main when I heard the first shot. I turned around and saw a man running toward the parking garage.",
+  "file": "ref.flac",
+  "origin": "Qwen3-TTS-12Hz-1.7B-VoiceDesign (synthetic; no real person)",
+  "reviewed": false,
+  "natural_wpm": {
+    "qwen3tts": 208.8
+  }
+}

@@ -1,0 +1,22 @@
+# Example job: practice material inspired by source material (spec §12).
+# Sources can be URLs (fetched by the app, so local LLMs work too), files, or pasted text.
+# Preview what will be extracted first:   .\scripts\uv.ps1 run steno source <url-or-file>
+# Then:  .\scripts\uv.ps1 run steno batch examples/jobs/from_source.yaml --scripts-only
+name: gettysburg-material
+idea: >
+  Courtroom testimony in which a historian testifies as an expert witness about this
+  speech, its drafting, and how it was received.
+sources:
+  - https://en.wikipedia.org/wiki/Gettysburg_Address
+  - src/steno_dictation/bench/passages/literary_gettysburg.txt
+  # - {text: "Paste any article or speech text here..."}
+source_mode: inspired        # or reimagine: retell the source closely in the new form
+keep_names: true             # historical public figures; default false = fictional names
+include:
+  - oratory
+llm:
+  provider: ollama
+variants:
+  - {category: qa, minutes: 5, wpm: 225, speakers: 3}
+  - {category: literary, minutes: 3, wpm: 180}
+  - {category: jury_charge, minutes: 2, wpm: 200}

@@ -1,0 +1,15 @@
+{
+  "id": "judge",
+  "name": "Judge (M, 60s)",
+  "gender": "male",
+  "accent": "General American",
+  "role": "judge",
+  "description": "An American man in his sixties, a judge. Deep, calm, authoritative voice, deliberate and formal, General American accent. Speaks quickly, at a brisk, rapid pace with short pauses.",
+  "ref_text": "Before we begin, I want to make sure the record is clear. I reviewed the report on the morning of the hearing, and I spoke with both officers about what they saw that night.",
+  "file": "ref.flac",
+  "origin": "Qwen3-TTS-12Hz-1.7B-VoiceDesign (synthetic; no real person)",
+  "reviewed": true,
+  "natural_wpm": {
+    "qwen3tts": 219.6
+  }
+}

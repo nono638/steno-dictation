@@ -1,0 +1,15 @@
+{
+  "id": "southern_m",
+  "name": "Southern American (Texas) witness (M)",
+  "gender": "male",
+  "accent": "Southern American (Texas)",
+  "role": "witness",
+  "description": "A man in his forties, a witness testifying in court. Clear, natural delivery. Speaks with a Southern American accent from Texas.",
+  "ref_text": "I was standing near the corner of Fifth and Main when I heard the first shot. I turned around and saw a man running toward the parking garage.",
+  "file": "ref.flac",
+  "origin": "Qwen3-TTS-12Hz-1.7B-VoiceDesign (synthetic; no real person)",
+  "reviewed": false,
+  "natural_wpm": {
+    "qwen3tts": 191.0
+  }
+}

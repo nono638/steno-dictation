@@ -1,0 +1,499 @@
+"""Shared GUI state: the job being edited, the run service, and the run lock.
+
+Panes never talk to each other; they read and write ``AppState`` and react to its signals.
+That keeps panes independent, so new ones (or second copies of one) can be added freely.
+
+The job is held as a plain dict shaped like the job YAML (not as a parsed ``Job``), so what the
+user typed round-trips unchanged, e.g. a variant naming a draft *set* stays one entry.
+``parse_job`` stays the single source of truth for validation.
+"""
+
+import copy
+import datetime
+import re
+import time
+from pathlib import Path
+
+import yaml
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+
+from steno_dictation import layout
+from steno_dictation._paths import OUTPUT_DIR
+from steno_dictation.service import JobService, RunBusy, RunEvent, RunInfo
+
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def safe_job_name(text: str) -> str:
+    """Any name people type, as a job (folder) name: "Fire drill #2" -> "Fire-drill-2"
+    (2026-11-01: no rules to learn; the name is made safe behind the scenes)."""
+    name = re.sub(r"\s+", "-", text.strip())
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "-", name)
+    name = re.sub(r"-{2,}", "-", name).strip("-.")[:60].rstrip("-.")
+    return name if name and NAME_RE.fullmatch(name) else ""
+
+
+def fresh_name(today: datetime.date | None = None) -> str:
+    """A job name whose output folder doesn't exist yet (``job-2026-10-22``, then ``-2``, ...),
+    so a new job never shows the scripts and takes of an earlier one."""
+    return unused_name(f"job-{(today or datetime.date.today()).isoformat()}")
+
+
+def unused_name(base: str) -> str:
+    """``base``, else ``base-2``, ``base-3``...: the first whose output folder doesn't exist, so
+    a job never takes over another job's folder (its job.yaml, scripts, and recordings)."""
+    jobs = OUTPUT_DIR / "jobs"
+    return next(n for n in (base, *(f"{base}-{i}" for i in range(2, 10_000)))
+                if not (jobs / n).exists())  # fmt: skip
+
+
+def job_folder_name(path: Path) -> str | None:
+    """The folder name if ``path`` is a job folder's own file (``outputs/jobs/<name>/job.yaml``)."""
+    p = Path(path)
+    try:
+        inside = p.name == layout.JOB_FILE and p.resolve().parent.parent == (
+            OUTPUT_DIR / "jobs").resolve()  # fmt: skip
+    except OSError:
+        return None
+    return p.parent.name if inside else None
+
+
+def new_job_data(name: str = "my-job") -> dict:
+    return {
+        "name": name,
+        "idea": "",
+        "guidance": "",
+        "include": [],
+        "exclude": [],
+        "sources": [],
+        "engine": "qwen3tts",
+        "llm": {"provider": "ollama"},
+        "drafts": [
+            {"name": "qa", "category": "qa", "minutes": 5, "wpm": 225, "speakers": 3, "count": 3}
+        ],  # fmt: skip
+        "variants": [{"draft": "qa", "wpm_locked": True}],  # at the script's speed
+    }
+
+
+FRIENDLY = (  # job-file validation messages -> what to do, and where (first match wins)
+    (re.compile(r"variants\[(\d+)\]: no draft named '([^']*)'"),
+     lambda m: f"Recording {int(m[1]) + 1} in Pick voices & speed uses “{m[2]}”, which isn't a "
+               "script set or script (anymore). Pick its script again there."),
+    (re.compile(r"drafts need the job's 'idea' or 'sources'"),
+     lambda m: "Say what the scripts are about in step 1, Pick a topic (or add source material)."),
+    (re.compile(r"variants\[(\d+)\]: needs a 'script' file or a 'draft'"),
+     lambda m: f"Recording {int(m[1]) + 1} in Pick voices & speed has no script: pick one for "
+               "it, or say what it's about in step 1, Pick a topic."),
+    (re.compile(r"add at least one entry under 'variants'"),
+     lambda m: "Add scripts to write (step 2, Write script) or a recording (step 4, Pick "
+               "voices & speed)."),
+    (re.compile(r"two drafts have the same name"),
+     lambda m: "Two sets of scripts have the same name: give each its own name (step 2, "
+               "Write script, under More options)."),
+    (re.compile(r"drafts\[(\d+)\]: give it a 'name'"),
+     lambda m: f"Set {int(m[1]) + 1} in step 2, Write script, needs a name (More "
+               "options shows it)."),
+    (re.compile(r"drafts\[(\d+)\]: (\d+) temperatures for count (\d+)"),
+     lambda m: f"Set {int(m[1]) + 1} in step 2, Write script: {m[2]} variety values "
+               f"for {m[3]} scripts. Give one per script, or leave Variety on auto."),
+)  # fmt: skip
+
+
+def friendly(message: str) -> str:
+    for pattern, text in FRIENDLY:
+        m = pattern.search(message)
+        if m:
+            return text(m)
+    return message
+
+
+class AppState(QObject):
+    job_changed = Signal(str)  # who changed it (a pane's object name), so it can skip the echo
+    job_reset = Signal()  # a new or opened job replaced the whole job: start every page over
+    path_changed = Signal()
+    dirty_changed = Signal(bool)
+    validation_changed = Signal(str)  # "" when the job is valid
+    run_event = Signal(object)  # RunEvent, delivered on the GUI thread
+    run_changed = Signal(object)  # RunInfo, whenever the run's state may have changed
+    locked_changed = Signal(bool)  # True while a run is active: job editing is off
+    scripts_changed = Signal()  # script files in the output folder appeared or changed
+    help_requested = Signal(str)  # a help topic id
+    navigate = Signal(str)  # a page id: any part of the app can send the user to a page
+    settings_changed = Signal()  # app-level settings (e.g. commercial use) changed
+    undo_changed = Signal()  # what Undo / Redo would do changed
+    _from_reader = Signal(object)  # internal: service thread -> GUI thread
+
+    def __init__(self, service: JobService | None = None, parent=None):
+        super().__init__(parent)
+        self.service = service or JobService()
+        self.job: dict = new_job_data(fresh_name())
+        # Review shows this session's scripts: written since the app started, or
+        # opened from an earlier session (``open_script``). Older ones stay on disk.
+        self.session_start = time.time()
+        self.opened_scripts: list[Path] = []
+        self.path: Path | None = None
+        self.dirty = False
+        self.error = ""
+        self.locked = False
+        # Service listeners run on its reader thread. A queued connection hands each event to
+        # the GUI thread, the only thread allowed to touch widgets.
+        self._from_reader.connect(self._on_service_event, Qt.ConnectionType.QueuedConnection)
+        self._unsubscribe = self.service.subscribe(self._from_reader.emit)
+        from steno_dictation.gui.system_info import SystemInfo
+
+        self.system = SystemInfo(self)  # hardware, Ollama, keys; live readings
+        self.settings: dict = {}  # app-level choices (theme, commercial use), saved by the window
+        self.grade_request: Path | None = None  # a recording the Grade page should open
+        # Undo/redo of job edits: snapshots of the whole job (it's small). Rapid edits to the
+        # same field (typing) merge into one step.
+        self._undo: list[dict] = []
+        self._redo: list[dict] = []
+        self._last_edit: tuple = ((), 0.0)
+        self._validate_timer = QTimer(self, singleShot=True, interval=250)
+        self._validate_timer.timeout.connect(self.validate)
+        self.validate()
+
+    # --- the job --------------------------------------------------------------------------
+    def get(self, *path, default=None):
+        node = self.job
+        for key in path:
+            if isinstance(node, dict):
+                node = node.get(key, default)
+            elif isinstance(node, list) and isinstance(key, int) and key < len(node):
+                node = node[key]
+            else:
+                return default
+        return node
+
+    def set(self, path: tuple, value, source: str = "") -> None:
+        """Set a value (None removes the key, so the job's default applies)."""
+        if self.locked:
+            return  # belt and braces: editors are disabled while a run is active
+        self._remember(path)
+        node = self.job
+        for key in path[:-1]:
+            node = node.setdefault(key, {}) if isinstance(node, dict) else node[key]
+        if value is None and isinstance(node, dict):
+            node.pop(path[-1], None)
+        else:
+            node[path[-1]] = value
+        self._changed(source)
+
+    def replace_job(self, data: dict, source: str = "") -> None:
+        if self.locked:
+            return
+        self.job = copy.deepcopy(data)
+        self._changed(source)
+
+    UNDO_LIMIT = 200
+    MERGE_S = 1.5  # edits to one field this close together are one undo step
+
+    def _remember(self, path: tuple) -> None:
+        now = time.monotonic()
+        last_path, last_t = self._last_edit
+        if not (path == last_path and now - last_t < self.MERGE_S and self._undo):
+            self._undo.append(copy.deepcopy(self.job))
+            del self._undo[: -self.UNDO_LIMIT]
+        self._last_edit = (path, now)
+        if self._redo:
+            self._redo.clear()
+        self.undo_changed.emit()
+
+    def end_step(self) -> None:
+        """The next edit is an undo step of its own, even right after typing in the same
+        field (a button that replaces the whole field, such as Surprise me)."""
+        self._last_edit = ((), 0.0)
+
+    def can_undo(self) -> bool:
+        return bool(self._undo) and not self.locked
+
+    def can_redo(self) -> bool:
+        return bool(self._redo) and not self.locked
+
+    def undo(self) -> None:
+        if self.can_undo():
+            self._redo.append(copy.deepcopy(self.job))
+            self._restore(self._undo.pop())
+
+    def redo(self) -> None:
+        if self.can_redo():
+            self._undo.append(copy.deepcopy(self.job))
+            self._restore(self._redo.pop())
+
+    def _restore(self, data: dict) -> None:
+        self.job = data
+        self._last_edit = ((), 0.0)
+        self._changed("undo")  # "undo" is no page's source: every page refreshes
+        self.undo_changed.emit()
+
+    def clear_undo(self) -> None:
+        self._undo.clear()
+        self._redo.clear()
+        self.undo_changed.emit()
+
+    def _changed(self, source: str) -> None:
+        self._set_dirty(True)
+        self.job_changed.emit(source)
+        self._validate_timer.start()
+
+    def _set_dirty(self, dirty: bool) -> None:
+        if dirty != self.dirty:
+            self.dirty = dirty
+            self.dirty_changed.emit(dirty)
+
+    def app_choices(self) -> dict:
+        """Job options the app sets for every job: the pace check always runs (it's how a
+        recording is known to be at the right speed), videos get AI pictures unless Settings
+        turns them off, and recordings are made where step 5 says (``compute``)."""
+        return {
+            "asr": True,
+            "illustrate": bool(self.settings.get("illustrate", True)),
+            "auto_retry": bool(self.settings.get("auto_retry", True)),
+            "compute": self.compute(),
+        }
+
+    def compute(self) -> str:
+        """Where recordings are made: "local", or "runpod" when chosen in step 5 (or when this
+        copy has no graphics card libraries). It's this person's choice for every job, never a
+        job file's: opening someone else's file mustn't spend money."""
+        from steno_dictation.service import runpod
+        from steno_dictation.service.compute import runpod_only
+
+        chosen = self.settings.get("compute") == "runpod" and runpod.available()
+        return "runpod" if chosen or runpod_only() else "local"
+
+    def save_rental_choices(self) -> None:
+        """Give the run's own process the RunPod choices (``service.spend``)."""
+        from steno_dictation.service import runpod, spend
+
+        spend.save_choices(runpod.choices(self.settings.get("runpod")))
+
+    def job_yaml(self) -> str:
+        """The job as run and saved: its settings plus the app's (``app_choices``)."""
+        data = {**self.job, **self.app_choices()}
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+    def validate(self) -> str:
+        from steno_dictation.jobs import JobError, parse_job
+
+        name = str(self.job.get("name") or "")
+        try:
+            if not NAME_RE.fullmatch(name):
+                raise JobError(
+                    "job name: use letters, digits, - _ . (it names the output folder); "
+                    "rename the job with the pencil next to its name"
+                )
+            parse_job(self.job_yaml(), "job")
+            error = ""
+        except (JobError, yaml.YAMLError) as e:
+            error = friendly(str(e))
+        if error != self.error:
+            self.error = error
+            self.validation_changed.emit(error)
+        return error
+
+    def output_dir(self) -> Path:
+        return OUTPUT_DIR / "jobs" / str(self.job.get("name") or "job")
+
+    def request_grade(self, recording: Path) -> None:
+        """Open the Grade page with ``recording`` (a recording's folder) picked."""
+        self.grade_request = Path(recording)
+        self.navigate.emit("grade")
+
+    # --- scripts ----------------------------------------------------------------------------
+    def planned_scripts(self) -> list[tuple[str, Path]]:
+        """Every script the job asks for (drafts, then takes that write their own), by name
+        and where it is (or will be) on disk."""
+        from steno_dictation.jobs import JobError, parse_job
+
+        out_dir = self.output_dir()
+        try:
+            job = parse_job(self.job_yaml())
+        except (JobError, ValueError):
+            found = sorted(layout.scripts_dir(out_dir).glob(f"*/{layout.SCRIPT}"))
+            return [(p.parent.name, p) for p in found if self.script_status(p) == "session"]
+        from steno_dictation.jobs import script_source
+
+        items = [(n, layout.draft_dir(out_dir, n) / layout.SCRIPT) for n in job.draft_index()]
+        for v in job.variants:  # takes that write their own (an NCRA/actual pair shares one)
+            path = None if v.draft or v.script else script_source(job, v, out_dir)
+            if path is not None and path.parent.name == v.label():
+                items.append((v.label(), path))
+        return items
+
+    def script_status(self, path: Path) -> str:
+        """Is a script "session" (written or opened in this session), "earlier", or "missing"?"""
+        path = Path(path)
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return "missing"
+        if mtime >= self.session_start or path.resolve() in self._opened():
+            return "session"
+        return "earlier"
+
+    def _opened(self) -> "set[Path]":  # (the class defines set())
+        return {p.resolve() for p in self.opened_scripts}
+
+    def open_script(self, path: Path) -> None:
+        """Bring a script from an earlier session into this one: it shows in Review,
+        and (if it's one of this job's drafts) runs use it instead of writing a new one."""
+        path = Path(path)
+        if path.resolve() not in self._opened():
+            self.opened_scripts.append(path)
+        self.scripts_changed.emit()
+
+    def archive_earlier_drafts(self) -> list[Path]:
+        """Move this job's drafts from earlier sessions (not opened again) out of the way, so
+        a run writes new ones. Returns where they went."""
+        from steno_dictation.service.scripts import archive
+
+        old = [
+            p.parent
+            for _, p in self.planned_scripts()
+            if p.parent.parent.name == layout.SCRIPTS and self.script_status(p) == "earlier"
+        ]
+        moved = archive(old, self.output_dir())
+        if moved:
+            self.scripts_changed.emit()
+        return moved
+
+    # --- files ----------------------------------------------------------------------------
+    def new(self) -> None:
+        """A blank job with its own (empty) output folder: nothing from the last job shows."""
+        if self.locked:
+            return
+        self.replace_job(new_job_data(fresh_name()))
+        self.clear_undo()
+        self.opened_scripts = []
+        self.path = None
+        self._set_dirty(False)
+        self.job_reset.emit()
+        self.path_changed.emit()
+        self.scripts_changed.emit()
+
+    def open(self, path: Path, template: bool = False) -> None:
+        """Load a job file. Refuses files with credentials or that aren't job files; anything
+        else loads, even if invalid, so it can be fixed here (the problems show as usual).
+        ``template`` (an example): it isn't this job's file, so Save goes to the job folder."""
+        from steno_dictation.jobs import check_no_credentials
+
+        text = Path(path).read_text(encoding="utf-8-sig")
+        data = check_no_credentials(text, str(path))
+        if not isinstance(data, dict):
+            raise ValueError(f"{path} is not a job file (expected a mapping)")
+        folder = None if template else job_folder_name(Path(path))
+        if folder and data.get("name") != folder:
+            data["name"] = folder  # a copied job folder: it's this folder's job, not the original's
+        elif template and data.get("name"):
+            data["name"] = unused_name(str(data["name"]))  # an example opened again: a new job
+        self.replace_job(data)
+        self.clear_undo()
+        self.opened_scripts = []
+        self.path = None if template else Path(path)
+        if not template:
+            self.remember_recent(Path(path))
+        self._set_dirty(False)
+        self.job_reset.emit()
+        self.path_changed.emit()
+        self.scripts_changed.emit()
+
+    def save_target(self) -> Path:
+        """Where Save writes: the job's own folder (``outputs/jobs/<name>/job.yaml``, next to
+        its scripts and recordings; it follows a rename), unless the job was opened from or
+        saved as a file somewhere else."""
+        own = self.output_dir() / layout.JOB_FILE
+        if self.path is None:
+            return own
+        p = Path(self.path)
+        if p.name == layout.JOB_FILE and p.resolve().parent.parent == own.resolve().parent.parent:
+            return own  # another job folder's file: the job was renamed since
+        return p
+
+    def save(self, path: Path | None = None) -> Path:
+        path = Path(path) if path else self.save_target()
+        from steno_dictation.fileio import atomic_write_text
+
+        atomic_write_text(path, self.job_yaml())
+        self.path = path
+        self._set_dirty(False)
+        self.path_changed.emit()
+        self.remember_recent(path)
+        return path
+
+    RECENT_LIMIT = 8
+
+    def recent_jobs(self) -> list[Path]:
+        """Job files opened or saved lately, newest first, that still exist."""
+        return [Path(p) for p in self.settings.get("recent_jobs", []) if Path(p).is_file()]
+
+    def remember_recent(self, path: Path) -> None:
+        p = str(Path(path).resolve())
+        recent = [x for x in self.settings.get("recent_jobs", []) if x != p]
+        self.settings["recent_jobs"] = [p, *recent][: self.RECENT_LIMIT]
+
+    # --- runs -----------------------------------------------------------------------------
+    @property
+    def run(self) -> RunInfo:
+        return self.service.info
+
+    def preflight(self, scripts_only: bool, regenerate: bool = False):
+        """What would stop (or slow) a run now: ``service.preflight.check`` on this job.
+        Scripts will be written (so the writer must be there) when they're rewritten, or when
+        earlier-session drafts are about to be moved away (``archive_earlier_drafts``)."""
+        from steno_dictation.jobs import parse_job
+        from steno_dictation.service import preflight
+
+        job = parse_job(self.job_yaml(), "job")
+        if job.compute == "runpod":
+            self.save_rental_choices()
+        writes = regenerate or any(
+            p.parent.parent.name == layout.SCRIPTS and self.script_status(p) == "earlier"
+            for _, p in self.planned_scripts()
+        )
+        return preflight.check(job, self.output_dir(), scripts_only, hardware=self.system.hw,
+                               will_write=writes)  # fmt: skip
+
+    def start_run(self, scripts_only: bool, regenerate: bool = False,
+                  rerecord: bool = False) -> int:  # fmt: skip
+        """Raises JobError / RunBusy / OSError for the caller to show."""
+        if self.validate():
+            from steno_dictation.jobs import JobError
+
+            raise JobError(self.error)
+        if self.compute() == "runpod":
+            self.save_rental_choices()
+        # never reuse an earlier session's scripts silently (done under the run's locks)
+        run_id = self.service.start(self.job_yaml(), self.output_dir(), scripts_only, regenerate,
+                                    prepare=self.archive_earlier_drafts,
+                                    rerecord=rerecord)  # fmt: skip
+        self._refresh_lock()  # now, not when the queued "starting" event arrives
+        return run_id
+
+    def stop_run(self) -> bool:
+        return self.service.stop()
+
+    def shutdown(self, timeout: float = 30.0) -> None:
+        self._unsubscribe()
+        self.service.shutdown(timeout)
+
+    def _on_service_event(self, ev: RunEvent) -> None:
+        if ev.type == "script":
+            self.scripts_changed.emit()
+        self.run_event.emit(ev)
+        if ev.type == "state":
+            # Events from a finished run can arrive after a new one started, so the state
+            # always comes from the service's current snapshot, never from the event.
+            self._refresh_lock()
+            if not self.run.active:
+                self.scripts_changed.emit()
+
+    def _refresh_lock(self) -> None:
+        info = self.run
+        self.run_changed.emit(info)
+        if info.active != self.locked:
+            self.locked = info.active
+            self.locked_changed.emit(self.locked)
+
+
+__all__ = ["AppState", "RunBusy", "fresh_name", "job_folder_name", "new_job_data", "unused_name"]

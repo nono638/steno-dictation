@@ -1,0 +1,23 @@
+# Example: write several distinct scripts from one idea at different LLM temperatures,
+# read them, then render whichever ones you like as takes at any WPM.
+#   1. .\scripts\uv.ps1 run steno batch examples/jobs/drafts.yaml --scripts-only
+#      -> outputs/jobs/drafts-demo/scripts/index.md lists every draft (temperature, length,
+#         keyword check, opening lines); each is scripts/<name>/script.txt (editable).
+#   2. Edit `variants:` below to pick drafts, then run again without --scripts-only.
+# Lower temperature = safer, more conventional; higher = more varied, more surprising
+# (and more likely to drift off format). Scripts are AI-written: facts are not checked.
+name: drafts-demo
+idea: >
+  A deposition in a medical malpractice case. A surgical nurse describes the evening a
+  sponge count came up one short and what the surgical team did next.
+include:
+  - term: sponge
+    min: 3
+drafts:
+  - {name: qa, category: qa, minutes: 10, wpm: 200, speakers: 3, count: 5}
+  # temperatures default to an even spread from 0.6 to 1.2; or set them yourself:
+  - {name: lit, category: literary, minutes: 5, wpm: 180, temperatures: [0.7, 1.1]}
+variants:
+  - {draft: qa, wpm: 200}                      # every qa draft, full 10 minutes at 200
+  - {draft: qa-4, wpm: 225, minutes: 5}        # draft 4 trimmed to 5 minutes at 225
+  - {draft: lit-2, wpm: 180}

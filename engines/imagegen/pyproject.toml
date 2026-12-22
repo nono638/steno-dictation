@@ -1,0 +1,27 @@
+[project]
+name = "steno-engine-imagegen"
+version = "0.1.0"
+description = "Isolated image-generation worker env for steno-dictation video illustrations (Z-Image-Turbo, Apache 2.0)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "diffusers>=0.36",
+    "transformers>=4.57",
+    "accelerate>=1.10",
+    "safetensors",
+    "torch==2.11.0",
+    "pillow",
+]
+
+[tool.uv]
+package = false
+cache-dir = "../../.cache/uv"
+python-preference = "only-managed"
+python-downloads = "manual"
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

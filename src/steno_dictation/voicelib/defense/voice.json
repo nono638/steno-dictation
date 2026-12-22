@@ -1,0 +1,15 @@
+{
+  "id": "defense",
+  "name": "Defense attorney (F, 50s)",
+  "gender": "female",
+  "accent": "General American",
+  "role": "attorney",
+  "description": "An American woman in her fifties, a defense attorney. Brisk, articulate, firm and polished, General American accent. Speaks quickly, at a brisk, rapid pace with short pauses.",
+  "ref_text": "Before we begin, I want to make sure the record is clear. I reviewed the report on the morning of the hearing, and I spoke with both officers about what they saw that night.",
+  "file": "ref.flac",
+  "origin": "Qwen3-TTS-12Hz-1.7B-VoiceDesign (synthetic; no real person)",
+  "reviewed": true,
+  "natural_wpm": {
+    "qwen3tts": 206.2
+  }
+}

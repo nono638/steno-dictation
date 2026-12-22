@@ -1,0 +1,138 @@
+import pytest
+
+from steno_dictation.errors import UserError
+from steno_dictation.vocab import KeywordRule, check_keywords, expand, families
+
+
+def test_any_form_expands_to_the_same_family():
+    fam = expand("confabulated")
+    assert {"confabulate", "confabulates", "confabulating", "confabulation"} <= set(fam.forms)
+    assert set(expand("confabulation").forms) == set(fam.forms)
+
+
+def test_derivations_follow_senses_not_words():
+    forms = set(expand("objection").forms)
+    assert {"object", "objected", "objector", "objections"} <= forms
+    assert "objectify" not in forms  # "object" the noun (a thing) is a different sense
+
+
+def test_inflected_input_uses_dictionary_lemma():
+    assert {"run", "runs", "running"} <= set(expand("ran").forms)
+    assert "ranned" not in expand("ran").forms
+    assert "childrens" not in expand("children").forms
+
+
+def test_names_are_not_inflected():
+    assert expand("Brady").forms == ("brady",)
+
+
+def test_phrase_inflects_head_only():
+    fam = expand("blood spatter")
+    hits = fam.find("Blood spatters on the wall, the blood-spattered coat, and spatter alone.")
+    assert hits == ["Blood spatters", "blood-spattered"]
+
+
+def test_find_respects_word_boundaries_and_possessives():
+    fam = expand("perjury")
+    assert fam.find("Perjury's cost; perjured testimony; superjury") == ["Perjury's", "perjured"]
+
+
+def test_unchecked_forms_are_removed():
+    fam = expand("testify").without("testimonial", "testimonials")
+    assert "testimonial" not in fam.forms and "testimonial" in fam.removed
+    assert fam.find("a testimonial") == []
+
+
+def test_check_keywords_include_exclude():
+    text = "He confabulated twice. The confabulation was obvious. No objection."
+    report = check_keywords(
+        text,
+        [
+            KeywordRule("confabulate", min_count=2),
+            KeywordRule("perjury"),
+            KeywordRule("objects", exclude=True),
+        ],
+    )
+    assert report.counts["confabulate"] == 2
+    assert report.missing == [("perjury", 0, 1)]
+    assert report.forbidden == {"objects": ["objection"]}
+    assert not report.ok
+
+
+def test_derived_words_must_share_the_stem():
+    assert "dying" in expand("die").forms and "death" not in expand("die").forms
+    from steno_dictation.vocab.families import _shares_stem
+
+    for a, b, same in [("testify", "testimony", True), ("bat", "batter", True),
+                       ("batter", "batman", True), ("ab", "abc", False),
+                       ("conference", "conflagration", False),  # 4 letters of 10: too few
+                       ("persecute", "prosecute", False),
+                       ("prosecute", "persecute", False), ("cot", "cat", False)]:  # fmt: skip
+        assert _shares_stem(a, b) is same, (a, b)
+
+
+def test_an_unknown_inflected_word_falls_back_to_its_dictionary_base():
+    fam = expand("testifications")
+    assert fam.in_dictionary and "testify" in fam.lemmas and "testimony" in fam.forms
+
+
+def test_a_name_after_an_ordinary_word_is_matched_exactly():
+    fam = expand("officer Brady")
+    assert fam.prefix == ("officer",) and fam.forms == ("brady",) and not fam.in_dictionary
+
+
+def test_unchecked_forms_of_a_rule_do_not_count():
+    rule = KeywordRule("testify", removed_forms=("testimonial",))
+    assert check_keywords("a testimonial", [rule]).counts == {"testify": 0}
+    assert check_keywords("she testified", [rule]).summary() == "keywords OK: testify x1"
+
+
+def test_a_report_with_no_rules_says_so():
+    report = check_keywords("anything", [])
+    assert report.ok and report.summary() == "no keyword rules"
+
+
+def test_a_keyword_without_a_word_is_refused():
+    with pytest.raises(ValueError, match="no word in keyword"):
+        expand("42 -- !")
+
+
+def test_a_family_with_every_form_unchecked_finds_nothing():
+    fam = expand("testify")
+    assert fam.without(*fam.forms).find("She testified about her testimony.") == []
+
+
+@pytest.fixture
+def no_word_list(monkeypatch):
+    """The word list isn't on this computer yet: opening it fails until it's downloaded."""
+    import wn
+
+    opened, downloads = [], []
+
+    def open_list(name):
+        opened.append(name)
+        if not downloads:
+            raise wn.Error("no such lexicon")
+        return "the word list"
+
+    monkeypatch.setattr(wn, "Wordnet", open_list)
+    monkeypatch.setattr(wn, "download", lambda name, **kw: downloads.append(name))
+    return opened, downloads
+
+
+def test_the_word_list_is_downloaded_once_when_it_is_missing(no_word_list):
+    opened, downloads = no_word_list
+    assert families._wordnet() == "the word list"
+    assert downloads == [families.WORDNET] and opened == [families.WORDNET] * 2
+
+
+def test_a_word_list_that_cant_be_downloaded_is_a_plain_message(no_word_list, monkeypatch):
+    import wn
+
+    def offline(name, **kw):
+        raise OSError("getaddrinfo failed")
+
+    monkeypatch.setattr(wn, "download", offline)
+    with pytest.raises(UserError, match="couldn't be downloaded. Check the internet") as e:
+        families._wordnet()
+    assert "getaddrinfo" not in str(e.value)

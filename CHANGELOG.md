@@ -1,0 +1,451 @@
+# Changelog
+
+All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/).
+
+## Unreleased
+
+### Fixed
+- A plain Q. and A. script (no "BY MR. ...:" line) introduced its lawyer as "I'm Q, the
+  examining attorney." It says "I'm the examining attorney." now.
+- When the dictionary couldn't be read, the required and forbidden word boxes looked their
+  words up again and again in the background, logging a warning each time. They try again
+  when the words change now.
+- Check for updates read a test version such as 0.13.0-beta2 as 0.13.2. A test version now
+  comes before its release.
+- Rented GPUs: a job RunPod kept running past its time limit was taken off the list of open
+  jobs even when cancelling it didn't get through. It stays listed now, and closing the app or
+  the next start tries again (for up to a day).
+- Pillow, which videos need, is now a declared dependency (it used to come in through another
+  package).
+
+## 0.13.0 (2026-12-17)
+
+### Added
+- **Recordings on a rented GPU (RunPod)**, built but **not switched on yet**: the program it runs
+  on RunPod has to be published first, and until then the app says so in step 5 and before a run.
+  Step 5, Generate audio/video, gets **Where: On this computer / On a rented GPU**, with a
+  rough cost. The voices and the pace check run there; scripts are still written by Claude,
+  ChatGPT, or Gemma on this computer. What keeps it from costing more than it should: the app
+  asks before it rents, checks the monthly limit before every piece of work and gives the work no
+  more time than the money left pays for, keeps a record of what it spent (Rent a GPU, the run
+  bar, and the job's summary show it), keeps no GPU ready, and cancels its work when a run is
+  stopped or fails, or at the next start after a crash. A stopped run picks up where it was
+  without paying twice. `steno batch --compute runpod` does the same from the command line, and
+  needs a yes (`--yes`).
+- **Ready-made topics**: about 200 ideas, mostly funny, unusual cases (a llama at a wedding,
+  a slip in a cheese museum, a yo-yo patent) and a few classic exam topics, for Q&A, jury
+  charges, and literary readings. Topic and Quick start have **Surprise me** (a random one of
+  the job's type; Edit → Undo brings back what you had) and **Browse ideas…** (search, Fun or
+  Classic, type).
+
+### Changed
+- **A recording's speed follows its script**: on Pick voices & speed, a recording reads at the
+  speed its script was written for. **Unlock** sets another speed, with a warning when that
+  changes the length by more than 10%. Write script shows how many words the minutes and speed
+  you picked ask for.
+- **The steps say what you do there**: 1 Pick a topic, 2 Write script, 3 Review script,
+  4 Pick voices & speed, 5 Generate audio/video, 6 Play recordings, 7 Grade transcript,
+  8 Track progress (were Topic, Write, Review, Voices & speed, Make, Library, Grade,
+  Progress). Help, tips, and messages use the new names, and the sidebar is a little wider
+  so they fit.
+- **Rent a GPU has its own page**, at the top of the sidebar (was a card in Settings). It
+  says in plain words what renting from RunPod is, how long a dictation usually takes, that
+  it's paid from your own RunPod credit (with a button to RunPod's pricing page), what turns
+  itself off and what doesn't, then five numbered steps and the status at a glance. Settings,
+  Set up, and the RunPod-only notes point to it.
+
+## 0.12.0 (2026-11-22)
+
+### Added
+- **A place for API keys, made by Setup**: `%APPDATA%\steno-dictation\keys.env`, a starter
+  file with the steps written inside (never replaced, and left alone on uninstall).
+  Settings → Cloud script writers shows its full path and has **Open the keys folder**; Help
+  explains it. A key can go there with its name (`ANTHROPIC_API_KEY=...`) or on its own.
+
+## 0.11.0 (2026-11-22)
+
+### Fixed
+- **Claude script writing works again.** Requests sent a temperature (current Claude models
+  refuse it) and forced a tool reply (refused too). Claude now gets structured replies through
+  its JSON output format, extra room for its thinking, and a plain message when it declines a
+  topic.
+- **ChatGPT's default is GPT-6.1 Terra.** GPT-5 mini shuts down on 2026-12-11.
+- **Grading: a perfect transcript no longer loses points for how it was saved.**
+  - All capitals: "12TH" and "2ND" were read as two words, and a wrapped line starting with
+    "A" (the word) was taken for an answer.
+  - Numbers written either way: "five hundred thousand", "$2 million" / "two million
+    dollars", "twelve dollars and fifty cents", "three point five", "9 o'clock" / "9:00".
+  - CAT exports: line numbers on lines of their own, page numbers, realtime timecodes,
+    "No." at the end of a line before its number.
+  - Unicode written differently: "…", soft and non-breaking hyphens, accents typed as two
+    characters, ligatures, zero-width spaces.
+  - Word files: tables, tracked insertions (deletions left out), content controls, and
+    fields were left out; an empty Word file now says so.
+  - RTF files: hidden text and tracked deletions were read as words; table cells broke line
+    numbers.
+  - A text file with one stray Windows character no longer garbles every other one.
+- **Grading: scoring fixes.**
+  - Takes longer than about 6,000 words were matched a different way, which could pair a
+    repeated passage with the wrong copy and report thousands of false errors. Long takes now
+    use the same matching as short ones (about a second for an hour's take).
+  - A word dropped in one sentence or turn and added in another (dropped in the question,
+    added in the answer) is two errors, not one word out of order.
+  - "Alright" for "all right" is one error (joined), not two.
+  - Ordinal or cardinal in a date is excused on either side of the month ("the 14th of
+    October", "October the 14th").
+  - The score never shows 95.0% for an attempt that didn't pass: percentages round down.
+  - A dropped first word of a sentence is marked where that sentence starts, not before the
+    previous sentence's period.
+  - A student who stopped early is no longer told they may have picked the wrong answer key.
+
+## 0.10.0 (2026-11-22)
+
+### Fixed
+- **Setup now finds the graphics card.** 0.9.0 looked in the wrong Windows folder, said there
+  was no NVIDIA card, and locked the choice to RunPod. The choices are never locked now: if
+  Setup misses a card, you can still pick this computer.
+- The note about RunPod on Setup's first page was hidden; it shows now.
+- A silent install (/VERYSILENT) downloads only the app's libraries, not the optional parts.
+
+## 0.9.0 (2026-11-21)
+
+### Added
+- **Setup asks how you'll use the app**: on this computer (it shows your graphics card and
+  its memory), on rented cloud GPUs (RunPod) only, or both. RunPod only skips the graphics
+  card libraries, a much smaller download.
+- **Setup lists each download with its size, and you pick**: Ollama, the script writer
+  (Gemma 4 in four sizes, with the one that suits your graphics card marked), the voices, and
+  pictures. What you need is ticked; pictures aren't. Anything already on the computer is
+  skipped, and anything left out can be downloaded later from Set up.
+- **"Missing" notices** on Write and Voices & speed say what's not there yet, with a button
+  to get it and Learn more.
+- **Set up lets you pick the writer's size**, and a RunPod-only copy can add graphics card
+  support later.
+
+### Changed
+- **Writer suggestions follow our tests on real graphics cards**: Gemma 4 26B (compressed)
+  for 16 GB cards, E4B for 8 to 12 GB, the full 26B for 24 GB and up.
+
+## 0.8.0 (2026-11-21)
+
+### Added
+- **A warning when the writer doesn't fit in the graphics card.** If much of the writing
+  model has spilled into the computer's memory (so scripts are written slowly), the run says
+  so and suggests a smaller writer.
+
+## 0.7.0 (2026-11-17)
+
+### Added
+- **Rented cloud GPUs (RunPod)** in Settings: connect a RunPod account with a short
+  walkthrough, see your credit, and pick the GPU and a monthly limit, or press **Use sensible
+  defaults**. **Remove everything this app made on RunPod** cleans up. New Help topic. Writing
+  scripts and making recordings on the rented GPU come next.
+
+### Changed
+- **API keys are now kept in Windows Credential Manager**, encrypted by Windows for your
+  sign-in, instead of a plain text file. Keys saved by earlier versions move there by
+  themselves the first time they're used, and are erased from the old file.
+
+## 0.6.0 (2026-11-17)
+
+### Changed
+- **Q&A scripts keep question and answer in turn.** Two questions (or two answers) in a row
+  are joined into one, as in a real transcript, and a stray "Q." before the judge's or an
+  attorney's name is removed. The writer is also told the rule.
+- **Plainer words on every screen.** The app no longer expects you to know its technical
+  terms. A few examples: the Library says **On pace, within 3%** or **Off pace** instead of
+  Pass and Fail, and **⚠ check 1 spot** where a voice may have skipped words; a run that
+  fails says **Didn't finish**; drafts are called scripts; the readings at the bottom say
+  Processor, Memory, and Graphics card.
+- **"Learn more" links and "?" buttons.** The screens are shorter, and the explanation is one
+  click away: each link opens the part of Help that answers it (what Set up downloads, how
+  speed is counted, what the Library's checks mean, how the writer uses sources, how grading
+  works, and more). Hover text says the short version.
+- **The run bar says where it is**: *Step 2 of 3 · Recording the voices*, with the steps of
+  the run listed (Scripts › Voices › Pace check › Pictures › Videos) and the time left in
+  the step. Its buttons are now **Computer** and **Run log**, and the computer's readings
+  show only during a run.
+- **Pages put the common things first.** Voices & speed starts with **Recordings**, and the
+  voice engine is behind **More options**. Settings starts with Appearance, Sounds, and
+  Grading, and keeps cloud writers, this computer, and the job file under **Advanced**.
+  Set up has everything needed in one list, with only pictures under Optional.
+- **Friendlier names**: Topic's first card is **What it's about**; the writer list offers
+  **Automatic (the best writer on this computer)**; Random seed is **Repeat number (seed)**;
+  Licensing is **Commercial use**; Set up's rows are **Voice engine** and **Voice data**;
+  Kind is **Type**; the Library's buttons are **Pace report** and **Files**; Progress has
+  **Open marked-up copy**.
+- **Problems are easier to act on.** The problem window has a **Common fixes** button that
+  opens Troubleshooting, and **Technical details** for whoever is helping you. Messages
+  point you to Set up instead of asking you to type a command.
+- **The recording report and job summary are in plain words**: speed asked for, speed
+  reached, the pace check for every 30 seconds, how many of the words the app heard, and
+  the pauses.
+- **Help is rewritten to match.** Each topic answers its question in plain words first, with
+  a "For the curious" section underneath. Troubleshooting covers the graphics card and the
+  usual reasons a run doesn't finish; the Glossary explains how speed is counted and what
+  the Library's checks mean.
+
+### Added
+- **The app tries again by itself** when a step fails for a passing reason, so a brief
+  hiccup doesn't stop your recordings:
+  - a voice engine that stops or goes quiet is started again (up to 2 times);
+  - a line that comes out silent is recorded again, and a line cut short is recorded once
+    more and the better one kept;
+  - a garbled or far-too-short reply from the writer is asked for again;
+  - a web page used as source material is fetched up to 3 times;
+  - the MP3 and video steps and the speech check are tried once more;
+  - Set up's downloads carry on after a dropped connection (up to 4 tries).
+- **Fallbacks instead of failures**: a video whose pictures can't be made gets a title card;
+  if the MP3 can't be made the recording is kept and the next run makes it; if the speech
+  check can't run, the recording is kept and the run finishes with a note.
+- **Settings → Advanced → Try again automatically when a step fails (recommended)**, for
+  the rare case where someone helping you needs to see the first failure.
+- **Help → How the app works**, for the curious: the steps of a run, why the speed is exact,
+  what runs on this computer and what goes online, and why recordings need an NVIDIA
+  graphics card.
+
+## 0.5.0 (2026-11-11)
+
+### Fixed
+- **Report a problem no longer includes your words.** The zip said it left out your sources, but
+  it held each run's job settings, with your topic, notes, required words, and pasted source text.
+  Those are now hidden and only numbers and choices remain. Run logs no longer name your sources
+  or the case, and your Windows user name is replaced. A job's or a file's name, or a required
+  word, can still appear in a log or an error message, so the zip now says so and asks you to look
+  through it before sending.
+- **Report a problem finds the run that failed**, even after you've opened another job.
+- **Stopping a run during the speech check** can no longer leave a cut-off recording that later
+  runs reuse.
+- **Stopping a run while it describes the pictures' scenes** now frees the script writer's memory.
+- **A full disk or an unwritable log folder** no longer hides the real error or stops a recording.
+- **Set up** no longer stays stuck when antivirus or a missing file stops an install from starting.
+- **A cloud writer's "too many requests"** now gets a plain message.
+- **Run → Write scripts and Make recordings (F5, F6)** no longer stay grey after you fill in the
+  topic of a new job.
+- **Grade** saves a result under the recording you graded against, even if you pick another one
+  before pressing Save, and starts on this job's newest recording.
+- **Quick start** with a new topic writes a new script instead of reusing the last one, shows a
+  topic changed in step 1, and asks before replacing a job's own plans.
+- **A copied job folder, an example opened twice, or a rename to a taken name** can no longer
+  save over another job's settings.
+- **A value still being typed** (seed, Variety, a set's name, a word's count) is kept when you
+  save, close, or remove a row, and goes to the right row.
+- **Opening another job** asks about script edits that aren't saved, in Compare panels too;
+  a script that can't be saved says so, and the run doesn't start without it.
+- **Renaming a tag** keeps it on the result you're looking at.
+- **Step 1's warnings** no longer carry over to a new job.
+- **The Library** keeps playing through a refresh, and lets go of the audio when a run starts
+  (Windows wouldn't let the run replace a recording that was playing).
+- **"Make them again"** asks first and is unticked after the run starts; **Rewrite** stays
+  ticked if the run didn't start.
+- **Set up**: an install's Cancel works during a run.
+- **Progress**: export, tags, and Discard say what went wrong (a CSV open in Excel, say)
+  instead of the crash message.
+- **Saving files** waits out OneDrive, antivirus, or the search indexer holding a file for a
+  moment.
+- **Before a run**: a proxy network no longer counts as offline; Rewrite checks the script
+  writer is ready; a half-finished model download is still downloaded; an engine this version
+  doesn't include says so.
+- **Plain messages** instead of raw error text when a run can't start, when the computer
+  can't be checked, and when a key can't be saved.
+- **Report a problem** also hides the short form of your user folder (C:\Users\CHRIST~1).
+- **Two copies of the app** no longer open when the shortcut is clicked twice while it starts;
+  a job file handed to the open app opens even from another folder.
+- **"Make them again"** gives each remade recording a new voice seed, so a voice that skipped
+  words doesn't skip the same ones again. Ordinary runs still repeat exactly.
+- **One run per computer** now holds across Windows accounts too (a shared lab PC), so two
+  people can't run out of the graphics card's memory together.
+- **Script and source files named with a relative path** in a job file are found by the run.
+- **Web pages as source material work behind a school or office proxy**, still refusing
+  addresses on this computer or its network.
+- **Long recordings get their speech check quickly.** Matching what was heard to the answer key
+  took minutes and up to 2 GB of memory on an hour-long recording (and could skip the check);
+  now it takes seconds. The numbers for normal recordings are the same.
+- **A voice working on the processor** gets an hour, not 15 minutes, before a quiet stretch counts
+  as stuck: one batch of lines can take that long there.
+
+### Added
+- **If the app can't start**, it now says so and saves the details, instead of doing nothing.
+- **A frozen window leaves a record**, and the log says when the last session didn't close normally.
+- **Words a voice skipped are flagged.** When the speech check doesn't hear 3 or more answer-key
+  words in a row, the run warns you with the line and the time to listen at, the Library shows
+  "⚠ gap" beside Clarity, and the recording's report lists the words. It's only a warning: the
+  pace check alone decides Pass or Fail.
+
+### Changed
+- **Your jobs and recordings are no longer saved in Documents**, which OneDrive often syncs:
+  recordings filled people's cloud storage, and long OneDrive folder names could make file
+  paths too long for Windows. New installs save them in *Steno Dictation Generator* in your
+  user folder (for example C:\Users\Ann\Steno Dictation Generator). If you already have jobs in
+  Documents, the app keeps using them there until you move them: Settings → *Where jobs are
+  saved* → **Move my jobs** copies everything, checks the copy, and only then deletes the old
+  folder (not during a run, and you can cancel). You can also choose another folder there.
+  Uninstalling keeps your jobs wherever they are.
+- **Recording file names get shorter when the folder's path is long**, so they always fit
+  Windows' 260-character limit. Names in an ordinary folder don't change.
+- **Logs**: an MP3 failure keeps ffmpeg's message; the log no longer loses lines when another
+  program has it open; a retried install no longer erases the failed attempt's details; problem
+  reports give free disk space, the Ollama version, and the time zone.
+- **Recordings need an NVIDIA graphics card.** Without one, the app now says so before a run
+  instead of starting a very slow one. Grading, Progress, and writing scripts still work.
+- **English only**, now said in the README and the install guide.
+
+## 0.4.0 (2026-11-04)
+
+### Added
+- **Logs clear themselves**: anything in the logs older than 120 days is removed when the app
+  starts. Scripts, recordings, and grades are never touched.
+- **`steno` commands keep a log** (`cli.log`): what ran, on what hardware, and any error, even if
+  the terminal is gone.
+
+### Changed
+- **Better logs for troubleshooting**: each run's log now starts with the graphics card, its
+  driver, and the free memory, and shows each step, how many lines were recorded at a time, and
+  any retry. The voice engines' logs have the date and time on every line.
+
+### Fixed
+- **A hard crash now leaves a record**: a crash inside a library or the graphics driver used to
+  leave nothing in the logs. It now records where it happened, and exit codes are written in words.
+- **Some errors never reached any log** in the installed app: failed autosaves, unreadable grades,
+  a model Ollama wouldn't unload, and Qt's own warnings.
+- **API keys are masked in every log line**, including in the text of an unexpected error.
+
+## 0.3.0 (2026-11-03)
+
+### Added
+- **Set up** shows your graphics card, its driver, its memory (free now and suggested), and what
+  that means right now for the voices and pictures, with a link to the NVIDIA driver page.
+
+### Changed
+- **Video pictures work on far smaller graphics cards**: about 3 GB of graphics memory instead
+  of 13, taking about the same time and at the same size. They look slightly different from
+  before.
+- **Voices fit more graphics cards**: the number of lines recorded at a time now depends on how
+  much graphics memory is free. On cards with less memory, recordings take longer to make, but
+  they still play at the speed you choose.
+- **Plainer graphics card messages**: running out of memory now gives advice for the step that
+  ran out, and a card the app can't use says so.
+
+### Fixed
+- **Running out of graphics memory while recording** no longer ends the run: the voice engine
+  retries the same lines with fewer at a time.
+- **Pictures can't stop a run or lose the videos**: if pictures can't be drawn, those videos use
+  a title card. Pictures are no longer drawn on the processor.
+- **Cards the voice engine can't use** (older than GeForce RTX 20 / GTX 16, or under about 5 GB
+  of memory) are no longer recommended; the run stops at the start and says why.
+
+## 0.2.1 (2026-11-03)
+
+### Added
+- **YouTube text**: every recording gets a title, description, and tags for posting its video
+  (speed, kind, topic, case, speakers, length, how the pace was checked, and that the voices
+  are AI). Library → **YouTube…** shows them with Copy buttons and opens YouTube Studio's
+  upload page; they're also saved next to the video as "… youtube.txt". Nothing signs in to
+  YouTube.
+
+### Changed
+- **More options** replaces Advanced mode. Instead of one switch in the View menu that
+  changed three pages, each section has its own *More options*, right where its expert
+  settings appear: on Write's *Scripts to write* (the writer's Options… and Instructions…, a
+  set's name and variety) and on Voices & speed's *Recordings* (a recording's own voice
+  engine, name, and script file). Each remembers whether it's open; if Advanced mode was on,
+  they start open. The job file card in Settings always shows.
+- **Installer**: the download page shows how far it has got ("1.4 of 3.5 GB (40%), about
+  8 min left"), and "Almost done" while it sets up what it downloaded. A download continued
+  after a Stop starts where it left off.
+- **Installer**: the desktop shortcut is ticked by default.
+
+### Fixed
+- **Set up**: cancelling the voice engine, voice model, or pictures install no longer shows
+  it as installed. Only an install that finished counts; the button stays so you can finish
+  it, and runs won't start with a half-installed engine.
+
+## 0.2.0 (2026-11-03)
+
+### Added
+- **Set up** page: checks the computer and installs what's missing (script writer, voice
+  engine, voices, video pictures), one click each.
+- **Quick start**: one recording in one step.
+- Eight steps: Topic, Write, Review, Voices & speed, Make, Library, Grade, Progress.
+- **Grade**: paste or open the transcript from your CAT software (text, RTF, Word, PDF) and
+  see every error marked, counted the way certification exams count them, with options
+  (words only, ignore capitals or punctuation, contractions and numbers either way, Q/A).
+  `steno grade` does the same from the command line.
+- **Progress**: saved grades on an accuracy-over-time chart, by speed, kind, and tag. Tag
+  results (Serious, Not serious, or your own tags), edit them, discard them (kept, not
+  counted), delete them (asks first), and export them to a spreadsheet. Optionally, the app
+  asks how you're feeling (1 to 10) when you save one.
+- **Simple and Advanced modes**: expert settings are hidden until you want them.
+- **Library**: every recording from every job, with search.
+- Recordings are saved as soon as they're made; a stopped or failed run picks up where it left
+  off. *Make them again* forces fresh ones.
+- Plain-English error messages with *Copy details* and **Report a problem** (a zip of the logs,
+  keys hidden).
+- Checks before a run: Ollama, engines, disk space, and downloads while offline.
+- Undo and redo, recent jobs, automatic saving, a notification when a long run finishes.
+- Paste API keys in Settings. Drop files on Topic to use them as sources.
+- Help: getting started, a guide for teachers and students, troubleshooting, a glossary, and
+  search.
+- Media files named by speed, kind, voices, and topic, in one folder per job.
+- Voices match each speaker's gender.
+- A timer while the app works.
+- Better logs for troubleshooting: the app log records when runs start, stop, and end, every
+  problem the app shows (so closing the window doesn't lose it), and Set up's installs, whose
+  full output goes to `setup.log`. Run logs give the time on every line and open with the
+  app's version and the computer's.
+- Setup says before installing how much it downloads (about 3 GB during setup; voices, the
+  script writer, and pictures later, only when you click), counts the space in its disk
+  check, and its download has a **Stop download** button. Run Setup again to finish.
+- Setup installs the Microsoft Visual C++ Runtime when a computer lacks it (fresh Windows
+  installs do, and the voice and speech libraries need it): downloaded from Microsoft, checked
+  to be signed by Microsoft, with one Windows permission prompt. It then checks that the
+  libraries load, and says what to do if they don't, instead of the app failing to start.
+- Setup offers to turn on Windows' long paths when the user folder's path is long, writes a log
+  (`Setup Log … .txt` in `%TEMP%`), supports unattended installs (`/VERYSILENT
+  /SUPPRESSMSGBOXES`), and its files show the version in their properties. Each installer
+  comes with a `.sha256` checksum file.
+- Installing ignores your own uv and Python settings (`UV_…`, `PYTHONPATH`), trusts Windows'
+  certificates (so antivirus or a company proxy that inspects HTTPS doesn't break downloads),
+  and precompiles the app so its first start is faster.
+- Versions: `scripts\bump-version.ps1` (minor by default) updates the version and this file.
+
+### Fixed
+- Your OpenAI key is only ever sent to OpenAI, never to another server address in a job file.
+- A web page that redirects to a computer on your own network is refused before it's visited.
+- Text in a source can't break out of the source section of the writer's instructions.
+- A keys file saved as "Unicode" in Notepad works.
+- Grading: "nineteen oh five" matches 1905, and an added question mark is described correctly.
+- Grading: "A. No." ends the answer (it isn't the abbreviation "No."); "twenty-one" is no longer
+  taken for 2001; "never the less" for "nevertheless" and numbers said in five or more words
+  ("one thousand five hundred dollars") count as one error, not several; a word moved up to 15
+  words in either direction is a transposition.
+- A job file with a setting left empty uses its default, and a setting of the wrong kind
+  ("wpm: fast") gets a plain message instead of a crash.
+- Requiring "blood spatter" while avoiding "spatter" is flagged as a conflict, and a word to
+  include that shares a family with a word to avoid ("testify", "testimony") stops a run
+  before anything is written (it used to write the scripts, then refuse to record them).
+- A clerk, interpreter, or bailiff in a script introduces themselves by their role, not as
+  counsel.
+- A speed too fast for a script's pauses, or a script with no lines, gets a plain message.
+- Set up: installing the voices while the script writer downloads no longer mixes up the two
+  rows.
+- Earlier scripts that can't be deleted (a file open elsewhere) are no longer reported as
+  deleted.
+- The app starts faster: its clean-up of leftover temporary files no longer searches the
+  downloaded models.
+- Hover text on "Saved in" links no longer shows `<br><br>`; Progress says "1 error"; the script
+  viewer says "Pick a script on the left." when none is open.
+- `steno llm` compares the model's size with free graphics memory in the same units.
+
+### Changed
+- The app is called **Steno Dictation Generator**.
+- The script writer leaves graphics memory 1 minute after its last use (it was 10), so if the
+  app closes unexpectedly mid-run, the memory comes back soon.
+- A required word appears 3 times by default (it was once), up to 5; the Topic page warns when
+  a script is too short for all the required words to sound natural. Scripts with required
+  words stay closer to the length you asked for.
+- Licensed under the Apache License 2.0.
+- The installed app keeps its data in `%LOCALAPPDATA%\Steno Dictation Generator` and jobs in
+  `Documents\Steno Dictation Generator`.
+- The word counter no longer uses espeak-ng; clock times ("3:15") are counted as spoken.
+- Kokoro and OmniVoice are development-only engines.

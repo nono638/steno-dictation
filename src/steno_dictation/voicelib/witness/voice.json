@@ -1,0 +1,15 @@
+{
+  "id": "witness",
+  "name": "Witness (F, 30s)",
+  "gender": "female",
+  "accent": "General American",
+  "role": "witness",
+  "description": "An American woman in her thirties answering questions as a witness in court. Natural and conversational, sincere, clear, General American accent. Speaks quickly, at a brisk, rapid pace with short pauses.",
+  "ref_text": "Before we begin, I want to make sure the record is clear. I reviewed the report on the morning of the hearing, and I spoke with both officers about what they saw that night.",
+  "file": "ref.flac",
+  "origin": "Qwen3-TTS-12Hz-1.7B-VoiceDesign (synthetic; no real person)",
+  "reviewed": true,
+  "natural_wpm": {
+    "qwen3tts": 216.3
+  }
+}

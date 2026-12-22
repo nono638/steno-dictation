@@ -1,0 +1,36 @@
+[project]
+name = "steno-engine-runpod"
+version = "0.1.0"
+description = "The program that runs on a rented RunPod GPU: Qwen3-TTS voices and the Whisper pace check"
+requires-python = ">=3.12,<3.13"
+# Linux only, inside the container image (Dockerfile). Keep qwen-tts and torch the same as
+# engines/qwen3tts: handler.py runs that engine's worker.py unchanged.
+dependencies = [
+    "runpod>=2.5.0",
+    "qwen-tts==0.1.1",
+    "torch==2.11.0",
+    "torchaudio==2.11.0",
+    "faster-whisper>=1.2.1",
+    "silero-vad",
+    "numpy",
+    "soundfile",
+    "soxr",
+    "pyloudnorm",
+    "python-stretch>=0.3.1",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# PyAV bundles FFmpeg with GPL x264/x265; it's never used (asr/whisper.py passes arrays), and
+# the published image follows the same licence rules as a release.
+override-dependencies = ["av; sys_platform == 'never'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

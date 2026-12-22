@@ -1,0 +1,36 @@
+# Original fictional suppression-hearing excerpt (written for this project): four voices,
+# like the California CSR test (judge, two attorneys, witness).
+THE COURT: We're back on the record in People versus Marcus Delgado, case number 23-CR-0417. Counsel, please state your appearances.
+MR. HARRIS: Good morning, Your Honor. Daniel Harris for the People.
+MS. OKAFOR: Good morning. Adaeze Okafor for Mr. Delgado, who is present in custody.
+THE COURT: Thank you. Mr. Harris, you may call your next witness.
+MR. HARRIS: The People call Officer Brian Kessler.
+BY MR. HARRIS:
+Q. Officer Kessler, how are you employed?
+A. I'm a patrol officer with the Fresno Police Department. I've been with the department for about eleven years.
+Q. Were you on duty on the night of August 12th of last year?
+A. Yes, I was working the swing shift, from 3:00 p.m. until about 1:00 in the morning.
+Q. At approximately 10:45 that night, did you make a traffic stop?
+A. I did. I stopped a white Honda Accord on Blackstone Avenue near Shields.
+Q. Why did you stop that vehicle?
+A. The rear license plate light was out, and the car drifted across the lane line twice.
+MS. OKAFOR: Objection, Your Honor. Lack of foundation as to what he means by drifted.
+THE COURT: Overruled. You can explore that on cross. Go ahead, Officer.
+THE WITNESS: Both times the left tires went over the dashed white line for maybe a second or two.
+BY MR. HARRIS:
+Q. Who was driving the car?
+A. The defendant, Mr. Delgado. He was the only person in the vehicle.
+Q. What happened after you approached the driver's side window?
+A. I asked for his license and registration, and I noticed a strong odor of marijuana coming from inside the car.
+MR. HARRIS: Nothing further at this time, Your Honor.
+THE COURT: Cross-examination, Ms. Okafor?
+MS. OKAFOR: Thank you, Your Honor.
+BY MS. OKAFOR:
+Q. Officer, your patrol car has a dash camera, correct?
+A. Yes, it does.
+Q. And that camera was recording during this stop?
+A. It should have been. I later learned the footage from that shift was not saved.
+Q. So there is no video showing the car crossing the lane line?
+A. Not that I'm aware of, no.
+MS. OKAFOR: I have nothing further.
+THE COURT: All right. We'll take a ten-minute recess and resume at 11:15.

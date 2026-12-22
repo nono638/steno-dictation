@@ -1,0 +1,11 @@
+# Only what the Dockerfile copies is sent to the build.
+*
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!engines/_worker.py
+!engines/qwen3tts/worker.py
+!engines/runpod/handler.py
+!engines/runpod/pyproject.toml
+!engines/runpod/uv.lock
+!src/steno_dictation
+**/__pycache__

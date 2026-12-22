@@ -1,0 +1,22 @@
+{
+  "lines": [
+    ["Q", "What does this program do?"],
+    ["A", "It reads testimony aloud, so that court reporting students can practice writing it."],
+    ["Q", "How fast does it talk?"],
+    ["A", "As fast as you ask it to. You pick the speed, and it holds that speed."],
+    ["Q", "What does it read?"],
+    ["A", "Whatever you need to practice. Give it a topic, and an AI writes the testimony."],
+    ["Q", "Has anybody checked the facts?"],
+    ["A", "No. The cases are invented. Read the script before you record it."],
+    ["Q", "And afterwards?"],
+    ["A", "You get the answer key, and it can grade your transcript against that."],
+    ["Q", "What does it cost?"],
+    ["A", "Nothing. It is free."]
+  ],
+  "syllables": {
+    "program": 2, "testimony": 4, "aloud": 2, "reporting": 3, "students": 2, "practice": 2,
+    "writing": 2, "whatever": 3, "topic": 2, "ai": 2, "anybody": 4, "cases": 2, "invented": 3,
+    "before": 2, "record": 2, "afterwards": 3, "answer": 2, "transcript": 2, "against": 2,
+    "nothing": 2
+  }
+}

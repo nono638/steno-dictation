@@ -1,0 +1,15 @@
+{
+  "id": "mexican_f",
+  "name": "Mexican Spanish-accented witness (F)",
+  "gender": "female",
+  "accent": "Mexican Spanish-accented",
+  "role": "witness",
+  "description": "A woman in her forties, a witness testifying in court. Clear, natural delivery. A native Spanish speaker from Mexico, speaking English with a Mexican accent.",
+  "ref_text": "I was standing near the corner of Fifth and Main when I heard the first shot. I turned around and saw a man running toward the parking garage.",
+  "file": "ref.flac",
+  "origin": "Qwen3-TTS-12Hz-1.7B-VoiceDesign (synthetic; no real person)",
+  "reviewed": false,
+  "natural_wpm": {
+    "qwen3tts": 204.0
+  }
+}

@@ -1,0 +1,15 @@
+# What the website offers for download. The repository's name isn't here: it's REPO in
+# src/steno_dictation/service/updates.py, which the app's "Check for updates" uses too.
+#
+# Filled in after the installer is uploaded to a GitHub release (docs/publishing.md):
+#   .\scripts\uv.ps1 run python website/build.py --release installer\output\<the installer>.exe
+# Empty: the site says the download is coming soon.
+[release]
+version = ""
+sha256 = ""
+size_mb = 0
+
+# true once recordings can be made on a rented RunPod GPU: adds that Help page to the guide
+# and a line about it to the front page.
+[features]
+runpod = false

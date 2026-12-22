@@ -1,0 +1,147 @@
+[project]
+name = "steno-dictation"
+version = "0.13.0"
+description = "Court-reporting dictation practice recordings at an exact speed, with AI-written scripts."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Noah Collin" }]
+dependencies = [
+    # misaki: English G2P for NCRA syllable counts. Without its [en] extra on purpose: that
+    # extra pulls in espeak-ng (GPL-3.0) via espeakng-loader/phonemizer-fork; the counter
+    # runs misaki with no espeak fallback (wordcount/syllables.py). Kokoro needs espeak, so
+    # it's an optional group (below), installed in development but not in releases.
+    "misaki>=0.9.4",
+    "spacy>=3.8",
+    "num2words>=0.5.14",
+    # misaki needs this spaCy model; pinned here so it never pip-installs it at runtime
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+    # Audio processing (see spec §8)
+    "python-stretch>=0.3.1",
+    "soundfile",
+    "numpy",
+    "soxr",
+    "pyloudnorm",
+    "imageio-ffmpeg",
+    "wn>=1.1.1",
+    "lemminflect>=0.2.3",
+    "httpx>=0.28.1",
+    "pyyaml>=6.0.3",
+    "anthropic>=1.17.0",
+    "openai>=3.35.1",
+    "trafilatura>=2.3.1",
+    "pdfplumber>=0.11.10",
+    "python-docx>=1.2.0",
+    "striprtf>=0.0.33",
+    # not the "pyside6" meta-package: it adds WebEngine (Chromium) and Pdf, which the app
+    # doesn't use; Essentials + Addons (QtMultimedia for the player) are all it needs
+    "pyside6-essentials>=6.12.0",
+    "pyside6-addons>=6.12.0",
+    "nvidia-ml-py>=13.615.71",
+    "psutil>=7.2.2",
+    "qtawesome>=1.4.2",
+    "keyring>=25.7.0",
+    "pillow>=13.0.0",  # video.py: title cards and picture frames
+]
+
+[project.scripts]
+steno = "steno_dictation.cli:entry"
+
+[project.gui-scripts]
+steno-gui = "steno_dictation.launch:main"
+
+[dependency-groups]
+dev = [
+    "cosmic-ray>=8.7.0",
+    "coverage>=7.17.0",
+    "pytest",
+    "pytest-cov>=7.1.0",
+    "pytest-qt>=4.5.0",
+    "ruff",
+]
+# Running models on this computer's graphics card (2026-11-21, docs/installer-plan.md): Setup
+# installs this group unless the person chose "RunPod only", which needs none of it (most of
+# the 3.5 GB download). Import these lazily, inside functions, so the app starts without them.
+local-gpu = [
+    "torch>=2.14.1",
+    # ASR validation + VAD
+    "faster-whisper>=1.2.1",
+    "silero-vad",
+    # CUDA 12 runtime for ctranslate2 (faster-whisper GPU); torch ships its own CUDA 13.
+    # DLL dirs are registered by steno_dictation._cuda on import.
+    "nvidia-cublas-cu12>=12.9.2.10",
+    "nvidia-cudnn-cu12>=9,<10",
+]
+# Kokoro TTS: needs misaki[en], which bundles espeak-ng (GPL-3.0). Installed by default in a
+# development checkout (default-groups below); a release installs without it
+# (`uv sync --no-group kokoro`) so the distributed app has no GPL code in its process.
+kokoro = [
+    "kokoro>=0.9.4",
+    "misaki[en]>=0.9.4",
+]
+# Builds the public website (website/build.py). Pinned: GitHub installs this group by itself
+# (.github/workflows/website.yml).
+website = [
+    "markdown-it-py==4.2.0",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]  # pinned: installs build the project
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # for the en-core-web-sm wheel URL
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/steno_dictation"]
+
+[tool.uv]
+# Keep uv state inside this project folder. The Python install dir and model
+# caches can't be set here; scripts/project-env.ps1 sets them via env vars.
+cache-dir = ".cache/uv"
+python-preference = "only-managed"
+python-downloads = "manual"
+default-groups = ["dev", "kokoro", "local-gpu", "website"]
+# PyAV (required by faster-whisper) bundles FFmpeg with GPL x264/x265 and would load into the
+# app's process; the app never decodes files with it (asr/whisper.py stands in for it).
+override-dependencies = ["av; sys_platform == 'never'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.coverage.run]
+# .\scripts\uv.ps1 run pytest --cov --cov-context=test   (report: coverage report / html)
+source = ["steno_dictation"]
+branch = true
+patch = ["subprocess"]  # the job runner and engine workers run in child processes
+data_file = ".cache/coverage/coverage.sqlite"
+relative_files = true
+
+[tool.coverage.paths]
+source = ["src/steno_dictation", "steno_dictation"]  # child processes run from src/
+
+[tool.coverage.report]
+skip_empty = true
+exclude_also = ["if __name__ == .__main__.:", "if TYPE_CHECKING:"]
+
+[tool.coverage.html]
+directory = ".cache/coverage/html"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not gpu'"
+markers = ["gpu: needs CUDA + model downloads (run with: pytest -m gpu)"]

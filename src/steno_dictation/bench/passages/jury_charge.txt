@@ -1,0 +1,15 @@
+# Original generic jury charge on presumption of innocence and reasonable doubt
+# (written for this project, not copied from any jurisdiction's pattern instructions).
+Members of the jury, I will now instruct you on the principles of law that apply to this case.
+The defendant has pleaded not guilty to each of the charges in the indictment.
+Under our law, a defendant is presumed to be innocent, and that presumption remains with the defendant throughout the trial.
+The presumption of innocence is not overcome unless and until you are convinced, from all of the evidence, that the defendant is guilty beyond a reasonable doubt.
+The burden of proof rests entirely upon the prosecution, and that burden never shifts to the defendant.
+The defendant is not required to prove that he is innocent, to testify, or to present any evidence at all.
+If the defendant chose not to testify, you must not draw any inference against him from that decision, and you must not discuss it during your deliberations.
+A reasonable doubt is an honest doubt of the defendant's guilt for which a reason exists, based upon the nature and quality of the evidence.
+It is not a vague, speculative, or imaginary doubt, nor is it a doubt based on sympathy for the defendant or for any other person.
+Proof beyond a reasonable doubt does not mean proof beyond all possible doubt, because very little in human affairs can be proven with absolute certainty.
+It is proof that leaves you firmly convinced of the defendant's guilt.
+If, after fair and impartial consideration of all of the evidence, you are firmly convinced that the defendant is guilty of a charged crime, you must find him guilty of that crime.
+If, on the other hand, you have a reasonable doubt as to the defendant's guilt, you must give him the benefit of that doubt and find him not guilty.

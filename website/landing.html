@@ -1,0 +1,133 @@
+<main id="main">
+<section class="hero">
+<div class="pitch">
+<h1>Dictation practice at the exact speed you’re working on</h1>
+<p class="lede">A free Windows app for court reporting students and teachers. Give it a topic and a
+speed. It writes the testimony, reads it aloud with a voice for each speaker, and grades your
+transcript against the answer key.</p>
+{{download}}
+<p class="needs">Making recordings needs an NVIDIA graphics card and about 40 GB of disk space.
+<a href="#requirements">Check your computer first</a>.</p>
+</div>
+<div class="sheet">
+<ol class="numbers" aria-hidden="true">{{numbers}}</ol>
+<div class="testimony" id="testimony">
+{{transcript}}
+</div>
+<form class="pace" id="pace" hidden>
+<fieldset><legend>Words a minute</legend>{{speeds}}</fieldset>
+<button type="button" id="run">Show the pace</button>
+<output id="said">The words light up at the speed you pick, counting 1.4 syllables as a word.</output>
+</form>
+</div>
+</section>
+
+<section class="steps" aria-labelledby="how">
+<h2 id="how">From a topic to a graded transcript</h2>
+<ol>
+<li>
+<div><h3>Say what it’s about</h3>
+<p>A sentence is enough: <q>cross-examination of a fire investigator about a bakery fire</q>.
+Choose Q&amp;A testimony with two to four voices, a jury charge, or a literary passage. You can
+list words every script must use, or write from your own web page, PDF, or notes.</p>
+<p>Stuck? <strong>Surprise me</strong> picks from about 200 ready-made topics.</p></div>
+{{shot idea "The topic box, with a sentence about a bakery fire, and the Surprise me and Browse ideas buttons"}}
+</li>
+<li>
+<div><h3>Read the script first</h3>
+<p>An AI writes it, and nobody has checked its facts. You read it before anything is recorded and
+change what you like. What you save is what the voices read, and it becomes the answer key.</p></div>
+{{shot review "A Q and A script open for editing, under a notice that it is AI-written and its facts are not checked"}}
+</li>
+<li>
+<div><h3>Record it at your speeds</h3>
+<p>Make the same script at 180, 200, and 225 to step up gradually. You get an MP3, a video if you
+want one, and the answer key.</p></div>
+{{shot results "Three recordings of one script at 180, 200, and 225 words a minute, each marked On pace"}}
+</li>
+<li>
+<div><h3>Write it, then grade it</h3>
+<p>Open the transcript from your CAT software, or paste it. Every wrong, dropped, added, or
+misplaced word is marked, following the grading guides states use for certification exams.
+95% passes, unless you change it.</p></div>
+{{shot grade "A graded transcript: 97.9 percent, passed, with each error underlined in red and the right word in green"}}
+</li>
+<li>
+<div><h3>See whether it’s working</h3>
+<p>Save your results and the app charts your accuracy over time, by speed and type.</p></div>
+{{shot progress "A chart of accuracy rising from 87 to 96 percent over ten weeks, crossing the 95 percent pass mark"}}
+</li>
+</ol>
+<p class="note">These are pictures of the app with made-up sample data.</p>
+</section>
+
+<section class="speed" aria-labelledby="speed">
+<h2 id="speed">The speed is measured</h2>
+<p>Synthetic voices don’t keep to a speed by themselves. So the app times every line, adjusts it,
+and sets the pauses until the whole recording comes out at your number. Then it checks every 30
+seconds, once from the timing and once by listening to the finished recording. A recording marked
+<em>On pace</em> is within 12% of your speed in every one of those stretches, and most are within
+a few percent.</p>
+<p>Words are counted the court reporting way, 1.4 syllables to a word, or as written. You choose.
+<a href="how-it-works.html">How the app works</a> explains the rest.</p>
+</section>
+
+<section class="who" aria-label="Who it’s for">
+<div><h2>If you’re a student</h2>
+<p>Practice material stops running out. Make a fresh take whenever you want one, a little above
+your goal speed, on vocabulary you keep missing. Your transcripts are graded on your own
+computer and never sent anywhere.</p></div>
+<div><h2>If you teach</h2>
+<p>Make several scripts on one topic, each with new names and events, and record them at the speeds
+your class is on. Hand out the MP3 and the answer key. Students can save their results as a
+spreadsheet to send you.</p>
+<p><a href="teachers-and-students.html">More for teachers and students</a></p></div>
+</section>
+
+<section class="needed" aria-labelledby="requirements">
+<h2 id="requirements">What your computer needs</h2>
+<dl>
+<div><dt>Windows</dt><dd>Windows 10 or 11, 64-bit. There’s no Mac or phone version.</dd></div>
+<div><dt>Graphics card</dt><dd>To make recordings: an NVIDIA GeForce RTX 20 or GTX 16 series card or
+newer, with at least 6 GB of graphics memory. 12 GB or more is better.</dd></div>
+<div><dt>Memory</dt><dd>16 GB, or better, 32 GB.</dd></div>
+<div><dt>Disk space</dt><dd>About 40 GB free, or 80 GB if you want drawn pictures in your videos.
+The installer itself is small. It downloads the voices and the script writer once, and that
+takes a while.</dd></div>
+<div><dt>Language</dt><dd>English only: scripts, voices, word counts, and grading.</dd></div>
+</dl>
+<p><strong>Without an NVIDIA card</strong> you can’t make recordings, but you can still grade
+transcripts, track your progress, and write scripts with Claude or ChatGPT using your own key.
+That costs a few cents a script, paid to that company.</p>
+{{rent}}
+</section>
+
+<section class="get" aria-labelledby="get">
+<h2 id="get">Installing it</h2>
+{{download}}
+<p><strong>Windows may say “Windows protected your PC”.</strong> It says that about programs that
+aren’t code-signed. Signing usually costs money every year, and this app is free, so it isn’t
+signed. To go on, click <strong>More info</strong>, then <strong>Run anyway</strong>. If you’d rather make sure first,
+compare the file with its checksum.</p>
+{{checksum}}
+<p>The <a href="install.html">installation page</a> goes through every step, and
+<a href="getting-started.html">Getting started</a> takes over from there.</p>
+</section>
+
+<section class="know" aria-labelledby="know">
+<h2 id="know">Good to know before you start</h2>
+<ul>
+<li><strong>The scripts are fiction.</strong> Names, dates, medicine, and legal procedure can be
+wrong. They’re for practicing speed and aren’t a reference. <a href="ai-scripts.html">About
+AI-written scripts</a></li>
+<li><strong>The voices are synthetic.</strong> None copies a real person. An exact speed comes
+first, so a voice can sound a little hurried, and now and then one skips a few words. The app
+listens for that and tells you where.</li>
+<li><strong>It works on your computer.</strong> With the built-in script writer, nothing you type
+is sent anywhere. Choose Claude or ChatGPT instead, and your topic and sources go to that
+company.</li>
+<li><strong>It’s free.</strong> Open source, under the Apache License 2.0. The AI models it downloads have
+<a href="licenses.html">their own licenses</a>.{{source}}</li>
+</ul>
+</section>
+</main>

@@ -1,0 +1,2019 @@
+# Ready-made topics ("ideas") for step 1, Pick a topic: Surprise me and Browse ideas (2026-12-16).
+# Loaded by inspirations.py. Each entry:
+#   id        unique, lowercase-with-dashes; never reuse or rename one (saved nowhere yet,
+#             but keep them stable)
+#   title     2 to 6 words, shown in the list
+#   category  qa | jury_charge | literary (generate.script_gen.CATEGORIES)
+#   tone      zany (about 95%) | classic (typical exam material, about 5%)
+#   tags      the setting: civil, criminal, family, probate, administrative, small-claims,
+#             arbitration, patent, maritime, ...
+#   idea      the topic sent to the writer: 1 to 3 sentences, about 25 to 70 words. Say the
+#             proceeding, who speaks, the dispute, and a few concrete terms to drill.
+# Invented people, places, and products only: no real people, brands, or trademarks.
+# tests/test_inspirations.py checks the counts, lengths, and uniqueness.
+
+# --- Q&A testimony, zany ---------------------------------------------------------------------
+- id: llama-wedding-crash
+  title: The Wedding Llama
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Deposition of a wedding planner in a negligence suit after a rented therapy llama escaped
+    its pen and charged through the reception, toppling a five-tier fondant cake. Cover the
+    rental contract, the gate latch, the llama's handler, and the bride's itemized damages.
+
+- id: cheese-museum-slip
+  title: Slip in the Cheese Museum
+  category: qa
+  tone: zany
+  tags: [civil, premises-liability]
+  idea: >-
+    Premises liability trial: a visitor slipped on a puddle of melted raclette in a cheese
+    museum's alpine gallery. Cross-examination of the museum's facilities manager about
+    humidity controls, floor mats, wheel storage racks, and the incident report.
+
+- id: yo-yo-patent
+  title: The Yo-Yo Patent
+  category: qa
+  tone: zany
+  tags: [patent, expert]
+  idea: >-
+    Patent infringement trial in which an expert in competitive yo-yo play testifies about a
+    ball-bearing transaxle, string tension, and the "sleeper" trick, while opposing counsel
+    argues the prior art was a schoolyard toy from the 1970s.
+
+- id: haunted-timeshare
+  title: The Haunted Timeshare
+  category: qa
+  tone: zany
+  tags: [small-claims, contract]
+  idea: >-
+    Small claims hearing: a couple wants their deposit back on a lakeside timeshare they say
+    is haunted. The judge questions both sides about cold spots, the seller's disclosure form,
+    a flickering chandelier, and the cancellation window.
+
+- id: pigeon-racing-doping
+  title: Doping in Pigeon Racing
+  category: qa
+  tone: zany
+  tags: [arbitration]
+  idea: >-
+    Arbitration before a racing pigeon association: a breeder accused of feeding his birds a
+    banned supplement testifies about loft logs, leg bands, homing times, race clocks, and a
+    suspicious bag labeled "vitamin seed."
+
+- id: garden-gnome-heist
+  title: The Garden Gnome Heist
+  category: qa
+  tone: zany
+  tags: [criminal, trial]
+  idea: >-
+    Criminal trial over a stolen collection of antique garden gnomes. The neighborhood watch
+    captain testifies about doorbell camera footage, a getaway wheelbarrow, ceramic glaze
+    markings, and the chain of custody of one gnome named Reginald.
+
+- id: pie-contest-sabotage
+  title: Sabotage at the Pie Contest
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Civil suit over a county fair pie contest: a three-time champion claims a rival salted her
+    lemon meringue. The head judge testifies about the scoring rubric, the tent layout,
+    tasting spoons, refrigeration, and the ribbon ceremony.
+
+- id: robot-vacuum-flood
+  title: The Robot Vacuum Flood
+  category: qa
+  tone: zany
+  tags: [insurance, deposition]
+  idea: >-
+    Insurance coverage deposition: a homeowner explains how a robot vacuum dragged a garden
+    hose through the house and flooded the basement. Questions cover the cleaning schedule,
+    the policy's mechanical breakdown exclusion, drywall estimates, and the adjuster's photos.
+
+- id: mime-noise-complaint
+  title: The Mime Noise Complaint
+  category: qa
+  tone: zany
+  tags: [administrative, municipal]
+  idea: >-
+    Municipal hearing on a noise ordinance citation issued to a street mime. Cross-examination
+    of the code enforcement officer about decibel readings, the invisible-box routine, a
+    kazoo, crowd size, and whether silence can disturb the peace.
+
+- id: goat-yoga-sprain
+  title: Goat Yoga Gone Wrong
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Personal injury deposition of a yoga instructor whose goat yoga class ended with a
+    student's sprained wrist. Cover the liability waiver, goat temperament, mat spacing, the
+    barn floor, and the pose the class called "downward goat."
+
+- id: balloon-soybean-landing
+  title: Balloon in the Soybeans
+  category: qa
+  tone: zany
+  tags: [civil, trespass]
+  idea: >-
+    Trespass and crop damage trial: a hot air balloon pilot made an emergency landing in a
+    soybean field. The farmer and the pilot testify about wind shear, propane levels, the
+    chase crew, the landing site, and the acreage destroyed.
+
+- id: parrot-and-the-will
+  title: The Parrot and the Will
+  category: qa
+  tone: zany
+  tags: [probate, trial]
+  idea: >-
+    Will contest in which a housekeeper testifies that the late owner's African grey parrot
+    kept repeating phrases about a new will. The court weighs hearsay, the parrot's
+    vocabulary, the cage's location, and the date of the codicil.
+
+- id: clown-car-recall
+  title: The Clown Car Recall
+  category: qa
+  tone: zany
+  tags: [products-liability, expert]
+  idea: >-
+    Products liability deposition of a circus vehicle engineer about a clown car whose doors
+    jammed during a performance. Topics include hinge design, maximum occupancy, recall
+    notices, seltzer residue, and the ringmaster's complaint.
+
+- id: forty-two-flamingos
+  title: Forty-Two Plastic Flamingos
+  category: qa
+  tone: zany
+  tags: [arbitration, hoa]
+  idea: >-
+    Homeowners association arbitration: a resident refuses to remove forty-two plastic
+    flamingos from her lawn. The association president testifies about the covenants, the
+    architectural review committee, the definition of lawn ornament, and fines accrued.
+
+- id: escape-room-lock-in
+  title: Locked in the Escape Room
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Negligence deposition of an escape room owner after a corporate team was locked in for six
+    hours when the game master fell asleep. Cover the emergency release, camera monitoring,
+    staffing, and the "pharaoh's tomb" puzzle sequence.
+
+- id: flying-bounce-house
+  title: The Flying Bounce House
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Property damage trial after a rented bounce house blew three blocks away during a birthday
+    party. The rental company's owner testifies about stake anchors, wind advisories, the
+    blower motor, the setup checklist, and a neighbor's ruined greenhouse.
+
+- id: spelling-bee-appeal
+  title: The Spelling Bee Appeal
+  category: qa
+  tone: zany
+  tags: [administrative, appeal]
+  idea: >-
+    Appeal from a regional spelling bee: a family's attorney questions the official pronouncer
+    about the word "chiaroscurist," the audio recording, the dictionary edition used, the
+    definition request, and whether the bell rang early.
+
+- id: barbecue-bee-swarm
+  title: Bees at the Barbecue
+  category: qa
+  tone: zany
+  tags: [civil, nuisance]
+  idea: >-
+    Nuisance trial between neighbors after a beekeeper's swarm settled on a backyard barbecue.
+    The county apiarist testifies about hive inspections, queen cells, swarm season, the
+    distance from the property line, and the ruined brisket.
+
+- id: melting-ice-swan
+  title: The Melting Ice Swan
+  category: qa
+  tone: zany
+  tags: [contract, trial]
+  idea: >-
+    Breach of contract trial: an ice sculptor's swan melted before a charity gala's first
+    toast. The event coordinator testifies about the delivery time, the ballroom thermostat,
+    freezer truck logs, the deposit schedule, and the replacement fruit platter.
+
+- id: dawn-tuba-practice
+  title: Tuba Practice at Dawn
+  category: qa
+  tone: zany
+  tags: [landlord-tenant, hearing]
+  idea: >-
+    Landlord-tenant hearing: tenants complain about a downstairs neighbor's tuba practice at
+    dawn. The building superintendent testifies about lease quiet hours, sound transmission
+    through the floor, written warnings, and a second instrument, a sousaphone.
+
+- id: mascot-scuffle
+  title: The Mascot Scuffle
+  category: qa
+  tone: zany
+  tags: [criminal, trial]
+  idea: >-
+    Battery trial arising from a scuffle between two minor-league baseball mascots, a giant
+    pickle and a dancing hot dog. An usher testifies about the seventh-inning stretch, costume
+    visibility, the dugout steps, and the stadium's replay footage.
+
+- id: alpaca-custody
+  title: Custody of the Alpacas
+  category: qa
+  tone: zany
+  tags: [family, hearing]
+  idea: >-
+    Family court hearing in which a divorcing couple disputes who keeps two alpacas named
+    Fernando and Dolly. A large-animal veterinarian testifies about herd bonding, shearing
+    schedules, pasture acreage, feed costs, and the animals' well-being.
+
+- id: lost-pageant-tiara
+  title: The Lost Pageant Tiara
+  category: qa
+  tone: zany
+  tags: [small-claims]
+  idea: >-
+    Small claims case against a regional airline for a lost suitcase holding a pageant tiara.
+    The baggage service agent is cross-examined about the claim tag, the tracing system, the
+    declared value, the liability cap, and the rhinestone appraisal.
+
+- id: three-story-treehouse
+  title: The Three-Story Treehouse
+  category: qa
+  tone: zany
+  tags: [zoning, administrative]
+  idea: >-
+    Zoning board hearing over a three-story treehouse with a zip line and running water. The
+    building inspector testifies about setbacks, load calculations, the variance application,
+    electrical wiring, and a neighbor's blocked view of the lake.
+
+- id: food-truck-turf-war
+  title: Food Truck Turf War
+  category: qa
+  tone: zany
+  tags: [civil, business]
+  idea: >-
+    Deposition in a business dispute between rival food trucks over a prime downtown parking
+    spot. A taco truck owner explains the vending permit map, the meter schedule, traffic
+    cones that kept appearing, and her lost lunchtime revenue.
+
+- id: snow-dragon-vandalism
+  title: The Snow Dragon Vandal
+  category: qa
+  tone: zany
+  tags: [criminal, trial]
+  idea: >-
+    Criminal mischief trial over the destruction of a prize-winning snow sculpture of a dragon
+    at a winter festival. A festival volunteer testifies about the overnight patrol,
+    footprints, a borrowed snowblower, and the judging deadline.
+
+- id: ventriloquist-cruise
+  title: The Ventriloquist's Contract
+  category: qa
+  tone: zany
+  tags: [arbitration, contract]
+  idea: >-
+    Arbitration over a ventriloquist whose act was cut from a cruise ship's showroom. The
+    entertainment director testifies about audience surveys, the dummy's improvised jokes,
+    the morals clause, the performance schedule, and port-of-call substitutions.
+
+- id: truffle-pig-fraud
+  title: The Untrained Truffle Pig
+  category: qa
+  tone: zany
+  tags: [criminal, fraud]
+  idea: >-
+    Fraud trial: a seller swore a pig was a trained truffle hunter. An agricultural expert
+    testifies about scent training, the forest lease, truffle grading, the bill of sale, and
+    the price paid for a piglet named Duchess.
+
+- id: smart-fridge-milk
+  title: Two Hundred Gallons of Milk
+  category: qa
+  tone: zany
+  tags: [administrative, consumer]
+  idea: >-
+    Consumer protection hearing after a smart refrigerator reordered two hundred gallons of
+    milk. The manufacturer's software engineer is cross-examined about inventory sensors,
+    firmware updates, the user agreement, and the dairy's invoice.
+
+- id: hayride-pumpkin-patch
+  title: Hayride into the Pumpkins
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Negligence trial after a haunted hayride actor startled a tractor driver into a pumpkin
+    patch. The farm owner testifies about the route map, actor training, the tractor's speed,
+    the wagon's guardrails, and the safety briefing.
+
+- id: bowling-ball-weight-block
+  title: The Illegal Bowling Ball
+  category: qa
+  tone: zany
+  tags: [arbitration]
+  idea: >-
+    Bowling league arbitration over a ball allegedly drilled around an illegal weight block.
+    The pro shop owner testifies about specifications, the certified scale, league bylaws,
+    and a perfect game bowled on a quiet Tuesday night.
+
+- id: pastrami-drone
+  title: The Pastrami Drone
+  category: qa
+  tone: zany
+  tags: [administrative, aviation]
+  idea: >-
+    Aviation enforcement hearing: an inspector questions a deli owner about sandwich deliveries
+    by drone, altitude limits, line-of-sight rules, the operator's certificate, and a pastrami
+    sub that landed on an elementary school roof.
+
+- id: poodle-pompon-plot
+  title: The Poodle Pompon Plot
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Deposition in a suit over a dog show disqualification: a handler claims a rival trimmed
+    her standard poodle's pompon overnight. The show superintendent testifies about the
+    grooming area, crate security, breed standards, and the ring steward's notes.
+
+- id: chess-club-cheating
+  title: Cheating at the Chess Club
+  category: qa
+  tone: zany
+  tags: [civil, contract]
+  idea: >-
+    Contract dispute after a chess club stripped a member's title for suspected cheating. The
+    tournament director testifies about the vibrating-shoe accusation, game notation, clock
+    times, the arbiter's report, and the appeals committee.
+
+- id: karaoke-parody
+  title: The Karaoke Parody Suit
+  category: qa
+  tone: zany
+  tags: [copyright, deposition]
+  idea: >-
+    Copyright deposition of a karaoke bar owner over original song parodies performed on open
+    mic night. Topics include the licensing agreement, the lyric screen, a regular's power
+    ballad about parking tickets, and the cover charge.
+
+- id: scarecrow-swerve
+  title: The Lifelike Scarecrow
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Comparative negligence trial: a motorist swerved into a ditch after mistaking a lifelike
+    scarecrow for a pedestrian. The farmer testifies about the scarecrow's placement, its
+    reflective vest, the curve of the road, and the harvest festival signs.
+
+- id: disappearing-cabinet
+  title: The Cabinet That Didn't Vanish
+  category: qa
+  tone: zany
+  tags: [civil, warranty]
+  idea: >-
+    Breach of warranty trial: a magician bought a disappearing cabinet that didn't make
+    anything disappear. The prop builder testifies about the false panel, hinge tolerances,
+    the instruction manual, and a birthday party show that went badly.
+
+- id: cat-cafe-allergy
+  title: Allergic at the Cat Cafe
+  category: qa
+  tone: zany
+  tags: [employment, administrative]
+  idea: >-
+    Disability accommodation hearing for a cat cafe barista with a newly diagnosed allergy.
+    The manager testifies about the job description, doctor's notes, air purifiers, shift
+    swaps, and the names of all eleven cats on the schedule.
+
+- id: giant-pumpkin-scale
+  title: The Giant Pumpkin Weigh-Off
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Civil trial over a giant pumpkin weigh-off: the second-place grower says the scale was off.
+    A weights and measures inspector testifies about certification seals, test weights,
+    forklift handling, and a gourd of 2,100 pounds.
+
+- id: sandcastle-raked
+  title: The Raked Sandcastle
+  category: qa
+  tone: zany
+  tags: [small-claims]
+  idea: >-
+    Small claims hearing: a sandcastle team sues a beach resort for raking away their entry
+    before judging. The resort's groundskeeper testifies about the maintenance schedule, tide
+    charts, cordon tape, the contest rules, and the sunrise shift.
+
+- id: tour-bus-ferry-ramp
+  title: Navigation App to Nowhere
+  category: qa
+  tone: zany
+  tags: [products-liability, deposition]
+  idea: >-
+    Product liability deposition after a navigation app sent a tour bus onto a closed ferry
+    ramp at night. The app's mapping analyst is questioned about route data, user reports, a
+    bridge closure notice, and the bus company's dispatch log.
+
+- id: rigged-bingo-cage
+  title: The Rigged Bingo Cage
+  category: qa
+  tone: zany
+  tags: [criminal, grand-jury]
+  idea: >-
+    Grand jury testimony by a retirement community's activities director about a rigged bingo
+    cage. Questions cover the numbered balls, prize card tallies, a caller who always won, and
+    a shoebox of missing gift certificates.
+
+- id: inflatable-dinosaur
+  title: The Inflatable Dinosaur
+  category: qa
+  tone: zany
+  tags: [workers-comp, hearing]
+  idea: >-
+    Workers' compensation hearing after a car dealership's giant inflatable dinosaur collapsed
+    onto a salesperson. The sales manager testifies about the blower, the tether lines, the
+    wind gust, the safety training, and the employee's medical leave.
+
+- id: wandering-tortoise
+  title: Who Owns the Tortoise
+  category: qa
+  tone: zany
+  tags: [civil, property]
+  idea: >-
+    Property dispute in which two neighbors both claim a ninety-year-old tortoise. A
+    herpetologist testifies about shell markings, microchip records, diet, hibernation, and
+    how far a tortoise can roam in one summer.
+
+- id: faire-joust
+  title: The Renaissance Faire Joust
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Personal injury trial arising from a renaissance faire joust. The stunt coordinator
+    testifies about balsa lances, horse training, the tilt barrier, armor fittings, and the
+    volunteer squire who forgot to hand over the shield.
+
+- id: orbit-memorial-refund
+  title: Ashes That Never Launched
+  category: qa
+  tone: zany
+  tags: [contract, deposition]
+  idea: >-
+    Contract claim against a memorial company that promised to launch a customer's ashes into
+    orbit. Its operations chief testifies about the launch manifest, a scrubbed rocket, the
+    refund policy, and the commemorative certificate.
+
+- id: barbershop-quartet-split
+  title: The Quartet Breakup
+  category: qa
+  tone: zany
+  tags: [arbitration, partnership]
+  idea: >-
+    Partnership dissolution arbitration: a barbershop quartet splits over its name and its
+    matching striped vests. The baritone testifies about the oral agreement, booking fees,
+    the shared van, and a disputed contest trophy.
+
+- id: emu-on-the-fairway
+  title: The Emu on the Fairway
+  category: qa
+  tone: zany
+  tags: [administrative, animal-control]
+  idea: >-
+    Animal control appeal: an emu keeps escaping onto a golf course. The course superintendent
+    testifies about divots, fence height, the bird's route across the ninth fairway, golfers'
+    complaints, and impound fees.
+
+- id: crystal-ball-lottery
+  title: The Crystal Ball Promise
+  category: qa
+  tone: zany
+  tags: [administrative, consumer]
+  idea: >-
+    Consumer fraud hearing: a storefront fortune teller promised a client the winning lottery
+    numbers. The investigator testifies about the sign in the window, receipts for aura
+    cleansing, the crystal ball's price tag, and the refund demand letter.
+
+- id: mini-golf-lighthouse
+  title: The Mini-Golf Lighthouse
+  category: qa
+  tone: zany
+  tags: [maritime, admiralty]
+  idea: >-
+    Admiralty hearing about a yacht that ran aground after its skipper mistook a mini-golf
+    course's decorative lighthouse for a navigation light. The harbor master testifies about
+    nautical charts, light characteristics, the channel markers, and the skipper's log.
+
+- id: festival-tugboat-race
+  title: The Tugboat Race Collision
+  category: qa
+  tone: zany
+  tags: [maritime, trial]
+  idea: >-
+    Maritime collision trial after a harbor festival tugboat race. A marine surveyor testifies
+    about bow fenders, horsepower, the course buoys, right-of-way, and hull damage to the
+    vessel Mabel's Pride.
+
+- id: lobster-trap-war
+  title: The Lobster Trap War
+  category: qa
+  tone: zany
+  tags: [administrative, maritime]
+  idea: >-
+    State fisheries hearing over cut lobster trap lines. A lobsterman testifies about buoy
+    colors, trap tags, chart plotter tracks, the harbor's unwritten territories, and a missing
+    string of forty traps.
+
+- id: chocolate-fountain-slip
+  title: The Midnight Chocolate Fountain
+  category: qa
+  tone: zany
+  tags: [maritime, deposition]
+  idea: >-
+    Passenger injury deposition: a cruise passenger slipped near the midnight chocolate
+    fountain. The ship's hotel director testifies about the deck plan, cleaning logs, the
+    fountain's pump, the ship's doctor's report, and the passenger ticket contract.
+
+- id: dragon-float-fire
+  title: The Dragon Float Fire
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Negligence trial: a homemade parade float shaped like a dragon caught fire on Main Street.
+    The fire marshal testifies about the smoke machine, the flammability of crepe paper, the
+    parade permit, extinguishers, and the route.
+
+- id: ugly-sweater-secret
+  title: The Ugly Sweater Pattern
+  category: qa
+  tone: zany
+  tags: [civil, trade-secret]
+  idea: >-
+    Trade secret dispute between two knitting shops over an ugly holiday sweater pattern. A
+    knitting instructor testifies as an expert about stitch counts, chart notation, yarn
+    weights, intarsia, and the pocket with blinking lights.
+
+- id: unicycle-hockey
+  title: The Unicycle Hockey Collision
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Deposition of a unicycle hockey league referee about a collision at center court. Cover
+    the helmet rule, wheel size limits, the penalty box, the stick that snapped, and the
+    league's assumption of risk form.
+
+- id: homemade-hovercraft
+  title: The Hovercraft Commuter
+  category: qa
+  tone: zany
+  tags: [administrative, maritime]
+  idea: >-
+    Licensing hearing for a commuter who crosses the river every morning in a homemade
+    hovercraft. The waterways officer testifies about vessel registration, the skirt design,
+    wake complaints, and a startled college rowing team.
+
+- id: polka-only-dj
+  title: The Polka-Only DJ
+  category: qa
+  tone: zany
+  tags: [small-claims, contract]
+  idea: >-
+    Small claims case against a wedding DJ who played nothing but polka. The couple testifies
+    about the song list, the deposit, the do-not-play list, the first dance, and the father
+    of the bride's surprise accordion solo.
+
+- id: volcano-hot-sauce
+  title: The Volcano Challenge
+  category: qa
+  tone: zany
+  tags: [products-liability, deposition]
+  idea: >-
+    Product liability deposition about a diner's volcano hot sauce challenge. The cook
+    testifies about heat units, the waiver signed on a napkin, the challenge wall of fame,
+    pepper sourcing, and an emergency glass of milk.
+
+- id: sheepdog-disqualified
+  title: The Sheepdog Trial Appeal
+  category: qa
+  tone: zany
+  tags: [arbitration]
+  idea: >-
+    Appeal of a disqualification at a sheepdog trial. The trial judge testifies about the
+    outrun, the lift, the fetch, the shedding ring, the time limit, and whistles that may have
+    come from the spectator tent.
+
+- id: squirrel-outages
+  title: The Squirrel Blackouts
+  category: qa
+  tone: zany
+  tags: [administrative, utility]
+  idea: >-
+    Utility rate hearing: the power company's reliability engineer is cross-examined about
+    outages caused by squirrels, transformer guards, outage minutes per customer, and one
+    squirrel blamed for three blackouts in a week.
+
+- id: barn-meteorite
+  title: The Meteorite in the Barn
+  category: qa
+  tone: zany
+  tags: [civil, property]
+  idea: >-
+    Ownership dispute over a meteorite that crashed through a barn roof. A geologist testifies
+    about the fusion crust, iron-nickel content, a magnet test, the chain of possession, and
+    the tenant farmer's lease.
+
+- id: time-capsule-early
+  title: The Early Time Capsule
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Civil suit after a town's time capsule was dug up twenty-five years early. The historical
+    society treasurer testifies about the burial ceremony, the bronze plaque, the contents
+    inventory, and a missing letter to the future.
+
+- id: accordion-exemption
+  title: The Exempt Accordion
+  category: qa
+  tone: zany
+  tags: [bankruptcy, hearing]
+  idea: >-
+    Bankruptcy hearing: a debtor claims his accordion is an exempt tool of the trade. The
+    trustee questions him about polka gigs, income records, the instrument's appraisal, and a
+    second accordion found in the attic.
+
+- id: ghost-tour-defamation
+  title: The Haunted Bathtub
+  category: qa
+  tone: zany
+  tags: [civil, defamation]
+  idea: >-
+    Defamation deposition: an inn owner sues a ghost tour guide who tells crowds the inn's
+    clawfoot bathtub is haunted by a sea captain. Topics include tour scripts, online reviews,
+    cancelled bookings, and the inn's historical records.
+
+- id: carnival-goldfish
+  title: The Carnival Goldfish Prizes
+  category: qa
+  tone: zany
+  tags: [administrative, animal-welfare]
+  idea: >-
+    Animal welfare hearing over goldfish given as carnival prizes. A county inspector testifies
+    about water quality, the ring toss rules, bag inventory, temperature logs, and the number
+    of fish in each tank.
+
+- id: golf-cart-speeding
+  title: The Speeding Golf Cart
+  category: qa
+  tone: zany
+  tags: [traffic, criminal]
+  idea: >-
+    Traffic court: a retirement village resident was cited for reckless golf cart driving.
+    The community patrol officer testifies about the posted limit, the radar gun, the
+    shuffleboard court, the cart's modified motor, and the near miss at the clubhouse.
+
+- id: sourdough-starter-divorce
+  title: Who Keeps the Sourdough
+  category: qa
+  tone: zany
+  tags: [family, hearing]
+  idea: >-
+    Property division hearing over a 120-year-old sourdough starter. A baking expert testifies
+    about feeding schedules, splitting the culture, rye flour, sentimental value, and whether
+    a living starter can be appraised.
+
+- id: paddleboard-yoga-marina
+  title: Paddleboard Yoga Adrift
+  category: qa
+  tone: zany
+  tags: [maritime, civil]
+  idea: >-
+    Personal injury trial after a paddleboard yoga class drifted into a marina. The instructor
+    testifies about anchor lines, the tide table, life vest requirements, the class size, and
+    the boat slip they collided with.
+
+- id: corn-maze-overnight
+  title: Lost in the Corn Maze
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Negligence deposition after a family spent the night lost in a forty-acre corn maze. The
+    farm manager testifies about the paper map, flag poles, the closing sweep, the flashlight
+    rule, and the walkie-talkies.
+
+- id: model-railroad-flood
+  title: The Flooded Model Railroad
+  category: qa
+  tone: zany
+  tags: [insurance, deposition]
+  idea: >-
+    Insurance claim deposition over a basement model railroad ruined by a sump pump failure.
+    The appraiser testifies about scale, hand-painted scenery, brass locomotives, rolling
+    stock, and the policy's limit for collectibles.
+
+- id: two-nonna-rosas
+  title: Two Shops Named Nonna Rosa
+  category: qa
+  tone: zany
+  tags: [trademark, trial]
+  idea: >-
+    Trademark trial between two family gelato shops both named after a grandmother called
+    Nonna Rosa. A marketing expert testifies about consumer confusion, the logos, survey
+    results, dates of first use, and misdirected catering orders.
+
+- id: pierogi-eating-contest
+  title: The Pierogi-Eating Contest
+  category: qa
+  tone: zany
+  tags: [arbitration]
+  idea: >-
+    Arbitration over a disqualification at a pierogi-eating contest. The head judge testifies
+    about the counting plates, the chipmunking rule, the timer, the dipping water, and how the
+    second-place finisher was declared the winner.
+
+- id: towed-tiny-house
+  title: The Towed Tiny House
+  category: qa
+  tone: zany
+  tags: [small-claims]
+  idea: >-
+    Small claims case after a tiny house on wheels was towed from a church parking lot with
+    its owner asleep inside. The towing company owner testifies about the posted signs, the
+    hitch, the impound yard, and the release fee.
+
+- id: lawn-mower-racing
+  title: The Lawn Mower Drag Race
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Personal injury trial after a lawn mower race at a county fair. The race official
+    testifies about blade removal, the hay bale barrier, the modified engine, the safety
+    inspection checklist, and the starter's flag.
+
+- id: underwater-proposal-ring
+  title: The Ring on the Seabed
+  category: qa
+  tone: zany
+  tags: [maritime, admiralty]
+  idea: >-
+    Admiralty claim over an engagement ring dropped during an underwater proposal. A salvage
+    diver testifies about visibility, the search grid, the dive boat's log, and who owns
+    property recovered from the sea floor.
+
+- id: cymbal-hearing-loss
+  title: The Cymbal Player's Ears
+  category: qa
+  tone: zany
+  tags: [workers-comp, expert]
+  idea: >-
+    Workers' compensation hearing for an orchestra cymbal player with hearing loss. An
+    audiologist testifies about decibel exposure, the earplug policy, the rehearsal schedule,
+    audiograms, and one especially percussive symphony.
+
+- id: rooster-at-3-45
+  title: The 3:45 a.m. Rooster
+  category: qa
+  tone: zany
+  tags: [civil, nuisance]
+  idea: >-
+    Nuisance trial over a rooster that crows every morning at 3:45. An acoustical engineer
+    testifies about sound level readings, the coop's location, the zoning code for poultry,
+    and the rooster's name, Admiral.
+
+- id: debutante-gown
+  title: The Debutante Gown
+  category: qa
+  tone: zany
+  tags: [civil, fraud]
+  idea: >-
+    Consignment fraud deposition: a vintage clothing dealer is questioned about a ball gown
+    said to have been worn at a famous debutante ball. Cover the provenance letter, seam
+    construction, the fabric label, and the consignment contract.
+
+- id: support-turkey
+  title: The Emotional Support Turkey
+  category: qa
+  tone: zany
+  tags: [administrative, aviation]
+  idea: >-
+    Administrative hearing on an airline's refusal to board a passenger's emotional support
+    turkey. The gate supervisor testifies about the carrier's animal policy, the passenger's
+    letter, the boarding pass, and the turkey's harness.
+
+- id: laser-tag-sprinklers
+  title: Fog Machine Sprinklers
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Negligence deposition after a laser tag arena's fog machine set off the sprinklers. The
+    arena manager testifies about the fire suppression system, birthday party bookings, vest
+    charging stations, and water damage to the shop below.
+
+- id: speed-dating-refund
+  title: The Speed Dating Refund
+  category: qa
+  tone: zany
+  tags: [small-claims]
+  idea: >-
+    Small claims case over a speed dating event that promised a guaranteed match. The
+    organizer testifies about the bell, the scorecards, the ratio of attendees, the refund
+    policy, and the wording of the advertisement.
+
+- id: thirteen-chime-clock
+  title: The Clock That Chimes Thirteen
+  category: qa
+  tone: zany
+  tags: [civil, property]
+  idea: >-
+    Replevin action over a grandfather clock that chimes thirteen times at midnight. The
+    clockmaker testifies about the movement, the maker's mark, the pendulum, restoration
+    invoices, and an estate sale price tag.
+
+- id: polar-plunge
+  title: The Charity Polar Plunge
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Negligence trial arising from a charity polar plunge. The event's safety officer testifies
+    about water temperature, the hole cut in the ice, rescue swimmers, the registration
+    waiver, and the warming tent.
+
+- id: derby-station-wagon
+  title: The Reinforced Station Wagon
+  category: qa
+  tone: zany
+  tags: [contract, trial]
+  idea: >-
+    Contract trial: a demolition derby driver claims the organizer let a reinforced station
+    wagon compete. The technical inspector testifies about welds, bumper rules, the inspection
+    checklist, frame rails, and the final heat.
+
+- id: honey-labeling
+  title: The Wildflower Honey Label
+  category: qa
+  tone: zany
+  tags: [administrative, food]
+  idea: >-
+    Food labeling hearing: an inspector questions a honey producer about pollen analysis,
+    syrup testing, "wildflower" labels, drum lot numbers, and hives that may have sat next to
+    a single clover field.
+
+- id: science-fair-volcano
+  title: The Science Fair Volcano
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Property damage trial after a science fair volcano erupted across a gym floor. The school
+    custodian testifies about the amount of baking soda, floor refinishing, the judging table,
+    and the rental agreement with the district.
+
+- id: lemonade-stand-citation
+  title: The Lemonade Stand Citation
+  category: qa
+  tone: zany
+  tags: [administrative, municipal]
+  idea: >-
+    Administrative appeal of a citation issued to a lemonade stand. The health inspector
+    testifies about the permit ordinance, ice handling, the hand-washing station, a homemade
+    sign, and the price of fifty cents a cup.
+
+- id: tattoo-misspelling
+  title: The Misspelled Tattoo
+  category: qa
+  tone: zany
+  tags: [small-claims]
+  idea: >-
+    Small claims case: a customer sues a tattoo parlor for misspelling "regret" on her forearm.
+    The artist testifies about the stencil approval, the consent form, the deposit, and the
+    shop's touch-up policy.
+
+- id: stalled-ferris-wheel
+  title: The Stalled Ferris Wheel
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Negligence deposition of a carnival ride operator after a Ferris wheel stalled for four
+    hours. Topics include the generator, the manual crank, the inspection sticker, radio
+    calls, and riders' complaints about the view.
+
+- id: stunt-kite-festival
+  title: The Stunt Kite Festival
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Personal injury trial from a stunt kite festival where a line burned a spectator's arm.
+    The festival marshal testifies about flying zones, line strength, wind speed readings,
+    the spectator boundary, and the pilots' briefing.
+
+- id: robot-mower-dahlias
+  title: The Robot Mower and the Dahlias
+  category: qa
+  tone: zany
+  tags: [products-liability, expert]
+  idea: >-
+    Products liability trial: an autonomous lawn mower wandered into a neighbor's prize dahlia
+    bed. A robotics expert testifies about the boundary wire, GPS drift, obstacle sensors, the
+    firmware log, and the dahlias' show history.
+
+- id: pub-snail-races
+  title: The Pub Snail Races
+  category: qa
+  tone: zany
+  tags: [administrative, gaming]
+  idea: >-
+    Gaming commission hearing about a pub's weekly snail races. The investigator testifies
+    about wagering slips, track length, the snails' names, lettuce incentives, and whether
+    skill or chance decides the winner.
+
+- id: trombone-halftime
+  title: The Halftime Trombone Crash
+  category: qa
+  tone: zany
+  tags: [administrative, school]
+  idea: >-
+    School board hearing on a marching band's disqualification at a halftime competition. The
+    band director testifies about the drill chart, a trombone slide collision, uniform rules,
+    and the judges' score sheets.
+
+- id: burrito-guarantee
+  title: Twelve Minutes or It's Free
+  category: qa
+  tone: zany
+  tags: [civil, class-action]
+  idea: >-
+    Class action deposition about a burrito shop's promise of delivery in twelve minutes or
+    it's free. The delivery manager testifies about the timer app, routes, the free coupon
+    count, driver pay, and one driver's speeding ticket.
+
+- id: swan-paddle-boats
+  title: The Sunken Swan Boat
+  category: qa
+  tone: zany
+  tags: [contract, administrative]
+  idea: >-
+    Concession dispute over swan-shaped paddle boats on a city pond. The parks director
+    testifies about the concession agreement, hull maintenance, rental rates, the boat that
+    sank with a wedding party aboard, and its recovery.
+
+- id: hamster-tube-patent
+  title: The Hamster Tube Patent
+  category: qa
+  tone: zany
+  tags: [patent, deposition]
+  idea: >-
+    Patent infringement deposition about a modular hamster tube system. An engineer testifies
+    about connector designs, ventilation slots, the patent's claims, prototype drawings, and a
+    competitor's suspiciously similar "rodent highway."
+
+- id: ostrich-farm-bankruptcy
+  title: The Ostrich Farm Bankruptcy
+  category: qa
+  tone: zany
+  tags: [bankruptcy, hearing]
+  idea: >-
+    Bankruptcy hearing for an ostrich farm. The trustee questions the owner about egg sales,
+    feather inventory, livestock valuations, a leased incubator, and a creditor paid in
+    ostrich jerky.
+
+- id: paintball-orchard
+  title: Paintball in the Orchard
+  category: qa
+  tone: zany
+  tags: [civil, trespass]
+  idea: >-
+    Trespass and property damage trial: a paintball game strayed into a neighbor's orchard
+    during a wedding photo shoot. The photographer testifies about the shot list, splatter on
+    the gown, the property line, and the timeline.
+
+- id: chewing-gum-wall
+  title: The Chewing Gum Wall
+  category: qa
+  tone: zany
+  tags: [administrative, municipal]
+  idea: >-
+    Municipal hearing over a downtown alley covered in chewing gum. The sanitation supervisor
+    testifies about pressure washing, the historic designation request, tourism revenue, and
+    the mural rediscovered beneath the gum.
+
+- id: runaway-ice-resurfacer
+  title: The Runaway Ice Resurfacer
+  category: qa
+  tone: zany
+  tags: [civil, trial]
+  idea: >-
+    Negligence trial after an ice resurfacing machine at a community rink rolled through the
+    boards. The rink operator testifies about the brakes, the maintenance log, the skate
+    session schedule, and the flattened concession stand.
+
+- id: sequin-deduction
+  title: The Sequin on the Ice
+  category: qa
+  tone: zany
+  tags: [arbitration, sports]
+  idea: >-
+    Sports arbitration over a figure skater's costume deduction. The technical specialist
+    testifies about the costume rule, a sequin found on the ice, the deduction, the video
+    review, and the final standings.
+
+- id: book-overdue-31-years
+  title: Thirty-One Years Overdue
+  category: qa
+  tone: zany
+  tags: [small-claims]
+  idea: >-
+    Small claims case brought by a public library against a patron whose book is thirty-one
+    years overdue. The head librarian testifies about card records, the fine policy, amnesty
+    week, and the book's condition, including a pressed flower.
+
+- id: tangled-marionettes
+  title: Tangled Strings on Opening Night
+  category: qa
+  tone: zany
+  tags: [arbitration, contract]
+  idea: >-
+    Arbitration between a puppet theater and its marionette maker over strings that tangled on
+    opening night. The stage manager testifies about the control bars, the rehearsal
+    schedule, the delivery date, and refunds for a sold-out matinee.
+
+- id: topiary-elephant
+  title: The Topiary Elephant's Trunk
+  category: qa
+  tone: zany
+  tags: [civil, property]
+  idea: >-
+    Boundary dispute over a topiary elephant whose trunk reaches across the property line. A
+    land surveyor testifies about the plat, the monument pins, hedge growth rates, a 1962
+    easement, and pruning shears.
+
+- id: chili-tire-fire
+  title: Chili Like a Tire Fire
+  category: qa
+  tone: zany
+  tags: [civil, defamation]
+  idea: >-
+    Defamation deposition of a chili cook-off judge who told a newspaper a contestant's chili
+    "tasted like a tire fire." Cover the tasting card, the ingredient list, the interview,
+    and the drop in sales of the contestant's jarred chili.
+
+- id: carpool-mannequin
+  title: The Carpool Lane Mannequin
+  category: qa
+  tone: zany
+  tags: [traffic, criminal]
+  idea: >-
+    Traffic court: a driver used a mannequin to ride in the carpool lane. The state trooper
+    testifies about the hat, the sunglasses, the mannequin's seat belt, the traffic camera
+    photos, and the fine schedule.
+
+- id: lake-monster-tours
+  title: The Guaranteed Lake Monster
+  category: qa
+  tone: zany
+  tags: [criminal, fraud]
+  idea: >-
+    Consumer fraud trial against a tour company that guaranteed sightings of a lake monster.
+    The investigator testifies about brochures, sonar equipment, refund requests, and an
+    inflatable hump found in the boathouse.
+
+- id: wave-pool-tsunami-hour
+  title: The Wave Pool's Tsunami Hour
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Personal injury deposition about a water park wave pool's "tsunami hour." The aquatics
+    director testifies about wave height settings, lifeguard rotation, the inner tube policy,
+    the warning horn, and the incident report.
+
+- id: grand-piano-staircase
+  title: Piano Down the Spiral Stairs
+  category: qa
+  tone: zany
+  tags: [contract, trial]
+  idea: >-
+    Breach of contract trial after movers dropped a grand piano down a spiral staircase. The
+    crew chief testifies about the estimate, the piano board, strap ratings, the staircase
+    measurements, and the bill of lading.
+
+- id: drive-in-double-feature
+  title: The Drive-In Double Feature
+  category: qa
+  tone: zany
+  tags: [civil, nuisance]
+  idea: >-
+    Nuisance hearing over a drive-in theater's late double features. The projectionist
+    testifies about showtimes, sound levels from the speaker poles, headlights on the exit
+    ramp, the zoning permit, and the concession stand's popcorn smell.
+
+- id: pet-psychic-cat
+  title: The Pet Psychic's Map
+  category: qa
+  tone: zany
+  tags: [small-claims]
+  idea: >-
+    Small claims case against a pet psychic who promised to find a lost cat. The psychic
+    testifies about the session notes, the map she drew, the fee, and the cat's return, on its
+    own, from a neighbor's garage.
+
+- id: red-panda-escape
+  title: The Red Panda Escapes
+  category: qa
+  tone: zany
+  tags: [administrative, license]
+  idea: >-
+    Administrative hearing on a small zoo's license after a red panda escaped twice. The head
+    zookeeper testifies about enclosure height, the bamboo climbing pole, the recapture, the
+    keeper log, and the inspection report.
+
+- id: arcade-high-score
+  title: The Disputed High Score
+  category: qa
+  tone: zany
+  tags: [contract, arbitration]
+  idea: >-
+    Arbitration over a vintage arcade cabinet's high score and the prize that went with it.
+    The arcade owner testifies about the scoreboard, the machine's maintenance, tournament
+    rules, and a joystick replaced the day before.
+
+- id: mobile-groomer-claim
+  title: The Mobile Dog Groomer
+  category: qa
+  tone: zany
+  tags: [workers-comp, hearing]
+  idea: >-
+    Workers' compensation hearing for a mobile pet groomer whose shoulder was hurt by a
+    startled Great Dane. The claimant testifies about the van setup, the hydraulic grooming
+    table, the dog's temperament note, and the days of work missed.
+
+- id: wheat-crop-circle
+  title: The Crop Circle Pranksters
+  category: qa
+  tone: zany
+  tags: [criminal, trial]
+  idea: >-
+    Criminal mischief trial over a crop circle in a wheat field. The farmer testifies about
+    the pattern, boards and rope found in the ditch, the bushels lost, and the night a
+    pickup's headlights crossed the field.
+
+- id: ballroom-partnership
+  title: The Ballroom Breakup
+  category: qa
+  tone: zany
+  tags: [arbitration, partnership]
+  idea: >-
+    Arbitration over a ballroom dance partnership breakup. The studio owner testifies about
+    the partnership contract, competition entry fees, a waltz trophy, costume costs, and who
+    owns the choreography of their tango.
+
+- id: chowder-trade-secret
+  title: The Clam Chowder Recipe
+  category: qa
+  tone: zany
+  tags: [civil, trade-secret]
+  idea: >-
+    Trade secret trial between two seaside restaurants over a clam chowder recipe. A former
+    line cook testifies about the recipe binder, the walk-in cooler, the nondisclosure
+    agreement, and the secret ingredient.
+
+- id: revolving-door-courier
+  title: Trapped in the Revolving Door
+  category: qa
+  tone: zany
+  tags: [civil, deposition]
+  idea: >-
+    Premises liability deposition: an office tower's revolving door trapped a bicycle courier
+    for forty minutes. The building engineer testifies about the door sensors, the emergency
+    stop, the maintenance contract, and the package delivered late.
+
+- id: rodeo-clown-contractor
+  title: The Rodeo Clown's Claim
+  category: qa
+  tone: zany
+  tags: [workers-comp, hearing]
+  idea: >-
+    Workers' compensation hearing for a rodeo clown: is he an employee or an independent
+    contractor? The arena director testifies about the barrel, the bull named Thunderbuns,
+    protective gear, pay stubs, and the season schedule.
+
+- id: weather-balloon-greenhouse
+  title: The Weather Balloon Payload
+  category: qa
+  tone: zany
+  tags: [civil, property]
+  idea: >-
+    Property damage claim after a university weather balloon's payload crashed through a
+    greenhouse. The meteorology professor testifies about the launch, burst altitude, tracking
+    data, the parachute, and the orchids destroyed.
+
+- id: toll-in-pennies
+  title: The Toll Paid in Pennies
+  category: qa
+  tone: zany
+  tags: [traffic, administrative]
+  idea: >-
+    Traffic hearing: a motorist paid a bridge toll entirely in pennies during rush hour. The
+    toll collector testifies about counting the coins, the line of cars, the posted payment
+    rules, and the citation for obstructing traffic.
+
+- id: planetarium-mispronounced
+  title: The Mispronounced Constellations
+  category: qa
+  tone: zany
+  tags: [contract, deposition]
+  idea: >-
+    Contract deposition: a planetarium's recorded show mispronounced nearly every
+    constellation. The producer testifies about the studio session, script approval, the star
+    projector, and refunds for school field trips.
+
+- id: sheep-shearing-lien
+  title: Six Hundred Sheared Sheep
+  category: qa
+  tone: zany
+  tags: [agricultural, hearing]
+  idea: >-
+    Agricultural lien hearing: a sheep shearer claims unpaid fees for six hundred sheep. The
+    rancher testifies about the head count, fleece weights, the shearing shed, wool prices,
+    and a handshake deal at the feed store.
+
+- id: underwater-hotel-algae
+  title: The Underwater Hotel View
+  category: qa
+  tone: zany
+  tags: [contract, small-claims]
+  idea: >-
+    Contract claim against an underwater hotel whose aquarium window was clouded with algae.
+    The hotel manager testifies about cleaning divers, booking terms, the porthole's glass,
+    refunds, and the guest's photographs.
+
+- id: rubber-duck-race
+  title: The Rubber Duck Race
+  category: qa
+  tone: zany
+  tags: [civil, contract]
+  idea: >-
+    Dispute over a charity rubber duck race. The race chairman testifies about duck numbers,
+    the river's current, a duck snagged on a branch near the finish, the netting, and the
+    grand prize, a riding mower.
+
+- id: ships-cook-wedding
+  title: Married by the Ship's Cook
+  category: qa
+  tone: zany
+  tags: [family, maritime]
+  idea: >-
+    Hearing on whether a marriage performed at sea is valid: the ship's cook claimed a
+    captain's authority. The cook testifies about the ceremony, the vessel's flag, the
+    marriage license, the witnesses' signatures, and the wedding cake he also baked.
+
+- id: missing-puzzle-piece
+  title: The Missing Puzzle Piece
+  category: qa
+  tone: zany
+  tags: [small-claims]
+  idea: >-
+    Small claims case: a puzzle club sues a manufacturer over a 10,000-piece jigsaw puzzle
+    missing one piece. The club president testifies about the piece count, the sorting
+    trays, the box seal, and eleven months of work.
+
+- id: banana-peel-grocery
+  title: The Banana Peel Test
+  category: qa
+  tone: zany
+  tags: [civil, expert]
+  idea: >-
+    Expert testimony from a friction scientist in a slip case that came down to a banana
+    peel. Cover coefficient of friction, tribometer testing, peel ripeness, floor wax, and
+    the laboratory reenactment with a crash test dummy.
+
+- id: talking-doll-recall
+  title: The Talking Doll's Vocabulary
+  category: qa
+  tone: zany
+  tags: [administrative, consumer]
+  idea: >-
+    Consumer safety hearing about a talking doll that began reciting the stock market report.
+    The toy company's quality manager testifies about the voice chip, the factory audit, the
+    sound files, and the recall notice.
+
+- id: museum-sleepover
+  title: The Museum Sleepover
+  category: qa
+  tone: zany
+  tags: [criminal, trial]
+  idea: >-
+    Trespass trial of a man who hid in a natural history museum overnight to sleep beside the
+    whale skeleton. The night security guard testifies about motion sensors, the closing
+    sweep, the camera timeline, and a sleeping bag left under the blue whale.
+
+# --- Q&A testimony, classic ------------------------------------------------------------------
+- id: classic-rear-end-collision
+  title: Rear-End Collision Deposition
+  category: qa
+  tone: classic
+  tags: [civil, deposition]
+  idea: >-
+    Deposition of a driver in a rear-end collision at a four-way intersection. Cover the time
+    of day, the weather, speed, the traffic signals, seat belt use, injuries, medical
+    treatment, physical therapy, and lost wages.
+
+- id: classic-malpractice-expert
+  title: Medical Malpractice Expert
+  category: qa
+  tone: classic
+  tags: [civil, expert]
+  idea: >-
+    Cross-examination of an orthopedic surgeon testifying as an expert in a medical
+    malpractice case about a missed hip fracture. Cover qualifications, the standard of care,
+    the X-rays and MRI, the delay in diagnosis, and causation.
+
+- id: classic-grocery-slip
+  title: Grocery Store Slip and Fall
+  category: qa
+  tone: classic
+  tags: [civil, premises-liability]
+  idea: >-
+    Direct examination of a grocery store manager in a slip-and-fall case. Cover the spilled
+    liquid, inspection sweeps, wet floor signs, surveillance video, employee training, and
+    the incident report.
+
+- id: classic-construction-contract
+  title: Delayed Renovation Contract
+  category: qa
+  tone: classic
+  tags: [contract, deposition]
+  idea: >-
+    Deposition of a general contractor in a breach of contract dispute over a delayed
+    commercial renovation. Cover the bid, change orders, the payment schedule,
+    subcontractors, permits, inspections, and the punch list.
+
+- id: classic-warehouse-back-injury
+  title: Warehouse Back Injury
+  category: qa
+  tone: classic
+  tags: [workers-comp, hearing]
+  idea: >-
+    Workers' compensation hearing in which a warehouse employee describes a back injury from
+    lifting boxes. Cover job duties, the date of injury, how it was reported, the treating
+    physician, and light-duty restrictions.
+
+- id: classic-dui-stop
+  title: DUI Traffic Stop
+  category: qa
+  tone: classic
+  tags: [criminal, trial]
+  idea: >-
+    Direct and cross-examination of a patrol officer in a driving under the influence trial.
+    Cover the traffic stop, field sobriety tests, the breath test and its calibration, the
+    arrest report, and the body camera footage.
+
+- id: classic-ladder-defect
+  title: Defective Ladder Expert
+  category: qa
+  tone: classic
+  tags: [products-liability, expert]
+  idea: >-
+    Testimony of a mechanical engineer in a product liability case over a collapsed
+    extension ladder. Cover the design, load testing, warning labels, industry standards, the
+    failure analysis, and a safer alternative design.
+
+# --- Jury charge, zany -----------------------------------------------------------------------
+- id: jc-inflatable-gorilla
+  title: The Highway Gorilla Charge
+  category: jury_charge
+  tone: zany
+  tags: [civil, negligence]
+  idea: >-
+    Jury charge in a negligence trial over a giant inflatable gorilla that broke loose from a
+    car lot and drifted onto a highway. Define negligence, proximate cause, comparative fault,
+    and foreseeability, and explain how to weigh the meteorologist's testimony.
+
+- id: jc-heirloom-tomato
+  title: The Stolen Heirloom Tomato
+  category: jury_charge
+  tone: zany
+  tags: [criminal, theft]
+  idea: >-
+    Jury charge in a criminal trial for the theft of a prize-winning heirloom tomato from a
+    community garden. Explain the elements of larceny, intent to permanently deprive,
+    circumstantial evidence, and how to treat the garden club's photographs.
+
+- id: jc-trapeze-contract
+  title: The Trapeze Troupe Contract
+  category: jury_charge
+  tone: zany
+  tags: [civil, contract]
+  idea: >-
+    Jury instructions in a breach of contract case between a traveling circus and a trapeze
+    troupe. Define offer, acceptance, consideration, material breach, and mitigation of
+    damages, and the meaning of "act of God" in the big top's tent contract.
+
+- id: jc-croissant-review
+  title: A Crime Against Butter
+  category: jury_charge
+  tone: zany
+  tags: [civil, defamation]
+  idea: >-
+    Jury charge in a defamation trial between rival bakeries over an online review calling a
+    croissant "a crime against butter." Explain defamation, statements of opinion versus fact,
+    actual malice, truth as a defense, and damages.
+
+- id: jc-lawn-ornaments
+  title: The Cul-de-Sac Rearrangement
+  category: jury_charge
+  tone: zany
+  tags: [criminal, mischief]
+  idea: >-
+    Charge to the jury in a criminal mischief case about the midnight rearrangement of every
+    lawn ornament on a cul-de-sac. Explain the elements of the offense, accomplice liability,
+    eyewitness identification, and reasonable doubt.
+
+- id: jc-boxing-kangaroo
+  title: The Pet Kangaroo Charge
+  category: jury_charge
+  tone: zany
+  tags: [civil, strict-liability]
+  idea: >-
+    Jury instructions in a strict liability case about a pet kangaroo that boxed a mail
+    carrier's satchel into a pond. Define a wild animal, strict liability, the owner's
+    knowledge of dangerous tendencies, and damages to property.
+
+- id: jc-perpetual-motion-bike
+  title: The Perpetual Motion Bicycle
+  category: jury_charge
+  tone: zany
+  tags: [civil, fraud]
+  idea: >-
+    Jury charge in a fraud trial over a "perpetual motion" bicycle sold at a county fair.
+    Define misrepresentation, justifiable reliance, scienter, and damages, and explain how to
+    evaluate the competing physics professors' expert testimony.
+
+- id: jc-houseboat-regatta
+  title: The Houseboat in the Regatta
+  category: jury_charge
+  tone: zany
+  tags: [maritime, negligence]
+  idea: >-
+    Jury instructions in a maritime case about a houseboat that drifted through the middle of a
+    sailing regatta. Explain the rules of navigation, the duty of a vessel at anchor,
+    comparative fault, the burden of proof, and salvage awards.
+
+- id: jc-balloon-airspace
+  title: Trespass in the Airspace
+  category: jury_charge
+  tone: zany
+  tags: [civil, trespass]
+  idea: >-
+    Jury charge in a trespass trial brought by a rancher against a hot air balloon festival.
+    Explain trespass to land, rights to the airspace above it, necessity as a defense,
+    nominal damages, and the preponderance of the evidence.
+
+- id: jc-self-lacing-sneakers
+  title: The Sneakers That Wouldn't Unlace
+  category: jury_charge
+  tone: zany
+  tags: [products-liability]
+  idea: >-
+    Jury charge in a product liability trial over self-lacing sneakers that refused to unlace
+    for three days. Define design defect, failure to warn, the consumer expectations test,
+    causation, and the effect of the owner's software update.
+
+- id: jc-thirty-seven-cats
+  title: The Estate and the Cats
+  category: jury_charge
+  tone: zany
+  tags: [probate, will-contest]
+  idea: >-
+    Jury instructions in a will contest where the deceased left her whole estate to the
+    caretaker of her thirty-seven cats. Explain testamentary capacity, undue influence, the
+    burden of proof, and how to weigh the attesting witnesses' testimony.
+
+- id: jc-fake-health-inspector
+  title: The Doughnut Shop Inspector
+  category: jury_charge
+  tone: zany
+  tags: [criminal, impersonation]
+  idea: >-
+    Jury charge in a criminal case of impersonating a health inspector at a doughnut shop to
+    get free crullers. Explain the elements of impersonating a public official, intent, the
+    defendant's right not to testify, and witness credibility.
+
+- id: jc-lost-sock-jingle
+  title: The Lost Sock Jingle
+  category: jury_charge
+  tone: zany
+  tags: [copyright]
+  idea: >-
+    Jury charge in a copyright trial over a viral jingle about a lost sock. Define
+    originality, access, substantial similarity, and independent creation, and explain how
+    to consider the musicologists' expert testimony.
+
+- id: jc-holiday-lights
+  title: Two Thousand Cars a Night
+  category: jury_charge
+  tone: zany
+  tags: [civil, nuisance]
+  idea: >-
+    Jury instructions in a nuisance case over a neighbor's holiday light display that draws
+    two thousand cars a night. Define private nuisance, unreasonable interference, the
+    character of the neighborhood, and the measure of damages.
+
+- id: jc-roller-rink
+  title: Disco Night at the Roller Rink
+  category: jury_charge
+  tone: zany
+  tags: [civil, premises-liability]
+  idea: >-
+    Jury charge in a premises liability trial from a roller rink's disco night. Explain the
+    duty owed to invitees, open and obvious hazards, comparative negligence, assumption of
+    risk, and the effect of the mirror ball's lighting.
+
+- id: jc-lasagna-burglary
+  title: The Leftover Lasagna Burglary
+  category: jury_charge
+  tone: zany
+  tags: [criminal, burglary]
+  idea: >-
+    Jury charge in a burglary trial where the only thing taken was a refrigerator full of
+    leftover lasagna. Explain the elements of burglary, entry with intent, the value of
+    property, lesser included offenses, and the presumption of innocence.
+
+- id: jc-character-performer
+  title: The Theme Park Character
+  category: jury_charge
+  tone: zany
+  tags: [employment, discrimination]
+  idea: >-
+    Jury instructions in an employment discrimination case brought by a theme park's costumed
+    character performer. Define adverse employment action, pretext, mixed motives, the
+    burden-shifting framework, and back pay.
+
+- id: jc-robotics-trophy
+  title: Who Built the Robot
+  category: jury_charge
+  tone: zany
+  tags: [civil, conversion]
+  idea: >-
+    Jury charge in a conversion case over a hand-built robot that won a regional robotics
+    competition. Explain conversion, ownership, joint authorship of a design, demand and
+    refusal, and the measure of damages.
+
+- id: jc-flooded-tent
+  title: The Waterproof Tent
+  category: jury_charge
+  tone: zany
+  tags: [civil, warranty]
+  idea: >-
+    Jury charge in a breach of warranty case about a "waterproof" tent that flooded at a music
+    festival. Define express warranty, the implied warranty of merchantability, disclaimers,
+    notice of breach, and incidental damages.
+
+- id: jc-unicorn-hair
+  title: Genuine Unicorn Hair
+  category: jury_charge
+  tone: zany
+  tags: [criminal, fraud]
+  idea: >-
+    Jury instructions in a criminal trial for selling "genuine unicorn hair" at a craft fair.
+    Explain theft by deception, intent to defraud, the defendant's prior statements, and how
+    to consider the laboratory's fiber analysis.
+
+- id: jc-ghost-hunters-bnb
+  title: The Ghost Hunters' Contract
+  category: jury_charge
+  tone: zany
+  tags: [civil, contract]
+  idea: >-
+    Jury charge in a contract trial between a ghost-hunting film crew and a castle-themed bed
+    and breakfast. Explain implied terms, the parol evidence rule, the covenant of good faith
+    and fair dealing, and liquidated damages.
+
+- id: jc-garden-show-conspiracy
+  title: The Garden Show Conspiracy
+  category: jury_charge
+  tone: zany
+  tags: [civil, conspiracy]
+  idea: >-
+    Jury charge in a civil conspiracy case alleging three neighbors schemed to win every
+    ribbon at a garden show. Define conspiracy, overt acts, agreement inferred from conduct,
+    the liability of each member, and damages.
+
+- id: jc-mower-parade
+  title: The Mower in the Parade
+  category: jury_charge
+  tone: zany
+  tags: [civil, negligence]
+  idea: >-
+    Jury charge in a negligent entrustment case: a parent lent a teenager the family riding
+    mower for a neighborhood parade. Define entrustment, knowledge of inexperience, proximate
+    cause, and comparative fault.
+
+- id: jc-dragon-hot-sauce
+  title: Two Dragons on the Label
+  category: jury_charge
+  tone: zany
+  tags: [trademark]
+  idea: >-
+    Jury charge in a trademark case between two small hot sauce makers whose labels both show
+    a fire-breathing dragon. Explain likelihood of confusion, the strength of the mark, the
+    defendant's intent, and evidence of actual confusion.
+
+- id: jc-bowling-trophy
+  title: The Championship Bowling Trophy
+  category: jury_charge
+  tone: zany
+  tags: [criminal, stolen-property]
+  idea: >-
+    Jury instructions in a criminal case about a stolen championship bowling trophy found in
+    the defendant's trunk. Explain possession of stolen property, knowledge, the inference
+    from recent possession, and the presumption of innocence.
+
+- id: jc-goats-in-vineyard
+  title: Goats in the Vineyard
+  category: jury_charge
+  tone: zany
+  tags: [civil, agricultural]
+  idea: >-
+    Jury charge in an animal trespass case: a herd of goats ate a vineyard's leaves the week
+    before harvest. Explain the duty to fence livestock, the open range doctrine, causation,
+    and the measure of crop damages.
+
+- id: jc-karaoke-drone
+  title: The Backyard Karaoke Drone
+  category: jury_charge
+  tone: zany
+  tags: [civil, privacy]
+  idea: >-
+    Jury charge in an invasion of privacy case about a neighbor's drone filming backyard
+    karaoke. Define intrusion upon seclusion, a reasonable expectation of privacy, highly
+    offensive conduct, and nominal and punitive damages.
+
+- id: jc-pickleball
+  title: The Pickleball Tournament
+  category: jury_charge
+  tone: zany
+  tags: [civil, sports]
+  idea: >-
+    Jury instructions in a sports injury case from a senior pickleball tournament. Explain
+    the inherent risk doctrine, recklessness, the effect of a signed waiver, and how to weigh
+    testimony from the line judges.
+
+- id: jc-carnival-tickets
+  title: Counterfeit Ride Tickets
+  category: jury_charge
+  tone: zany
+  tags: [criminal, forgery]
+  idea: >-
+    Jury charge in a forgery case involving counterfeit carnival ride tickets. Explain the
+    elements of forgery, intent to defraud, expert printing evidence, accomplice testimony,
+    and the requirement of a unanimous verdict.
+
+- id: jc-rocketry-treasurer
+  title: The Rocketry Club Treasurer
+  category: jury_charge
+  tone: zany
+  tags: [civil, fiduciary]
+  idea: >-
+    Jury charge in a breach of fiduciary duty case against the treasurer of a model rocketry
+    club who spent the dues on a launch pad. Define fiduciary duty, the duty of loyalty, an
+    accounting, and the business judgment rule.
+
+- id: jc-boathouse-title
+  title: The Lakeside Boathouse
+  category: jury_charge
+  tone: zany
+  tags: [civil, property]
+  idea: >-
+    Jury charge in a slander of title case over a disputed claim to a lakeside boathouse.
+    Explain slander of title, falsity, malice, special damages, and how to consider the county
+    recorder's deeds and the old survey.
+
+- id: jc-snowball-battery
+  title: The Snowball Fight Charge
+  category: jury_charge
+  tone: zany
+  tags: [criminal, battery]
+  idea: >-
+    Jury charge in a misdemeanor battery trial arising from an office snowball fight that went
+    too far. Explain the elements of battery, consent within a game, self-defense, and the
+    difference between intent and accident.
+
+# --- Jury charge, classic --------------------------------------------------------------------
+- id: classic-jc-reasonable-doubt
+  title: Reasonable Doubt Charge
+  category: jury_charge
+  tone: classic
+  tags: [criminal]
+  idea: >-
+    A judge's charge to the jury in a criminal trial covering the presumption of innocence,
+    the burden of proof, reasonable doubt, the credibility of witnesses, direct and
+    circumstantial evidence, and the duty to deliberate.
+
+- id: classic-jc-auto-negligence
+  title: Auto Negligence Charge
+  category: jury_charge
+  tone: classic
+  tags: [civil, negligence]
+  idea: >-
+    Jury instructions in a civil negligence trial arising from a car accident: duty of care,
+    breach, proximate cause, comparative negligence, the preponderance of the evidence, and
+    compensatory damages for medical bills and pain and suffering.
+
+# --- Literary, zany --------------------------------------------------------------------------
+- id: lit-reporter-banquet
+  title: Spell That for the Record
+  category: literary
+  tone: zany
+  tags: [speech]
+  idea: >-
+    A retired court reporter's after-dinner speech at a bar association banquet about the
+    strangest things she ever had to spell for the record: a parrot's name, a chemical
+    compound, a town with no vowels, and a witness who answered only in rhyme.
+
+- id: lit-vending-machine
+  title: The Courthouse Vending Machine
+  category: literary
+  tone: zany
+  tags: [story]
+  idea: >-
+    A short story narrated by a courthouse vending machine that has watched thirty years of
+    jurors, attorneys, and bailiffs come and go, with vivid detail about lunch recesses,
+    exact change, long deliberations, and one unforgettable verdict.
+
+- id: lit-gavel-history
+  title: In Praise of the Gavel
+  category: literary
+  tone: zany
+  tags: [essay]
+  idea: >-
+    An essay on the history and etiquette of the humble gavel: hardwoods, sound blocks, the
+    gavels of legislatures and auction houses, famous misuses, and the night a gavel-squeaking
+    contest was ruled out of order.
+
+- id: lit-roadside-giants
+  title: Road Trip to the Roadside Giants
+  category: literary
+  tone: zany
+  tags: [travel]
+  idea: >-
+    A travel essay about a week-long road trip to visit the largest roadside objects in the
+    country: a ball of twine, a frying pan, a fiberglass fish, with careful descriptions of the
+    small towns, diners, and festivals along the way.
+
+- id: lit-clown-commencement
+  title: Commencement at Clown College
+  category: literary
+  tone: zany
+  tags: [speech]
+  idea: >-
+    A commencement speech to the graduating class of a clown college, full of earnest advice
+    about timing, humility, oversized shoes, seltzer etiquette, and the dignity of falling
+    down in public.
+
+- id: lit-raccoon-night
+  title: One Night with a City Raccoon
+  category: literary
+  tone: zany
+  tags: [narration, nature]
+  idea: >-
+    A nature documentary narration following a city raccoon through one night of foraging,
+    with detail on alleyways, recycling bins, rooftop routes, a locked compost bin, and a
+    long-running rivalry with a possum.
+
+- id: lit-lighthouse-journal
+  title: The Lighthouse Keeper's Winter
+  category: literary
+  tone: zany
+  tags: [journal]
+  idea: >-
+    A lighthouse keeper's journal over one stormy winter, describing fog signals, supply
+    boats, a stranded schooner, the lens and its brass fittings, a cat named Bosun, and the
+    long nights of watching the lamp.
+
+- id: lit-office-fridge-epic
+  title: The Great Fridge Cleanout
+  category: literary
+  tone: zany
+  tags: [essay, humor]
+  idea: >-
+    A mock-heroic essay on the great office refrigerator cleanout, treating mystery
+    containers, expired yogurt, a forgotten birthday cake, and the passive-aggressive note on
+    the door as an epic quest.
+
+- id: lit-knitting-champion
+  title: The Champion Knitter Speaks
+  category: literary
+  tone: zany
+  tags: [speech]
+  idea: >-
+    A motivational talk by a champion competitive knitter about patience and precision,
+    covering stitch tension, cable patterns, timed rounds, superstitions about needles, and
+    the year the yarn ran out in the final minute.
+
+- id: lit-odd-old-laws
+  title: The Town's Oddest Old Laws
+  category: literary
+  tone: zany
+  tags: [lecture, history]
+  idea: >-
+    A history lecture on strange old laws still on the books in an invented river town, such
+    as a ban on whistling at hens and a rule against carrying ice cream in a back pocket,
+    explaining how each one came to be passed.
+
+- id: lit-pumpkin-jury
+  title: The Jury and the Pumpkin
+  category: literary
+  tone: zany
+  tags: [story]
+  idea: >-
+    A short story about a small-town jury that must decide which of two neighbors owns a
+    prize-winning pumpkin, told by the jury foreperson, a retired schoolteacher who keeps
+    careful notes and a thermos of cocoa.
+
+- id: lit-soup-essay
+  title: A Short History of Soup
+  category: literary
+  tone: zany
+  tags: [essay, food]
+  idea: >-
+    A culinary essay on the science and history of soup: stocks and emulsions, regional
+    traditions, soup kitchens, the chemistry of a good broth, and why soup has settled more
+    family arguments than any court.
+
+- id: lit-goose-eulogy
+  title: Farewell to Gerald the Goose
+  category: literary
+  tone: zany
+  tags: [speech]
+  idea: >-
+    A eulogy for a beloved town mascot, a goose named Gerald who patrolled the courthouse
+    square for nineteen years, delivered by the mayor with affection, dry humor, and a list
+    of the officials Gerald chased.
+
+- id: lit-space-station-life
+  title: Haircuts in Zero Gravity
+  category: literary
+  tone: zany
+  tags: [speech, science]
+  idea: >-
+    An after-dinner speech by an astronaut about everyday life on a space station: sleeping
+    bags strapped to the wall, floating crumbs, exercise bands, recycled water, and how to cut
+    hair in zero gravity.
+
+- id: lit-learning-to-sail
+  title: Learning to Sail at Fifty
+  category: literary
+  tone: zany
+  tags: [essay, memoir]
+  idea: >-
+    A personal essay about learning to sail at fifty, full of nautical vocabulary: tacking and
+    jibing, halyards and sheets, a capsized dinghy, three essential knots, and a patient
+    instructor named Captain Ruth.
+
+- id: lit-cats-and-tables
+  title: Why Cats Knock Things Over
+  category: literary
+  tone: zany
+  tags: [science, humor]
+  idea: >-
+    A popular science piece on why cats knock things off tables, covering predatory instinct,
+    attention seeking, the physics of falling glassware, and interviews with invented animal
+    behaviorists and their long-suffering households.
+
+- id: lit-lumberjack-reporter
+  title: The Lumberjack Court Reporter
+  category: literary
+  tone: zany
+  tags: [tall-tale]
+  idea: >-
+    A tall tale about a lumberjack who could write two hundred and sixty words a minute on a
+    steno machine carved from a pine stump and became the fastest court reporter in the north
+    woods.
+
+- id: lit-sign-spinners
+  title: Keynote for the Sign Spinners
+  category: literary
+  tone: zany
+  tags: [speech, business]
+  idea: >-
+    A keynote speech at a convention of professional sign spinners on the art and economics of
+    the arrow sign: weather, choreography, wrist injuries, roadside marketing, and the
+    future of the industry.
+
+- id: lit-umbrella-history
+  title: The Umbrella Through History
+  category: literary
+  tone: zany
+  tags: [essay, history]
+  idea: >-
+    An essay tracing the umbrella from ancient royal courts to modern sidewalks, with detail on
+    ribs, canopies, ferrules, etiquette, the parasol craze, and the eternal problem of losing
+    one on a train.
+
+- id: lit-substitute-bailiff
+  title: The Substitute Bailiff
+  category: literary
+  tone: zany
+  tags: [story]
+  idea: >-
+    A comic story narrated by a substitute bailiff on his first day: a jury that keeps
+    ordering pizza, a lawyer allergic to wood paneling, a stuck elevator, and a judge's
+    escaped pet hamster under the witness stand.
+
+- id: lit-frog-jumping-festival
+  title: The Frog-Jumping Festival
+  category: literary
+  tone: zany
+  tags: [speech]
+  idea: >-
+    A small-town mayor's radio address announcing the annual frog-jumping festival: its rules,
+    sponsors, parking arrangements, the food tents, and the history of the champion frog,
+    Big Leon.
+
+- id: lit-octopus
+  title: The Mind of the Octopus
+  category: literary
+  tone: zany
+  tags: [science, nature]
+  idea: >-
+    A natural history essay on the octopus: camouflage, intelligence, eight arms and their
+    suckers, aquarium escapes, short lifespans, and what an octopus might say if it were ever
+    called to testify.
+
+- id: lit-dinosaur-park-summer
+  title: Summer at the Dinosaur Park
+  category: literary
+  tone: zany
+  tags: [memoir]
+  idea: >-
+    A short memoir of a summer job at a roadside dinosaur park, describing fiberglass
+    sculptures, sunburned tourists, the gift shop's plastic eggs, a broken animatronic
+    triceratops, and a thunderstorm that emptied the parking lot.
+
+- id: lit-judge-farewell
+  title: A Judge's Farewell Dinner
+  category: literary
+  tone: zany
+  tags: [speech]
+  idea: >-
+    A retiring judge's speech at her farewell dinner, recalling her oddest cases: a contested
+    parrot, a haunted timeshare, a jury that deliberated over a single bowling pin, and the
+    day the courtroom clock ran backward.
+
+- id: lit-perfect-excuse
+  title: The Art of the Perfect Excuse
+  category: literary
+  tone: zany
+  tags: [essay, humor]
+  idea: >-
+    A humorous essay on the art of the excuse, from the dog that ate the homework to the alarm
+    clock conspiracy, with examples a teacher, a boss, and a traffic court judge have all
+    heard too many times.
+
+- id: lit-canal-history
+  title: Digging the Canal
+  category: literary
+  tone: zany
+  tags: [history, narrative]
+  idea: >-
+    A historical narrative about the building of an invented canal in the 1830s: surveyors,
+    locks and aqueducts, mules on the towpath, floods, labor disputes, and the grand opening
+    when the first boat ran aground.
+
+- id: lit-cheese-to-the-moon
+  title: Cheese for the Lunar Colony
+  category: literary
+  tone: zany
+  tags: [story, science-fiction]
+  idea: >-
+    A science fiction story told as the log of a cargo ship hauling a single enormous wheel of
+    aged cheese to a lunar colony, with docking procedures, customs inspections, and a crew
+    vote on whether to sample it.
+
+# --- Literary, classic -----------------------------------------------------------------------
+- id: classic-lit-jury-service
+  title: Law Day Speech on Juries
+  category: literary
+  tone: classic
+  tags: [speech]
+  idea: >-
+    A Law Day speech by a state bar president on the importance of jury service, the history
+    of trial by jury, the summons and selection process, and the role of ordinary citizens in
+    the justice system.

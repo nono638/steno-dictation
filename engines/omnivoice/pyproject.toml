@@ -1,0 +1,27 @@
+[project]
+name = "steno-engine-omnivoice"
+version = "0.1.0"
+description = "Isolated OmniVoice worker env for steno-dictation (code Apache 2.0, weights CC-BY-NC: personal mode only)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "omnivoice==0.2.1",
+    "torch==2.11.0",
+    "torchaudio==2.11.0",
+    "numpy",
+    "soundfile",
+]
+
+[tool.uv]
+package = false
+cache-dir = "../../.cache/uv"
+python-preference = "only-managed"
+python-downloads = "manual"
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

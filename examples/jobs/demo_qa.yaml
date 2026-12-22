@@ -1,0 +1,16 @@
+# Demo: a full 5-minute, four-voice Q&A take at 225 WPM (RPR testimony leg).
+name: demo-qa
+idea: >
+  A civil trial over a fire that destroyed a furniture warehouse. A certified fire
+  investigator testifies on direct examination about burn patterns, the point of origin,
+  an overloaded extension cord, and why she ruled out arson.
+guidance: Include a few numbers, times, and measurements; one objection with a ruling.
+include:
+  - term: char
+    min: 2
+  - accelerant
+llm:
+  provider: ollama
+  model: gemma4:26b
+variants:
+  - {name: qa-5min-225, category: qa, minutes: 5, wpm: 225, speakers: 4}

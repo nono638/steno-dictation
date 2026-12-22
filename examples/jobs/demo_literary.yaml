@@ -1,0 +1,11 @@
+# Demo: a full 5-minute literary take at 180 WPM (RPR literary leg).
+name: demo-literary
+idea: >
+  A reflective essay on lighthouse keepers of the nineteenth century: the isolation, the
+  daily routine of trimming wicks and polishing lenses, storms, and what was lost when the
+  lights were automated.
+llm:
+  provider: ollama
+  model: gemma4:26b
+variants:
+  - {name: literary-5min-180, category: literary, minutes: 5, wpm: 180}

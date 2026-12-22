@@ -1,0 +1,41 @@
+# Project-local toolchain and environment (recreate with scripts/bootstrap.ps1)
+.venv/
+.tools/
+.cache/
+
+# Generated audio and reports
+outputs/
+*.wav
+*.mp3
+*.flac
+!tests/fixtures/**
+!src/steno_dictation/voicelib/**
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Machine-specific Claude Code settings
+.claude/settings.local.json
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+
+# API keys: never commit them (see `steno keys help`). The default keys file lives in the
+# per-user config folder, outside the project; these catch copies made by mistake.
+keys.env
+*.env
+.env*
+*.tmp
+
+# Installer build output (installer/build.ps1)
+installer/stage/
+installer/output/

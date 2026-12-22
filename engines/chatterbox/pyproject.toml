@@ -1,0 +1,29 @@
+[project]
+name = "steno-engine-chatterbox"
+version = "0.1.0"
+description = "Isolated Chatterbox (MIT) worker env for steno-dictation"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "chatterbox-tts==0.1.7",
+    "torch==2.11.0",
+    "torchaudio==2.11.0",
+    "numpy",
+    "soundfile",
+]
+
+[tool.uv]
+package = false
+cache-dir = "../../.cache/uv"
+python-preference = "only-managed"
+python-downloads = "manual"
+# chatterbox-tts pins torch/torchaudio 2.6, which has no sm_120 (RTX 50xx) kernels.
+override-dependencies = ["torch==2.11.0", "torchaudio==2.11.0"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

@@ -1,0 +1,15 @@
+{
+  "id": "scottish_m",
+  "name": "Scottish witness (M)",
+  "gender": "male",
+  "accent": "Scottish",
+  "role": "witness",
+  "description": "A man in his forties, a witness testifying in court. Clear, natural delivery. Speaks with a Scottish accent from Glasgow.",
+  "ref_text": "I was standing near the corner of Fifth and Main when I heard the first shot. I turned around and saw a man running toward the parking garage.",
+  "file": "ref.flac",
+  "origin": "Qwen3-TTS-12Hz-1.7B-VoiceDesign (synthetic; no real person)",
+  "reviewed": false,
+  "natural_wpm": {
+    "qwen3tts": 164.4
+  }
+}
