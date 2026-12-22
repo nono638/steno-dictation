@@ -4,7 +4,19 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+### Added
+- **Recordings on a rented GPU (RunPod) are switched on.** The program that runs there is
+  published, and a first real recording was made with it: a minute and a half at 200 WPM took
+  7 minutes and about 4 cents. The estimates before a run, the help, and the website use that
+  measurement now.
+- The website, with the three ways to make recordings.
+
 ### Fixed
+- Rented GPUs, found on the first real runs: the program on the GPU crashed as it started; a run
+  right after a failed one stopped with a message about account limits; a key that may not send
+  work, or can't read the account's credit one way, was called a bad key; `steno batch` showed
+  a programmer's error instead of the message.
+- Rent a GPU: small print under step 5 was cut off in some window sizes.
 - A plain Q. and A. script (no "BY MR. ...:" line) introduced its lawyer as "I'm Q, the
   examining attorney." It says "I'm the examining attorney." now.
 - When the dictionary couldn't be read, the required and forbidden word boxes looked their

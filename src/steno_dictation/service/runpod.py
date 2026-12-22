@@ -5,7 +5,7 @@ The account (key, credit), the user's choices with their sensible defaults, the 
 endpoint the app makes (``ensure_endpoint``), jobs (``run``, ``status``, ``cancel``), and
 removing everything. ``service/rental.py`` uses it to make a run's recordings; scripts are not
 written on RunPod. Every call was checked against RunPod's docs on 2026-12-16 (list in the
-plan); none of the endpoint and job calls has been tried on the real service yet.
+plan), and a first real recording was made on 2026-12-22.
 
 The key comes only from ``credentials`` (provider ``runpod``) and goes only to RunPod, over
 https. Everything the app makes on RunPod is named with ``NAME_PREFIX`` so it can find and
@@ -71,11 +71,12 @@ _POOL_CARDS = {  # what the GPU calls itself -> its pool
     "AMPERE_24": ("L4", "RTX A5000", "GeForce RTX 3090"),
     "ADA_24": ("GeForce RTX 4090",),
 }  # fmt: skip
-# Rough GPU seconds per second of recording, for the estimate before a run. Not measured on
-# these cards: Qwen3-TTS took about 0.7 s per second on an RTX 5090 (docs/findings/
-# 2026-10-19-engine-bakeoff.md), each line is usually read twice, and these are slower.
-_WORK_PER_SECOND = {"cheapest": 4.5, "faster": 3.0, "fastest": 2.0}
-_START_S = 180  # a GPU starting and loading the voices, also a guess
+# Rough GPU seconds per second of recording, for the estimate before a run. One measurement
+# (2026-12-22): an RTX A5000 ("faster") needed 84 s for a 93 s recording, one voice read twice
+# and the pace check included. The rest is a guess on the high side: the slowest "cheapest"
+# card, an RTX 2000 Ada, has well under half that card's memory speed.
+_WORK_PER_SECOND = {"cheapest": 2.5, "faster": 1.5, "fastest": 1.0}
+_START_S = 90  # starting and loading the voices (28 s that time), and gaps between the work
 GPU_CHOICES = {
     "cheapest": {
         "label": "Cheapest that works: 16 GB, about $0.58 an hour",

@@ -250,7 +250,7 @@ def test_rent_a_gpu_is_its_own_page_and_explains_time_cost_and_stopping(qtbot, t
     win.navigate("runpod")  # not connected: nothing is asked of RunPod
     assert win.current_page is page
     text = " ".join(w.text() for w in page.findChildren(QLabel))
-    assert "20 to 30 minutes" in text and "a few dollars" in text
+    assert "10 to 20 minutes" in text and "well under a dollar" in text
     assert "your own RunPod account" in text and runpod.PRICES_AS_OF in text
     assert "Pods" in text and "Serverless" in text  # a forgotten Pod keeps costing
     for n in range(1, 6):

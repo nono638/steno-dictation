@@ -34,9 +34,9 @@ the internet, from RunPod, a cloud company.
   sees your payment details.
 - **What it does**: records the voices and checks their pace. Scripts are written as usual
   (by Claude, ChatGPT, or Gemma on this computer), not on the rented GPU.
-- **Time**: usually about 20 to 30 minutes to record one dictation, much of it the rented GPU
-  starting up.
-- **Cost**: up to a few dollars of credit per dictation, often less. Prices change: press
+- **Time**: about 10 to 20 minutes for a 5-minute dictation, the first 5 or so waiting for
+  RunPod to get a GPU ready.
+- **Cost**: usually well under a dollar of credit per dictation. Prices change: press
   *Open RunPod's pricing page* for today's.
 - **It turns itself off** after its last job. Anything you start yourself on RunPod's website
   keeps costing until you stop it there.
@@ -60,14 +60,14 @@ credit is left."""
 
         cost = Card("How long it takes, and what it costs")
         cost.body.addWidget(_text(
-            "<b>Time:</b> recording one dictation usually keeps the rented GPU busy "
-            "for about 20 to 30 minutes. Much of that is the GPU starting up and loading its "
-            "programs; a second dictation right after is quicker."
+            "<b>Time:</b> expect to wait about 10 to 20 minutes for a 5-minute dictation. The "
+            "first 5 or so are RunPod getting a GPU ready, which isn't charged; a second "
+            "dictation right after is quicker."
         ))  # fmt: skip
         cost.body.addWidget(_text(
             "<b>Cost:</b> it's paid from credit you add to your own RunPod account, by the "
-            "second while the GPU works. One dictation may cost up to a few dollars of credit, "
-            "often less. When the credit runs out, renting stops (unless you turned on "
+            "second while the GPU works. One dictation usually costs well under a dollar of "
+            "credit. When the credit runs out, renting stops (unless you turned on "
             "RunPod's auto-pay, which adds more from your card). The app also stops at "
             "your monthly limit (step 5)."
         ))  # fmt: skip
