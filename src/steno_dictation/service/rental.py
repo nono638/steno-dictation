@@ -210,7 +210,7 @@ class Rental:
                     self._say("rented GPU: its setup is gone from RunPod; making it again")
                     self._set_up()
                     continue
-                if e.kind not in ("busy", "offline") or e.status == 429:
+                if e.kind not in ("busy", "offline") or e.status in runpod.PASSING:
                     self._forget(job)  # refused, so never queued
                     raise
                 # It may have been queued although no answer came, and a second copy would be

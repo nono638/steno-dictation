@@ -134,10 +134,13 @@ def test_runpods_sdk_is_told_not_to_log_what_is_said():
 
 def test_the_workflow_publishes_the_name_the_app_asks_for():
     flow = (ROOT / ".github" / "workflows" / "worker-image.yml").read_text(encoding="utf-8")
-    assert "/steno-worker:$version" in flow and "engines/runpod/Dockerfile" in flow
+    assert "/steno-worker:$version-$build" in flow and "engines/runpod/Dockerfile" in flow
     assert "packages: write" in flow
     # the first published image couldn't start: now it has to do a job before it's published
     assert "push: true" not in flow
     assert flow.index("--test_input") < flow.index('docker push "$REF"')
+    code = (ROOT / "src/steno_dictation/service/runpod.py").read_text(encoding="utf-8")
+    assert re.findall(r"(?m)^IMAGE_BUILD = ([0-9]+)$", code) == [str(runpod.IMAGE_BUILD)]
     if runpod.IMAGE:
+        assert runpod.image_ref().endswith(f"-{runpod.IMAGE_BUILD}")
         assert re.fullmatch(r"ghcr\.io/[a-z0-9-]+/steno-worker", runpod.IMAGE)

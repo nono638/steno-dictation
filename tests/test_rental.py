@@ -58,6 +58,26 @@ def test_one_job_sets_the_gpu_up_works_and_counts_its_cost(fake, tmp_path):
     assert "about $0.0" in r.said[-1]
 
 
+def test_an_endpoint_that_was_just_turned_on_gets_its_job_a_moment_later(fake, tmp_path):
+    """After a failed run the endpoint is off (``park``). Turned on again, its job address
+    answered 409 for a moment, and the run stopped with "your account is at one of its limits"."""
+    fake.faults = [["POST", "/run", 409, 2]]
+    r = rent(tmp_path)
+    assert r.call(JOB)["clips"]
+    r.close()
+    assert fake.asked("POST", "/run") == 3 and fake.asked("POST", "/purge-queue") == 0
+    assert spend.open_jobs() == []
+
+
+def test_an_endpoint_that_stays_off_ends_the_run_and_leaves_nothing_behind(fake, tmp_path):
+    fake.faults = [["POST", "/run", 409, 99]]
+    r = rent(tmp_path)
+    with pytest.raises(runpod.RunPodError) as e:
+        r.call(JOB)
+    r.close()
+    assert e.value.kind == "busy" and spend.open_jobs() == []
+
+
 def test_the_key_goes_only_in_the_header_and_only_to_runpod(fake, tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     fake.faults = [["GET", "/status/", 500, 1], ["POST", "/v2/serverless", 409, 1]]

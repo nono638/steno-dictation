@@ -28,9 +28,12 @@ log = logging.getLogger("steno.runpod")
 
 # The program that runs on the rented GPU, as a public container image: "ghcr.io/<owner>/
 # steno-worker", built for every release by .github/workflows/worker-image.yml and tagged with
-# the app's version. While it's empty nothing can be rented, and the app says so before a run
-# (``NOT_AVAILABLE``). Set it once the image is published and public.
+# the app's version and ``IMAGE_BUILD``. While it's empty nothing can be rented, and the app says
+# so before a run (``NOT_AVAILABLE``). Set it once the image is published and public.
 IMAGE = "ghcr.io/nono638/steno-worker"
+# Raise it whenever the image is published again for the same version of the app: RunPod's
+# machines keep a copy by its tag, so a tag must never get a second content.
+IMAGE_BUILD = 2
 
 REST = "https://api.runpod.io"
 JOBS = "https://api.runpod.ai/v2"
@@ -136,7 +139,7 @@ def image_ref() -> str:
     """The exact image this version of the app works with ("" while renting isn't possible)."""
     from steno_dictation.service.updates import current_version
 
-    return f"{IMAGE}:{current_version()}" if IMAGE else ""
+    return f"{IMAGE}:{current_version()}-{IMAGE_BUILD}" if IMAGE else ""
 
 
 def available() -> bool:
@@ -222,17 +225,22 @@ def _key() -> str:
         ) from None
 
 
+# Refused for now, so nothing was done: too many requests, or an endpoint that was off until a
+# moment ago (its job address answered 409 a second after it was turned on, 2026-12-22)
+PASSING = (409, 429)
+
+
 def _call(method: str, url: str, body=None, key: str | None = None, tries: int = 1,
           timeout: float = TIMEOUT_S) -> dict:  # fmt: skip
-    """One call. ``tries`` > 1: tried again after "too many requests" (any method: nothing was
-    done), and after a lost connection or RunPod's own errors except for POST, which may have
-    worked although no answer came (its callers look before they repeat it)."""
+    """One call. ``tries`` > 1: tried again after a refusal that passes (``PASSING``, any method:
+    nothing was done), and after a lost connection or RunPod's own errors except for POST,
+    which may have worked although no answer came (its callers look before they repeat it)."""
     key = key or _key()
     for attempt in range(1, tries + 1):
         try:
             return _once(method, url, body, key, timeout)
         except _Wait as w:
-            again = attempt < tries and (w.error.status == 429 or method != "POST")
+            again = attempt < tries and (w.error.status in PASSING or method != "POST")
             if w.error.kind not in ("busy", "offline") or not again:
                 raise w.error from None
             pause = w.after if w.after is not None else 2.0**attempt
@@ -296,6 +304,8 @@ def _once(method: str, url: str, body, key: str, timeout: float) -> dict:
         kind, message = _REFUSED.get(e.code, ("busy", BUSY))
         if e.code == 403 and url.startswith(JOBS):
             message = _MAY_NOT_SEND
+        if e.code == 409 and url.startswith(JOBS):  # turned back on a moment ago, after `park`
+            kind, message = "busy", BUSY
         after = None
         try:
             after = max(0.0, float((e.headers or {}).get("Retry-After")))

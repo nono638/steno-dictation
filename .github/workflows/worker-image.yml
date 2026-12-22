@@ -1,5 +1,5 @@
 # Builds the program that runs on a rented RunPod GPU (engines/runpod/Dockerfile) and publishes
-# it to this repository's GitHub Container Registry as ghcr.io/<owner>/steno-worker:<version>.
+# it to this repository's GitHub Container Registry as ghcr.io/<owner>/steno-worker:<version>-<IMAGE_BUILD>.
 #
 # Runs when a release is published, or by hand (Actions -> Worker image -> Run workflow).
 # After the first run: make the package public (GitHub -> your profile -> Packages ->
@@ -21,9 +21,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  name:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    outputs:
+      ref: ${{ steps.image.outputs.ref }}
+      published: ${{ steps.image.outputs.published }}
     steps:
       - uses: actions/checkout@v7
 
@@ -39,7 +41,21 @@ jobs:
             echo "::error::The release is $RELEASE but pyproject.toml says $version. The app asks for the image tagged with its own version."
             exit 1
           fi
-          echo "ref=ghcr.io/${OWNER,,}/steno-worker:$version" >> "$GITHUB_OUTPUT"
+          build=$(sed -n 's/^IMAGE_BUILD = \([0-9][0-9]*\)$/\1/p' src/steno_dictation/service/runpod.py)
+          ref="ghcr.io/${OWNER,,}/steno-worker:$version-$build"
+          if docker manifest inspect "$ref" > /dev/null 2>&1; then
+            echo "published=yes" >> "$GITHUB_OUTPUT"
+            echo "::notice::$ref is published already, so nothing was built. RunPod's machines keep copies by tag: to change the image, raise IMAGE_BUILD in service/runpod.py first."
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: name
+    if: needs.name.outputs.published != 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Free disk space # the image is large: PyTorch, CUDA libraries, and the voice model
         run: |
@@ -60,7 +76,7 @@ jobs:
           platforms: linux/amd64
           load: true # published only after the next step
           provenance: false
-          tags: ${{ steps.image.outputs.ref }}
+          tags: ${{ needs.name.outputs.ref }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
@@ -69,7 +85,7 @@ jobs:
       # it's the same program and models; without a network, as nothing may be downloaded later.
       - name: Make one line and check its pace
         env:
-          REF: ${{ steps.image.outputs.ref }}
+          REF: ${{ needs.name.outputs.ref }}
         run: |
           job='{"id": "check", "input": {"op": "synth", "batch": 1, "items": [{"text": "Good morning.", "voice": "british_m", "speed": 1.0}]}}'
           docker run --rm --network none "$REF" python -u engines/runpod/handler.py --test_input "$job" > start.log 2>&1 \
@@ -86,5 +102,5 @@ jobs:
 
       - name: Publish
         env:
-          REF: ${{ steps.image.outputs.ref }}
+          REF: ${{ needs.name.outputs.ref }}
         run: docker push "$REF"
