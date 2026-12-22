@@ -102,6 +102,7 @@ class Config:
     sha256: str = ""
     size_mb: int = 0
     runpod: bool = False
+    runpod_status: str = ""  # on the front page: how far renting has been tested
 
     def __post_init__(self):
         if self.repo and not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", self.repo):
@@ -147,8 +148,9 @@ def load_config() -> Config:
     updates = (ROOT / "src/steno_dictation/service/updates.py").read_text(encoding="utf-8")
     repo = re.search(r'^REPO\s*=\s*"([^"]*)"', updates, re.MULTILINE)[1]
     data = tomllib.loads((HERE / "site.toml").read_text(encoding="utf-8"))
-    r = data["release"]
-    return Config(repo, r["version"], r["sha256"].lower(), r["size_mb"], data["features"]["runpod"])
+    r, f = data["release"], data["features"]
+    return Config(repo, r["version"], r["sha256"].lower(), r["size_mb"], f["runpod"],
+                  f["runpod_status"])  # fmt: skip
 
 
 def note_release(installer: Path) -> None:
@@ -343,10 +345,15 @@ def doc_page(doc: Doc, cfg: Config) -> str:
 
 def download(cfg: Config) -> str:
     if not cfg.installer:
-        where = (f' It will be on <a href="{cfg.github}/releases">the GitHub releases page</a>.'
+        where = (f' It will be on <a href="{cfg.github}/releases">the GitHub releases page</a>. '
+                 'Until then, you can get the app only as '
+                 f'<a href="{cfg.github}">source code</a>. If '
+                 "you’re used to typing commands, you can "
+                 '<a href="install.html#installing-from-source-developers">run it from that</a>.'
                  if cfg.github else "")  # fmt: skip
-        return ('<div class="download"><p class="soon"><strong>Download coming soon.</strong> The '
-                f"installer isn't published yet.{where}</p></div>")  # fmt: skip
+        return ('<div class="download"><p class="soon"><strong>Download coming soon.</strong> This '
+                "is an early version of the website, and there’s no installer to download "
+                f"yet.{where}</p></div>")  # fmt: skip
     size = f", {cfg.size_mb} MB" if cfg.size_mb else ""
     return (
         f'<div class="download"><a class="button" href="{cfg.installer}">Download for '
@@ -402,6 +409,9 @@ def webp_size(path: Path) -> tuple[int, int]:
 
 def landing(cfg: Config) -> str:
     body = (HERE / "landing.html").read_text(encoding="utf-8")
+    # {{if runpod}} ... {{end}}: only when the app can rent a GPU
+    body = re.sub(r"\{\{if runpod\}\}(.*?)\{\{end\}\}", lambda m: m[1] if cfg.runpod else "",
+                  body, flags=re.DOTALL)  # fmt: skip
     body = re.sub(r'\{\{shot (\w+) "([^"]+)"\}\}', lambda m: shot(m[1], m[2]), body)
     parts = {
         "download": download(cfg),
@@ -413,8 +423,9 @@ def landing(cfg: Config) -> str:
             f"<span>{s}</span></label>" for s in SPEEDS),
         "source": (f' The source code is <a href="{cfg.github}">on GitHub</a>.'
                    if cfg.github else ""),
-        "rent": ('<p>No suitable card? You can <a href="rented-gpus.html">rent one by the '
-                 "minute</a> from RunPod, paid to them.</p>" if cfg.runpod else ""),
+        "ways": "Three" if cfg.runpod else "Two",
+        "runpod_status": (f"<p>{html.escape(cfg.runpod_status, quote=False)}</p>"
+                          if cfg.runpod_status else ""),
     }  # fmt: skip
     body = re.sub(r"\{\{(\w+)\}\}", lambda m: parts[m[1]], body)
     about = ("A free Windows app that makes dictation practice for court reporting students: "

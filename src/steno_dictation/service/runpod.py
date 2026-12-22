@@ -30,7 +30,7 @@ log = logging.getLogger("steno.runpod")
 # steno-worker", built for every release by .github/workflows/worker-image.yml and tagged with
 # the app's version. While it's empty nothing can be rented, and the app says so before a run
 # (``NOT_AVAILABLE``). Set it once the image is published and public.
-IMAGE = ""
+IMAGE = "ghcr.io/nono638/steno-worker"
 
 REST = "https://api.runpod.io"
 JOBS = "https://api.runpod.ai/v2"
@@ -260,6 +260,13 @@ _REFUSED = {  # HTTP status -> (kind, what to say); anything else is "busy"
     409: ("conflict", "Your RunPod account is at one of its limits, so the GPU couldn't be set "
           "up. On RunPod's Serverless page, remove an endpoint you don't use, then try again."),
 }  # fmt: skip
+# 403 from the address that takes jobs: a key can be allowed to set the GPU up and look at jobs,
+# but not to send any (seen on the first real run, 2026-12-22)
+_MAY_NOT_SEND = (
+    "The key works, but it may not send work to your rented GPU. On RunPod's Credentials page, "
+    "under API Keys, press the pencil beside the key and set Serverless endpoints to Read/Write "
+    "(not Read Only, and not Restricted to certain endpoints). Then try again."
+)
 _REFUSED |= dict.fromkeys((400, 413, 422), (
     "refused", "RunPod didn't accept this app's request. Check for a newer version of the app; "
     "if there's none, Help → Report a problem collects the details."))  # fmt: skip
@@ -287,6 +294,8 @@ def _once(method: str, url: str, body, key: str, timeout: float) -> dict:
                 pass
         log.info("RunPod %s %s: HTTP %s %s", method, url.split("?")[0], e.code, why)
         kind, message = _REFUSED.get(e.code, ("busy", BUSY))
+        if e.code == 403 and url.startswith(JOBS):
+            message = _MAY_NOT_SEND
         after = None
         try:
             after = max(0.0, float((e.headers or {}).get("Retry-After")))
@@ -322,7 +331,9 @@ def check_account(key: str | None = None, timeout: float = TIMEOUT_S) -> Account
         ) or {}
         credit, spend = me.get("clientBalance"), me.get("currentSpendPerHr")
     except RunPodError as e:  # the credit is nice to show, not needed
-        if e.kind in ("key", "offline"):
+        # 401 here isn't a bad key (that failed above): GraphQL gives it to a good key that has
+        # no GraphQL permission (seen 2026-12-22)
+        if e.kind == "offline":
             raise
     if credit is None:  # a key without GraphQL; or GraphQL is gone one day
         try:

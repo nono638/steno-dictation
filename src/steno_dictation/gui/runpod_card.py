@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFormLayout,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QSpinBox,
@@ -51,7 +52,9 @@ def _numbered(steps: QFormLayout, n: int, text: str, *extras) -> QVBoxLayout:
     text_label.setTextFormat(Qt.TextFormat.RichText)
     box.addWidget(text_label)
     for extra in extras:
-        if isinstance(extra, QWidget):
+        if isinstance(extra, QLabel):  # wrapped text: an aligned one gets too little height
+            box.addWidget(extra)
+        elif isinstance(extra, QWidget):
             box.addWidget(extra, 0, Qt.AlignmentFlag.AlignLeft)
         else:
             box.addLayout(extra)

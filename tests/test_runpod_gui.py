@@ -302,3 +302,15 @@ def test_a_job_that_doesnt_parse_counts_as_no_recording_time(qtbot, tmp_path):
     assert _recording_minutes(win.state) == pytest.approx(5.0)
     win.state.set(("variants",), "not a list")
     assert _recording_minutes(win.state) == 0.0
+
+
+def test_captions_under_a_step_have_room_for_all_their_lines(qtbot, tmp_path, monkeypatch):
+    """In a 1366-pixel window they got one line's height for two lines of text."""
+    _no_background(monkeypatch)
+    win, card = _card(qtbot, tmp_path, connected=False)
+    win.navigate("runpod")
+    win.resize(1366, 800)
+    win.show()
+    qtbot.waitUntil(lambda: card.choose_first.isVisible() and card.where.isVisible())
+    for caption in (card.choose_first, card.where):
+        qtbot.waitUntil(lambda c=caption: c.height() >= c.heightForWidth(c.width()), timeout=2000)

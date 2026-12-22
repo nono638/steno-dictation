@@ -1,9 +1,12 @@
 """Take the website's screenshots again, after the app's look changes (Windows):
 
-    .\\scripts\\uv.ps1 run python website/screenshots.py
+    .\\scripts\\uv.ps1 run python website/screenshots.py            # all of them
+    .\\scripts\\uv.ps1 run python website/screenshots.py runpod     # only these
 
 Opens the real window off screen on made-up sample data in a temporary folder, with a made-up
 graphics card, no keys, and no Ollama. Your own jobs, settings, keys, and grades are never read.
+Nothing can reach RunPod: the app's data folder is a temporary one too (so it finds no rented
+work to clean up), the keys file is an empty one in it, and the call that would go out is blocked.
 Writes website/static/shots/<name>-<light|dark>.webp; look at them before committing.
 """
 
@@ -114,7 +117,23 @@ def settle(app, seconds: float = 0.6) -> None:
         time.sleep(0.01)
 
 
-def main() -> None:
+def no_runpod() -> None:
+    """Stop here, before any window opens, if a key or a record of rented work can be seen."""
+    from steno_dictation import credentials
+    from steno_dictation.service import runpod, spend
+
+    def blocked(*args, **kwargs):
+        raise OSError("the screenshots never contact RunPod")
+
+    runpod._urlopen = blocked
+    if any(credentials.key_status(p).secret is not None for p in credentials.KEY_SPECS):
+        raise SystemExit("An API key is visible here. No pictures were made.")
+    if spend.used():
+        raise SystemExit("The real record of rented GPUs is visible here. No pictures were made.")
+
+
+def main(only: list[str]) -> None:
+    no_runpod()
     import steno_dictation.gui.system_info as system_info
     import steno_dictation.gui.widgets as widgets
     from steno_dictation import layout
@@ -132,7 +151,7 @@ def main() -> None:
 
     from PIL import Image
     from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtWidgets import QApplication, QScrollArea
+    from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 
     app = QApplication([])
     sample_job(layout.jobs_dir())
@@ -145,7 +164,8 @@ def main() -> None:
     THEME.apply("light")
     win = MainWindow(AppState(), restore=False)
     win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
-    win.resize(1220, 860)
+    size = (1220, 860)
+    win.resize(*size)
     win.show()
     win.docks["tips"].hide()
     state = win.state
@@ -174,6 +194,16 @@ def main() -> None:
         bar.setValue(bar.maximum())
         return page.result
 
+    def renting(page):
+        win.resize(size[0], 1500)  # the five steps are taller than the window
+        settle(app)
+        page.findChild(QScrollArea).ensureWidgetVisible(page.rented, 0, 24)
+        settle(app)
+        fifth = next(w for w in page.rented.findChildren(QLabel) if w.text() == "5.")
+        crop["height"] = fifth.mapTo(page.rented, QPoint(0, 0)).y() - 4
+        return page.rented
+
+    crop = {}  # "height": show only this much of the part, from its top
     # page -> the part of it to show (prepared first); the sidebar stays out of the pictures
     shots = {
         "idea": lambda p: cards(p)[0],
@@ -181,11 +211,17 @@ def main() -> None:
         "results": lambda p: cards(p)[0],
         "grade": graded,
         "progress": lambda p: cards(p)[0],
+        "runpod": renting,  # not connected: no account, credit, or key to show
     }
+    if unknown := set(only) - set(shots):
+        raise SystemExit(f"No picture named {', '.join(sorted(unknown))}; use {', '.join(shots)}")
+    shots = {name: part for name, part in shots.items() if not only or name in only}
     SHOTS.mkdir(parents=True, exist_ok=True)
     for theme in ("light", "dark"):
         THEME.apply(theme)
         for name, part in shots.items():
+            crop.clear()
+            win.resize(*size)
             win.navigate(name)
             settle(app)
             widget = part(win.pages[name])
@@ -193,7 +229,8 @@ def main() -> None:
             image = win.grab().toImage()
             scale = image.devicePixelRatio()
             at, pad = widget.mapTo(win, QPoint(0, 0)), 12
-            box = (at.x() - pad, at.y() - pad, widget.width() + 2 * pad, widget.height() + 2 * pad)
+            height = crop.get("height", widget.height() + pad)
+            box = (at.x() - pad, at.y() - pad, widget.width() + 2 * pad, height + pad)
             file = Path(os.environ["STENO_OUTPUT_DIR"]).parent / "shot.png"
             image.copy(*(round(v * scale) for v in box)).save(str(file))
             with Image.open(file) as im:
@@ -202,19 +239,21 @@ def main() -> None:
     os._exit(0)  # nothing to save
 
 
-def run() -> int:
+def run(only: list[str]) -> int:
     """The window in a process of its own, so its files are closed and can be deleted after."""
     with tempfile.TemporaryDirectory(prefix="steno-shots-") as tmp:
         env = {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.upper().endswith("_API_KEY")},
+            "STENO_DATA_DIR": str(Path(tmp) / "data"),
             "STENO_OUTPUT_DIR": str(Path(tmp) / "Steno Dictation Generator"),
             "STENO_KEYS_FILE": str(Path(tmp) / "keys.env"),
             "STENO_GUI_SETTINGS": str(Path(tmp) / "gui.ini"),
             "OLLAMA_HOST": "http://127.0.0.1:9",
             "QT_QPA_PLATFORM": "windows",
         }  # fmt: skip  (real fonts; never on screen)
-        return subprocess.run([sys.executable, __file__, "--child"], env=env).returncode
+        return subprocess.run([sys.executable, __file__, "--child", *only], env=env).returncode
 
 
 if __name__ == "__main__":
-    main() if "--child" in sys.argv else sys.exit(run())
+    names = [a for a in sys.argv[1:] if a != "--child"]
+    main(names) if "--child" in sys.argv else sys.exit(run(names))

@@ -538,9 +538,9 @@ begin
   Info.Width := UsePage.SurfaceWidth;
   Info.Height := ScaleY(60);
   Info.Top := UsePage.CheckListBox.Top + UsePage.CheckListBox.Height + ScaleY(8);
-  Info.Caption := 'RunPod: making recordings on RunPod comes in a later version of the app. ' +
-    'Until then, a RunPod-only install writes scripts with Claude or ChatGPT (your own key) ' +
-    'and grades transcripts. Connect your RunPod account on the app''s Rent a GPU page.';
+  Info.Caption := 'RunPod: you pay RunPod for the minutes a GPU works. A RunPod-only install writes ' +
+    'scripts with Claude or ChatGPT (your own key) and grades transcripts too. Connect your ' +
+    'RunPod account on the app''s Rent a GPU page.';
 
   PartsPage := CreateCustomPage(UsePage.ID, 'What to download',
     'Pick what Setup downloads now. Anything you leave out can be downloaded later from the ' +

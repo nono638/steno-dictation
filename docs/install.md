@@ -14,8 +14,10 @@ The app is **English only**: the scripts, voices, word counts, and grading are a
 **Why a graphics card?** The voices and the script writer are large AI programs, and a
 graphics card runs them many times faster than a processor. On a good NVIDIA graphics card a
 5-minute recording takes a few minutes to make. With less graphics memory, recordings take
-longer to make; they play at the same speed. **Making recordings needs an NVIDIA card**: the
-app won't start a recording without one. Grading, Track progress, and writing scripts with Claude or
+longer to make; they play at the same speed. **Making recordings on your own computer needs an
+NVIDIA card**: the app's window won't start one without it. You can rent a card over the internet
+from RunPod instead, or try the processor alone, which is untested
+([how](#without-an-nvidia-card-untested)). Grading, Track progress, and writing scripts with Claude or
 ChatGPT (your own API key) work on any computer; writing with Ollama works without a graphics
 card too, but slowly.
 
@@ -41,8 +43,8 @@ can't make recordings.
    your user, with no administrator rights needed. Windows may warn you first: see below.
 2. It asks **How will you use the app?** Choose **On this computer** if you have an NVIDIA card
    that can make recordings. Without one, choose the rented-GPU (RunPod) option: it's a much
-   smaller install, for grading and for writing scripts with Claude or ChatGPT. It can't make
-   recordings yet.
+   smaller install. Recordings are made on a GPU you rent from RunPod by the second, scripts are
+   written with Claude or ChatGPT, and grading works as usual.
 3. It lists **What to download**, with sizes, and recommends a script writer for your card. Keep
    what's ticked if you're not sure. The app's own libraries are about 3.5 GB (10 to 20 minutes,
    about 6 GB on disk). **Stop download** ends it; run the installer again to finish, and what was
@@ -123,3 +125,22 @@ cd steno-dictation
 ```
 
 A source checkout keeps everything inside its folder (`.cache/`, `outputs/`).
+
+### Without an NVIDIA card (untested)
+
+The voice engine can run on the processor, but the app is made for a graphics card, and **nobody
+has tested it this way**. One recording might take hours and then still fail. The app's window
+refuses to start a recording without an NVIDIA card, so this works only with typed commands.
+
+After the steps above, start with the short script that comes with the app:
+
+```powershell
+.\scripts\uv.ps1 run steno take qa_testimony --wpm 180
+```
+
+The first time, it downloads the voice data (about 4.5 GB). The recording goes in
+`outputs\takes\qa_testimony_180`. Ctrl+C stops it. The app gives up if the voice engine shows no
+sign of life for an hour, twice in a row, which a slow processor can cause.
+
+If that works, `steno batch` makes the recordings in a job file, such as the ones in
+`examples/jobs`. Most of those also need a script writer, and Ollama is slow on a processor too.

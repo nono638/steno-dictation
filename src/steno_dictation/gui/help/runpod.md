@@ -8,10 +8,6 @@ add credit, and paste a key into the app.
 Everything about it is on one page: **Rent a GPU**, at the top of the sidebar (under Set up
 and Quick start). It shows your status at a glance and walks you through five steps.
 
-> If step 5, Generate audio/video, says that renting **isn't available in this version of the
-> app yet**, the program that runs on the rented GPU hasn't been published. You can connect
-> your account now so it's ready. Nothing is rented or charged until a version that can.
-
 ## What runs where
 
 | | Where |
@@ -93,7 +89,8 @@ On **Rent a GPU**, work down the five steps:
 1. **Make an account** at runpod.io and add credit. $10 is plenty to start.
 2. **Make an API key**: on RunPod's **Credentials** page, under **API Keys**, press
    **Create API Key**. Name it *Steno Dictation*, and turn on these permissions:
-   - **Serverless endpoints**: read and write (to send work to the rented GPU)
+   - **Serverless endpoints**: Read/Write (to send work to the rented GPU). Read Only isn't
+     enough, and neither is choosing certain endpoints: the app makes its own.
    - **REST API**: read and write (to set it up so it turns itself off, and to remove it)
    - **GraphQL API**: read (to show your credit in the app)
 3. **Paste the key**: press **Connect my RunPod account**, paste the key (RunPod shows it
@@ -132,8 +129,9 @@ Any credit left stays in your RunPod account.
 ## If something goes wrong
 
 - **"RunPod didn't accept the key"**: copy it again from RunPod, or make a new one.
-- **"The key works, but it's missing a permission"**: on RunPod's API Keys page, edit the
-  key and turn on the permissions listed above.
+- **"The key works, but it's missing a permission"**, or **"may not send work"**: on RunPod's
+  Credentials page, under API Keys, press the pencil beside the key, turn on the permissions
+  listed above, and press **Update**. The key stays the same, so there's nothing to paste again.
 - **"The app couldn't reach RunPod"**: check your internet connection.
 - **"RunPod is busy"**: wait a few minutes and try again.
 - **"Your RunPod account is out of credit"**: add credit on RunPod's website.

@@ -458,6 +458,7 @@ def _may_rent(job, yes: bool) -> bool:
 def cmd_batch(args) -> int:
     import yaml
 
+    from steno_dictation.errors import UserError
     from steno_dictation.jobs import JobError, load_job, run_job
 
     try:
@@ -491,6 +492,9 @@ def cmd_batch(args) -> int:
         return 1
     try:
         run_job(job, out, args.scripts_only, args.regenerate, rerecord=args.rerecord, log=_say)
+    except (JobError, UserError) as e:  # written for the user: no traceback
+        _refuse(e, sys.stdout)
+        return 1
     finally:
         locks.release()
     return 0

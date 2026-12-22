@@ -16,6 +16,9 @@ def _wav():
 class Qwen3TTSModel:
     @classmethod
     def from_pretrained(cls, repo: str, device_map: str, dtype) -> "Qwen3TTSModel":
+        # transformers 4.57 looks up a model given by name on the Hub, "offline" or not
+        if os.environ.get("HF_HUB_OFFLINE") and not os.path.isdir(repo):
+            raise ConnectionError("Cannot reach https://huggingface.co: offline mode is enabled")
         return cls()
 
     def create_voice_clone_prompt(self, ref_audio: str, ref_text: str) -> list:

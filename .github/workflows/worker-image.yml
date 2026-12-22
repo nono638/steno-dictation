@@ -58,9 +58,33 @@ jobs:
           context: .
           file: engines/runpod/Dockerfile
           platforms: linux/amd64
-          push: true
+          load: true # published only after the next step
           provenance: false
           tags: ${{ steps.image.outputs.ref }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
+
+      # An image that can't start costs people money for nothing. No GPU here, so it's slow, but
+      # it's the same program and models; without a network, as nothing may be downloaded later.
+      - name: Make one line and check its pace
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: |
+          job='{"id": "check", "input": {"op": "synth", "batch": 1, "items": [{"text": "Good morning.", "voice": "british_m", "speed": 1.0}]}}'
+          docker run --rm --network none "$REF" python -u engines/runpod/handler.py --test_input "$job" > start.log 2>&1 \
+            || { cut -c1-300 start.log | tail -60; exit 1; }
+          docker run --rm --network none "$REF" python -c "
+          import base64, io, sys
+          sys.path.insert(0, 'engines/runpod')
+          import handler, numpy, soundfile
+          sound = io.BytesIO()
+          soundfile.write(sound, numpy.zeros(32000, 'float32'), 16000, format='FLAC')
+          reply = handler.handle({'input': {'op': 'asr', 'flac': base64.b64encode(sound.getvalue()).decode()}})
+          print(reply)
+          sys.exit('error' in reply)"
+
+      - name: Publish
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: docker push "$REF"

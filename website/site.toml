@@ -10,6 +10,9 @@ sha256 = ""
 size_mb = 0
 
 # true once recordings can be made on a rented RunPod GPU: adds that Help page to the guide
-# and a line about it to the front page.
+# and "A GPU rented from RunPod" to the front page.
+# runpod_status: one or two plain sentences under it on the front page: how far it has been
+# tested. Change it as soon as that changes; empty leaves it out.
 [features]
-runpod = false
+runpod = true
+runpod_status = "This part is new and is still being tested on RunPod itself. Until that’s done, we can’t promise that it works, or say how long a recording takes or what it costs."

@@ -1,6 +1,7 @@
 """The program in the rented GPU's image (engines/runpod), run for real with stand-ins only for
 the GPU libraries and RunPod's SDK (tests/engine_stubs), from exactly the files the Dockerfile
-copies. The image itself has never been built by these tests: that takes Docker."""
+copies. The image itself isn't built here (that takes Docker): the workflow that publishes it
+starts it first."""
 
 import base64
 import io
@@ -51,6 +52,7 @@ def serve(app: Path, tmp_path: Path, payloads: list, **env) -> list[dict]:
     full = {k: v for k, v in os.environ.items() if not k.startswith(("HF_", "STENO_", "RUNPOD"))}
     full |= {"PYTHONPATH": str(STUBS), "STUB_SEEN": str(tmp_path / "seen.jsonl"),
              "STUB_JOBS": str(jobs), "STUB_DONE": str(done), "RUNPOD_POD_ID": "pod1",
+             "HF_HUB_OFFLINE": "1",  # as in the Dockerfile
              **env}  # fmt: skip
     r = subprocess.run([sys.executable, "-u", "engines/runpod/handler.py"], cwd=app, env=full,
                        capture_output=True, text=True, timeout=120)  # fmt: skip
@@ -134,5 +136,8 @@ def test_the_workflow_publishes_the_name_the_app_asks_for():
     flow = (ROOT / ".github" / "workflows" / "worker-image.yml").read_text(encoding="utf-8")
     assert "/steno-worker:$version" in flow and "engines/runpod/Dockerfile" in flow
     assert "packages: write" in flow
+    # the first published image couldn't start: now it has to do a job before it's published
+    assert "push: true" not in flow
+    assert flow.index("--test_input") < flow.index('docker push "$REF"')
     if runpod.IMAGE:
         assert re.fullmatch(r"ghcr\.io/[a-z0-9-]+/steno-worker", runpod.IMAGE)

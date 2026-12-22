@@ -24,11 +24,13 @@ every 30 seconds is on pace. You get an MP3 (and a video, if you like) plus an a
 ## What you need
 
 - **Windows 10 or 11** (64-bit)
-- **An NVIDIA graphics card** (required for making recordings): a GeForce RTX 20 or GTX 16
+- **An NVIDIA graphics card** (for making recordings on your own computer): a GeForce RTX 20 or GTX 16
   series or newer. **12 GB** of graphics memory or more is recommended. Smaller cards work
   with a smaller script writer, and recordings take longer to make. Without an NVIDIA card,
-  grading and writing scripts with Claude or ChatGPT still work, but recordings can't be
-  made.
+  recordings can be made on a GPU rented from RunPod by the second (your own account), and
+  grading and writing scripts with Claude or ChatGPT still work. You can also try the processor
+  alone from the command line, but that's untested: it might take hours and then still not work
+  ([how](docs/install.md#without-an-nvidia-card-untested)).
 - **About 40 GB** of free disk space (the app, the voice engine and its voice data, and the
   script writer), or about 80 GB with pictures for videos
 - An internet connection for the first setup

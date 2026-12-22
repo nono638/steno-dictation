@@ -128,5 +128,11 @@ def handle(job: dict) -> dict:
 
 
 if __name__ == "__main__":
+    # The model by its folder in the image, not its name: with a name, transformers 4.57 asks
+    # Hugging Face about it even when told to stay offline, and the worker crashes
+    # (first real run, 2026-12-22).
+    from huggingface_hub import snapshot_download
+
+    qwen.REPOS["base"] = snapshot_download(qwen.REPOS["base"], local_files_only=True)
     qwen._model("base")  # before the first job, as RunPod recommends
     runpod.serverless.start({"handler": handle})

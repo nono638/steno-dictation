@@ -50,6 +50,8 @@ def test_a_repository_with_no_release_yet_says_where_to_look(site, tmp_path):
     pages = _built(site, tmp_path / "r", repo="someone/steno")
     assert "Download coming soon" in pages["index"]
     assert "https://github.com/someone/steno/releases" in pages["index"]
+    assert "early version of the website" in pages["index"]
+    assert 'href="install.html#installing-from-source-developers"' in pages["index"]
 
 
 def test_with_a_release_the_button_downloads_the_installer(site, tmp_path):
@@ -175,6 +177,20 @@ def test_rented_gpus_stay_off_the_site_until_they_work(site, tmp_path):
         assert "rented-gpus.html" not in text and "Rent a GPU" not in text, name
     pages = _built(site, tmp_path / "on", runpod=True)
     assert "rented-gpus.html" in pages["index"] and "rented-gpus.html" in pages["cloud-writers"]
+
+
+def _section(page: str, heading: str) -> str:
+    return re.search(rf'<section[^>]*aria-labelledby="{heading}".*?</section>', page, re.DOTALL)[0]
+
+
+def test_the_front_page_says_how_recordings_can_be_made(site, tmp_path):
+    pages = _built(site, tmp_path / "on", runpod=True, runpod_status="Tested < once.")
+    ways = _section(pages["index"], "ways")
+    assert "Three ways" in ways and ways.count("<dt>") == 3
+    assert "<p>Tested &lt; once.</p>" in ways  # site.toml's sentence, as text
+    assert "Nobody has tested it" in ways  # the processor alone
+    ways = _section(_built(site, tmp_path / "off")["index"], "ways")
+    assert "Two ways" in ways and ways.count("<dt>") == 2 and "RunPod" not in ways
 
 
 def test_every_help_page_is_on_the_site(site):

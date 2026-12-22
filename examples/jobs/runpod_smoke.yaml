@@ -1,0 +1,7 @@
+# The shortest real test of recordings on a rented GPU (RunPod): one recording of a script that
+# comes with the app, voices and pace check on the rented GPU. It spends a few cents of the
+# RunPod credit of whoever runs it:
+#   .\scripts\uv.ps1 run steno batch examples/jobs/runpod_smoke.yaml --compute runpod
+name: runpod-smoke
+variants:
+  - {category: qa, wpm: 200, script: src/steno_dictation/bench/passages/qa_testimony.txt}

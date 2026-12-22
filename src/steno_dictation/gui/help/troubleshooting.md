@@ -68,9 +68,12 @@ fewer lines at a time. They still play at exactly the speed you chose. With a sm
 Set up also suggests a smaller script writer, whose scripts need more fixing. Pictures for
 videos need about 3.5 GB free. Without that, videos get a title card.
 
-**No NVIDIA card.** The app can't make recordings on this computer. These still work:
+**No NVIDIA card.** The app won't start a recording on this computer. These still work:
 grading, Track progress, reading and editing scripts, and writing scripts with Claude or ChatGPT.
 Writing scripts with Ollama works too, but slowly.
+
+To make recordings anyway, you can rent a card over the internet: see
+*Rented cloud GPUs (RunPod)*.
 
 **Updating the driver.** The driver is NVIDIA's software for the card. An old one can make
 recordings slow, or stop the card being used at all. In **Set up**, press **Get the NVIDIA

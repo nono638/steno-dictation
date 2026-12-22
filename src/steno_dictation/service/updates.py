@@ -7,7 +7,7 @@ request for the latest release.
 
 from dataclasses import dataclass
 
-REPO = ""  # e.g. "steno-dictation/steno-dictation", once published
+REPO = "nono638/steno-dictation"
 
 
 @dataclass(frozen=True)

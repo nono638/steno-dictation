@@ -6,8 +6,9 @@
 speed. It writes the testimony, reads it aloud with a voice for each speaker, and grades your
 transcript against the answer key.</p>
 {{download}}
-<p class="needs">Making recordings needs an NVIDIA graphics card and about 40 GB of disk space.
-<a href="#requirements">Check your computer first</a>.</p>
+<p class="needs">Making recordings works best with an NVIDIA graphics card in your computer.
+{{if runpod}}If you don’t have one, you may be able to rent one. {{end}}See the
+<a href="#ways">ways to make recordings</a>.</p>
 </div>
 <div class="sheet">
 <ol class="numbers" aria-hidden="true">{{numbers}}</ol>
@@ -61,6 +62,35 @@ misplaced word is marked, following the grading guides states use for certificat
 <p class="note">These are pictures of the app with made-up sample data.</p>
 </section>
 
+<section class="needed ways" aria-labelledby="ways">
+<h2 id="ways">{{ways}} ways to make recordings</h2>
+<p>The voices are a large AI program. A graphics card runs it quickly, and an ordinary processor
+runs it very slowly. So the first question is which one will do the work.</p>
+<dl>
+<div><dt>Your own NVIDIA card</dt><dd>
+<p>This is the usual way, and it costs nothing. You need a GeForce RTX 20 or GTX 16 series card or
+newer, with at least 6 GB of graphics memory.
+<a href="#requirements">See everything your computer needs</a>.</p></dd></div>
+{{if runpod}}<div><dt>A GPU rented from RunPod</dt><dd>
+<p>This is optional, for people whose computer has no suitable card. (GPU is another name for a
+graphics card.) RunPod is a company that rents them out over the internet, by the second. You make
+your own RunPod account, add credit, and pay RunPod directly. The app does the renting, and it
+stops at a monthly limit you choose.</p>
+<p>Only the voices and the check of their pace run there, so the script and the audio are sent to
+RunPod. The script is written by Claude or ChatGPT with your own key, or by the free writer on your
+own computer.</p>
+{{runpod_status}}
+<p><a href="rented-gpus.html">How renting works</a></p>
+{{shot runpod "The first four steps on the Rent a GPU page: make a RunPod account and add credit, make an API key, paste the key, and test the connection"}}
+</dd></div>
+{{end}}<div><dt>The processor only</dt><dd>
+<p>You can try it with no graphics card at all, but it might take hours and then still not work.
+Nobody has tested it. The app’s window won’t start a recording on a computer without an NVIDIA card,
+so you have to run the app from its source code and type the commands yourself.</p>
+<p><a href="install.html#without-an-nvidia-card-untested">How to try it</a></p></dd></div>
+</dl>
+</section>
+
 <section class="speed" aria-labelledby="speed">
 <h2 id="speed">The speed is measured</h2>
 <p>Synthetic voices don’t keep to a speed by themselves. So the app times every line, adjusts it,
@@ -88,7 +118,7 @@ spreadsheet to send you.</p>
 <h2 id="requirements">What your computer needs</h2>
 <dl>
 <div><dt>Windows</dt><dd>Windows 10 or 11, 64-bit. There’s no Mac or phone version.</dd></div>
-<div><dt>Graphics card</dt><dd>To make recordings: an NVIDIA GeForce RTX 20 or GTX 16 series card or
+<div><dt>Graphics card</dt><dd>To make recordings on your own computer: an NVIDIA GeForce RTX 20 or GTX 16 series card or
 newer, with at least 6 GB of graphics memory. 12 GB or more is better.</dd></div>
 <div><dt>Memory</dt><dd>16 GB, or better, 32 GB.</dd></div>
 <div><dt>Disk space</dt><dd>About 40 GB free, or 80 GB if you want drawn pictures in your videos.
@@ -96,10 +126,9 @@ The installer itself is small. It downloads the voices and the script writer onc
 takes a while.</dd></div>
 <div><dt>Language</dt><dd>English only: scripts, voices, word counts, and grading.</dd></div>
 </dl>
-<p><strong>Without an NVIDIA card</strong> you can’t make recordings, but you can still grade
-transcripts, track your progress, and write scripts with Claude or ChatGPT using your own key.
-That costs a few cents a script, paid to that company.</p>
-{{rent}}
+<p><strong>Without an NVIDIA card</strong> you can still grade transcripts, track your progress, and
+write scripts with Claude or ChatGPT using your own key. That costs a few cents a script, paid to
+that company. For recordings, see <a href="#ways">the other ways to make them</a>.</p>
 </section>
 
 <section class="get" aria-labelledby="get">
@@ -125,7 +154,8 @@ first, so a voice can sound a little hurried, and now and then one skips a few w
 listens for that and tells you where.</li>
 <li><strong>It works on your computer.</strong> With the built-in script writer, nothing you type
 is sent anywhere. Choose Claude or ChatGPT instead, and your topic and sources go to that
-company.</li>
+company.{{if runpod}} Rent a GPU, and the script and the audio go to RunPod.{{end}} Your transcripts
+stay with you either way.</li>
 <li><strong>It’s free.</strong> Open source, under the Apache License 2.0. The AI models it downloads have
 <a href="licenses.html">their own licenses</a>.{{source}}</li>
 </ul>

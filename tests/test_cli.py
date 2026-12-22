@@ -816,3 +816,24 @@ def test_generate_refuses_words_to_include_and_avoid_that_clash(monkeypatch, cap
     assert main(["generate", "--idea", "x", "--include", "testify",
                  "--exclude", "testimony"]) == 1  # fmt: skip
     assert "“testify” (must include) and “testimony” (must avoid)" in capsys.readouterr().out
+
+
+def test_batch_shows_a_message_written_for_the_user_without_a_traceback(
+    tmp_path, monkeypatch, capsys
+):
+    from steno_dictation import jobs
+    from steno_dictation.errors import UserError
+
+    def stops(*args, **kwargs):
+        raise UserError("Add credit on RunPod's website.")
+
+    monkeypatch.setattr(jobs, "run_job", stops)
+    job_file = tmp_path / "job.yaml"
+    job_file.write_text(
+        "name: t\nidea: a bakery fire\nvariants:\n  - {category: qa}\n", encoding="utf-8"
+    )
+    argv = ["batch", str(job_file), "--out", str(tmp_path / "o")]
+    assert main(argv) == 1
+    assert "Add credit" in capsys.readouterr().out
+    monkeypatch.setattr(jobs, "run_job", lambda *a, **k: None)
+    assert main(argv) == 0  # the locks were let go

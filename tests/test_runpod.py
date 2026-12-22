@@ -39,6 +39,13 @@ def test_a_rejected_key_says_so_plainly(fake):
     assert e.value.kind == "key" and "didn't accept the key" in str(e.value)
 
 
+def test_a_key_that_may_not_send_jobs_says_which_permission(fake):
+    fake.faults = [["POST", "/run", 403, 1]]
+    with pytest.raises(runpod.RunPodError) as e:
+        runpod.run("abc123", {"input": {}})
+    assert e.value.kind == "permission" and "Serverless endpoints to Read/Write" in str(e.value)
+
+
 def test_a_missing_permission_names_the_fix(fake):
     fake.faults = [["GET", "/v2/templates", 403, 1]]
     with pytest.raises(runpod.RunPodError) as e:
@@ -46,8 +53,9 @@ def test_a_missing_permission_names_the_fix(fake):
     assert e.value.kind == "permission" and "API Keys page" in str(e.value)
 
 
-def test_a_key_without_graphql_gets_the_credit_from_billing(fake):
-    fake.faults = [["POST", "/graphql", 403, 9]]
+@pytest.mark.parametrize("code", [401, 403])  # the real service answers 401
+def test_a_key_without_graphql_gets_the_credit_from_billing(fake, code):
+    fake.faults = [["POST", "/graphql", code, 9]]
     acct = runpod.check_account(KEY)
     assert acct.credit == pytest.approx(20.0) and acct.spend_per_hour is None
 
@@ -61,7 +69,7 @@ def test_a_key_that_can_read_neither_still_connects_without_a_credit(fake):
 @pytest.mark.parametrize(
     "faults, kind",
     [
-        ([["POST", "/graphql", 401, 9]], "key"),
+        ([["POST", "/graphql", 401, 9], ["GET", "/billing/", 401, 9]], "key"),
         ([["POST", "/graphql", "drop", 9]], "offline"),
         ([["POST", "/graphql", 403, 9], ["GET", "/billing/", 401, 9]], "key"),
         ([["POST", "/graphql", 403, 9], ["GET", "/billing/", "drop", 9]], "offline"),
