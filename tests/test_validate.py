@@ -184,13 +184,28 @@ def test_whisper_slips_on_one_name_or_number_are_not_gaps():
     assert check_heard(take, heard).gaps == []
 
 
-def test_gaps_across_lines_and_none_when_nothing_was_heard():
+def test_gaps_go_across_lines():
     from steno_dictation.pipeline.validate import check_heard
 
     take, heard = spoken_take()
     (g,) = check_heard(take, without(heard, "two", "children.", "Overruled.")).gaps
     assert (g.line, g.designation, g.words) == (3, "A.", 3)  # where the run starts
-    assert check_heard(take, []).gaps == []  # a check with nothing heard says nothing
+
+
+def test_a_recording_in_which_nothing_was_heard_is_one_gap_over_the_whole_key():
+    from steno_dictation.pipeline.validate import GAP_TEXT_WORDS, check_heard, gap_warning
+
+    take, _ = spoken_take()
+    c = check_heard(take, [])
+    (g,) = c.gaps
+    total = sum(len(u.text.split()) for u in take.utterances)
+    assert (g.line, g.words) == (take_first_line(take), total) and (c.wer, c.matched) == (1.0, 0.0)
+    assert len(g.text.split()) <= GAP_TEXT_WORDS + 1  # the report quotes only the start
+    assert f"didn't hear {total} words in a row" in gap_warning("r", c.gaps)
+
+
+def take_first_line(take) -> int:
+    return 2 if take.script.turns[0].preamble else 1
 
 
 def test_heard_times_and_the_gap_check_agree_on_timing_and_word_errors():

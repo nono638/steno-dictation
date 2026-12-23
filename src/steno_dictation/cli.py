@@ -1,6 +1,7 @@
 """Command-line entry point: ``steno <command>``."""
 
 import argparse
+import functools
 import logging
 import sys
 import time
@@ -26,6 +27,28 @@ def _refuse(text, stream=None) -> None:
     """Why a long command stops before it starts: on the terminal, and kept in ``cli.log``."""
     print(text, file=stream or sys.stderr)
     log.warning("%s", text)
+
+
+def _plain_failure(command):
+    """``command``, with a failure as a plain message and exit code 1, as the app's window shows
+    it; the traceback goes to ``cli.log``."""
+
+    @functools.wraps(command)
+    def run(args) -> int:
+        try:
+            return command(args)
+        except Exception as e:  # noqa: BLE001 - every failure gets its plain message
+            from steno_dictation._paths import LOG_DIR
+            from steno_dictation.errors import UserError, explain
+            from steno_dictation.jobs import JobError
+
+            _refuse(explain(e).message, sys.stdout)
+            if not isinstance(e, (JobError, UserError)):  # those say it all
+                log.error("details", exc_info=e)
+                print(f"({type(e).__name__}; details are in {LOG_DIR / 'cli.log'})")
+            return 1
+
+    return run
 
 
 def _csv(values: str | list[str]) -> list[str]:
@@ -56,12 +79,13 @@ def cmd_bench(args) -> int:
     return 0
 
 
+@_plain_failure
 def cmd_take(args) -> int:
     import json
 
     from steno_dictation import layout
     from steno_dictation.bench.passages import passage_path
-    from steno_dictation.jobs import cast_voices
+    from steno_dictation.jobs import cast_voices, read_script
     from steno_dictation.pipeline.cast import gender_problems
     from steno_dictation.pipeline.export import export_take
     from steno_dictation.pipeline.pacing import PacingConfig, pace_take
@@ -76,7 +100,7 @@ def cmd_take(args) -> int:
     if not script_path.is_file():
         _refuse(f"no script file or built-in passage named {args.script}")
         return 1
-    script = parse_script(script_path.read_text(encoding="utf-8-sig"))
+    script = parse_script(read_script(script_path))
     overrides = dict(kv.split("=", 1) for kv in _csv(args.voice or []))
     meta = layout.script_meta(script_path)  # a generated script's cast (names, genders)
     cast = json.loads(meta.read_text(encoding="utf-8")).get("cast") if meta.exists() else None
@@ -134,7 +158,7 @@ def cmd_grade(args) -> int:
 
     from steno_dictation.errors import UserError
     from steno_dictation.grading import PRESETS, grade, history, view
-    from steno_dictation.grading.files import read_transcript
+    from steno_dictation.grading.files import TRANSCRIPT_TYPES, decode_text, read_transcript
 
     src = Path(args.key)
     if src.is_dir():
@@ -149,6 +173,9 @@ def cmd_grade(args) -> int:
         print(f"no transcript at {args.transcript}", file=sys.stderr)
         return 1
     try:
+        # an answer key can be any text file; the app's own is UTF-8, another program's may not be
+        known = key_file.suffix.lower() in TRANSCRIPT_TYPES
+        key = read_transcript(key_file) if known else decode_text(key_file.read_bytes())
         transcript = read_transcript(Path(args.transcript))
     except UserError as e:
         print(e, file=sys.stderr)
@@ -162,7 +189,7 @@ def cmd_grade(args) -> int:
         "pass_percent": args.pass_percent,
     }.items() if v is not None}  # fmt: skip
     rules = replace(PRESETS[args.preset], **changes)
-    g = grade(key_file.read_text(encoding="utf-8-sig"), transcript, rules, words=rec.words)
+    g = grade(key, transcript, rules, words=rec.words)
     print(view.text(g, rec.title))
     if args.save:
         now = datetime.now()
@@ -378,6 +405,7 @@ def _llm_from_args(args):
     return get_llm(args.llm_provider, args.llm_model, args.llm_url, **kw)
 
 
+@_plain_failure
 def cmd_generate(args) -> int:
     from steno_dictation.generate import ScriptGenerator, ScriptRequest
     from steno_dictation.vocab import KeywordRule
@@ -455,10 +483,10 @@ def _may_rent(job, yes: bool) -> bool:
     return input("Rent it? [y/N] ").strip().lower() in ("y", "yes")
 
 
+@_plain_failure
 def cmd_batch(args) -> int:
     import yaml
 
-    from steno_dictation.errors import UserError
     from steno_dictation.jobs import JobError, load_job, run_job
 
     try:
@@ -492,9 +520,6 @@ def cmd_batch(args) -> int:
         return 1
     try:
         run_job(job, out, args.scripts_only, args.regenerate, rerecord=args.rerecord, log=_say)
-    except (JobError, UserError) as e:  # written for the user: no traceback
-        _refuse(e, sys.stdout)
-        return 1
     finally:
         locks.release()
     return 0

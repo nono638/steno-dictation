@@ -778,11 +778,13 @@ def test_take_failed_by_the_speech_check_is_exit_code_2(take_cmd, monkeypatch, c
     assert asked == ["tiny.en"] and "WER 10.0%" in capsys.readouterr().out
 
 
-def test_take_frees_the_engine_when_pacing_fails(take_cmd):
+def test_take_frees_the_engine_when_pacing_fails_and_says_so_plainly(take_cmd, capsys, caplog):
     take_cmd.fail = True
-    with pytest.raises(RuntimeError, match="the engine stopped"):
-        main(["take", str(take_cmd.script), "--wpm", "96", "--no-asr", "--no-mp3"])
+    assert main(["take", str(take_cmd.script), "--wpm", "96", "--no-asr", "--no-mp3"]) == 1
     assert take_cmd.unloaded == 1
+    out, err = capsys.readouterr()
+    assert "Something unexpected went wrong" in out and "Traceback" not in out + err
+    assert "the engine stopped" in caplog.text  # the why is in the log
 
 
 def test_bench_runs_every_passage_and_writes_its_report(tmp_path, monkeypatch, capsys):
@@ -837,3 +839,41 @@ def test_batch_shows_a_message_written_for_the_user_without_a_traceback(
     assert "Add credit" in capsys.readouterr().out
     monkeypatch.setattr(jobs, "run_job", lambda *a, **k: None)
     assert main(argv) == 0  # the locks were let go
+
+
+@pytest.mark.parametrize("what", ["ollama", "engine", "other"])
+def test_a_failed_batch_says_so_plainly(tmp_path, monkeypatch, capsys, caplog, what):
+    import steno_dictation.jobs as jobs
+    import steno_dictation.service.jobservice as js
+    from steno_dictation import _paths
+    from steno_dictation.errors import explain
+    from steno_dictation.llm import LLMUnavailable
+    from steno_dictation.tts.worker import WorkerError
+
+    error = {"ollama": LLMUnavailable("Ollama isn't running. Start it, then try again."),
+             "engine": WorkerError("qwen3tts worker exited with code 1"),
+             "other": KeyError("surprise")}[what]  # fmt: skip
+
+    def fail(*a, **kw):
+        raise error
+
+    monkeypatch.setattr(jobs, "run_job", fail)
+    monkeypatch.setattr(js, "RunLocks", FakeLocks)
+    FakeLocks.events, FakeLocks.busy = [], False
+    job_file = cli.Path(_paths.APP_ROOT) / "examples" / "jobs" / "blood_spatter.yaml"
+    assert main(["batch", str(job_file), "--out", str(tmp_path / "o")]) == 1
+    out, err = capsys.readouterr()
+    assert explain(error).message in out and "cli.log" in out
+    assert "Traceback" not in out + err
+    assert any(r.exc_info for r in caplog.records)  # the traceback is in the log
+    assert FakeLocks.events[-1][0] == "release"
+
+
+def test_grade_reads_a_key_saved_by_an_older_windows_program(tmp_path, capsys):
+    text = "Q. Where was Ann’s car?\nA. At home.\n"
+    key, mine = tmp_path / "key.txt", tmp_path / "mine.txt"
+    key.write_bytes(text.encode("cp1252"))
+    mine.write_text(text, encoding="utf-8")
+    assert main(["grade", str(key), str(mine)]) == 0
+    key.write_bytes(text.encode("utf-16"))
+    assert main(["grade", str(key), str(mine)]) == 0

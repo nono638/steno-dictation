@@ -5,7 +5,8 @@ if the user wants that.
 - A job's drafts live in ``<job>/scripts/<name>/``. Before a run, drafts left there by an
   earlier session (and not opened again in this one) move to
   ``<job>/earlier-scripts/<YYYYMMDD-HHMMSS>/<name>/``, so the run writes new ones instead of
-  reusing old scripts from another setup.
+  reusing old scripts from another setup. A recording that writes its own script keeps it in
+  ``recordings/<name>/``: only the script and its notes move, never the audio (2026-12-23).
 - ``prune`` deletes script folders (drafts and earlier scripts) of every job that haven't
   changed in ``days``. It only removes folders that hold a ``script.txt``, under
   ``<jobs>/<job>/scripts/`` or ``<jobs>/<job>/earlier-scripts/<stamp>/``: never recordings,
@@ -17,7 +18,17 @@ import shutil
 import time
 from pathlib import Path
 
-from steno_dictation.layout import EARLIER, SCRIPT, SCRIPTS, migrate_job
+from steno_dictation.layout import (
+    EARLIER,
+    MADE_FROM,
+    RECORDINGS,
+    SCRIPT,
+    SCRIPT_META,
+    SCRIPTS,
+    WRITER_LOG,
+    migrate_job,
+    script_meta,
+)
 
 EARLIER_DIR = EARLIER
 DEFAULT_KEEP_DAYS = 180
@@ -30,7 +41,8 @@ def modified(folder: Path) -> float:
 
 
 def archive(folders: list[Path], out_dir: Path, now: float | None = None) -> list[Path]:
-    """Move draft folders to ``<out_dir>/earlier-scripts/<stamp>/``. Returns the new paths."""
+    """Move draft folders to ``<out_dir>/earlier-scripts/<stamp>/``. Returns the new paths.
+    From a recording's folder, only the script it was made from goes."""
     if not folders:
         return []
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
@@ -44,9 +56,22 @@ def archive(folders: list[Path], out_dir: Path, now: float | None = None) -> lis
         while dest.exists():
             dest = dest_root / f"{folder.name}-{n}"
             n += 1
-        shutil.move(str(folder), str(dest))
+        if folder.parent.name == RECORDINGS:
+            _archive_own(folder, dest)
+        else:
+            shutil.move(str(folder), str(dest))
         moved.append(dest)
     return moved
+
+
+def _archive_own(recording: Path, dest: Path) -> None:
+    dest.mkdir(parents=True)
+    meta = script_meta(recording / SCRIPT)
+    if meta.exists():  # a copy: the finished recording's name and details still use it
+        shutil.copy2(meta, dest / SCRIPT_META)
+    for name in (MADE_FROM, WRITER_LOG, SCRIPT):  # the script last: until then it isn't moved
+        if (recording / name).exists():
+            shutil.move(str(recording / name), str(dest / name))
 
 
 def script_folders(jobs_dir: Path) -> list[Path]:

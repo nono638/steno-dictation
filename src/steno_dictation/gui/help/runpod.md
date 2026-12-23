@@ -1,6 +1,6 @@
 # Rented cloud GPUs (RunPod)
 
-Making recordings takes a powerful NVIDIA graphics card (a GPU). If your computer doesn't
+Making recordings works best with a powerful NVIDIA graphics card (a GPU). If your computer doesn't
 have one, or has a slow one, you can rent one over the internet from **RunPod**, a cloud
 company, by the second. The app does the renting for you: you only make a RunPod account,
 add credit, and paste a key into the app.

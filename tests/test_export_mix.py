@@ -3,10 +3,12 @@ speech detection (audio/vad.py)."""
 
 import csv
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 from steno_dictation.layout import Take as TakeFiles
 from steno_dictation.pipeline.pacing import PacingConfig, PlacedUtterance, Take
@@ -206,6 +208,42 @@ def test_new_audio_never_keeps_an_mp3_or_video_of_the_old_audio(tmp_path):
     assert files.mp3.exists() and files.video.exists()
 
 
+def test_an_old_video_open_in_a_player_never_costs_the_new_recording(tmp_path):
+    """2026-12-23: Windows won't delete an open file, so making a recording again failed at the
+    end, with the new audio lost and the old MP3 already gone."""
+    files = _export(_take(n=4), _job_take(tmp_path, "r1"))
+    old_name, old_mp3, old_video = files.media_name, files.mp3, files.video
+    for f in (old_mp3, old_video):
+        f.write_bytes(b"made from the first audio")
+    new = _take(n=4)
+    new.audio = np.linspace(-0.2, 0.2, len(new.audio), dtype=np.float32)
+    with old_video.open("rb"):
+        files = _export(new, files.folder)
+        if files.media_name == old_name:
+            pytest.skip("this system deletes open files")
+        assert old_video.exists() and old_mp3.exists()  # the old set stays whole...
+        assert files.answer_key.exists() and not files.video.exists()  # ...beside the new one
+        name = files.media_name
+        assert _export(new, files.folder).media_name == name  # the speech check saves it again
+    assert np.abs(sf.read(files.wav)[0]).max() > 0.1  # the new audio
+    assert not list(files.folder.glob(".*.tmp*"))
+
+
+def test_outside_a_job_a_locked_old_file_is_named_after_the_new_wav_is_saved(tmp_path):
+    from steno_dictation.errors import UserError
+
+    files = _export(_take(n=4), tmp_path / "take")
+    files.video.write_bytes(b"old")
+    new = _take(n=4)
+    new.audio = np.linspace(-0.2, 0.2, len(new.audio), dtype=np.float32)
+    with files.video.open("rb"):
+        if os.name != "nt":
+            pytest.skip("this system deletes open files")
+        with pytest.raises(UserError, match="take.mp4 is still the old one"):
+            _export(new, files.folder)
+    assert np.abs(sf.read(files.wav)[0]).max() > 0.1
+
+
 def test_saving_an_unchanged_recording_again_leaves_its_wav_alone(tmp_path):
     """2026-11-11 review: the speech check saves the recording again; rewriting the same WAV
     failed the run on Windows when the Library player had it open."""
@@ -327,3 +365,59 @@ def test_speech_is_found_in_seconds_at_any_sample_rate():
     assert segs.speech_s > 0.85 * len(voice) / sr  # one short breath: the rest is speech
     at8k = detect_speech(soxr.resample(audio, sr, 8000).astype(np.float32), 8000)
     assert np.allclose(at8k.segments, segs.segments, atol=0.1)
+
+
+# --- a short word next to a pause ---------------------------------------------------------------
+def _speech(word_s=0.2, gap_s=0.16, word_db=0.0):
+    """Real speech (a library voice): a short word cut from it, a pause, then a sentence."""
+    import steno_dictation
+
+    folder = Path(steno_dictation.__file__).parent / "voicelib" / "witness"
+    ref, sr = sf.read(folder / "ref.flac", dtype="float32")
+    loud = int(np.argmax(np.convolve(np.abs(ref), np.ones(int(word_s * sr)), "valid")))
+    word = ref[loud : loud + int(word_s * sr)] * 10 ** (word_db / 20)
+    quiet = lambda s: np.zeros(int(s * sr), np.float32)  # noqa: E731
+    return word, quiet(gap_s), ref, quiet(0.3), sr
+
+
+def test_a_short_first_or_last_word_next_to_a_pause_is_kept():
+    """2026-12-23: the speech detector leaves out speech under 250 ms, so "No, I did not." could
+    lose its "No"."""
+    from steno_dictation.audio.vad import detect_speech
+    from steno_dictation.pipeline import mix
+
+    word, gap, ref, edge, sr = _speech()
+    for parts, first in (
+        ([edge, word, gap, ref, edge], True),
+        ([edge, ref, gap, word, edge], False),
+    ):
+        audio = np.concatenate(parts)
+        segs = detect_speech(audio, sr)
+        ends = [len(edge) / sr, (len(audio) - len(edge)) / sr]
+        cut = segs.segments[0][0] - ends[0] if first else ends[1] - segs.segments[-1][1]
+        assert cut > 0.2  # the detector did leave the word out
+        kept = len(mix.trim(audio, sr, segs)) / sr
+        assert kept > segs.trimmed_s + 0.3  # trim put it back
+
+
+def test_breaths_clicks_and_the_words_own_edges_dont_move_the_trim():
+    from steno_dictation.audio.vad import SpeechSegments
+    from steno_dictation.pipeline import mix
+
+    sr = 1000
+    rng = np.random.default_rng(0)
+
+    def kept(before, apart_s=0.2):
+        head = np.concatenate([np.zeros(200), before, np.zeros(int(apart_s * sr))])
+        audio = np.concatenate([head, 0.1 * rng.standard_normal(1000), np.zeros(300)])
+        at = len(head) / sr
+        segs = SpeechSegments([(at, at + 1.0)], len(audio) / sr)
+        return len(mix.trim(audio.astype(np.float32), sr, segs))
+
+    plain = 1000 + 2 * int(mix.TRIM_PAD_S * sr)
+    near = pytest.approx(plain, abs=2)
+    assert kept(0.1 * rng.standard_normal(200)) > plain + 350  # a word: kept
+    assert kept(0.005 * rng.standard_normal(200)) == near  # a breath
+    assert kept(0.1 * rng.standard_normal(30)) == near  # a click
+    assert kept(0.1 * rng.standard_normal(600)) == near  # long: the detector heard it, not speech
+    assert kept(0.1 * rng.standard_normal(200), apart_s=0) == near  # the segment's own onset

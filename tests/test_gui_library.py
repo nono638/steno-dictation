@@ -161,3 +161,37 @@ def test_library_warns_about_words_the_speech_check_missed_beside_clarity(qtbot,
     assert not page.table.item(rows["clean"], 4).toolTip()
     two = gap_tip([gap, {**gap, "line": 50, "designation": ""}])
     assert "2 places" in two and "line 50," in two
+
+
+def test_a_recording_isnt_opened_while_its_job_is_being_made(qtbot, tmp_path):
+    """2026-12-23: opening this page during a run took hold of the file again, so the run
+    couldn't replace it. Other jobs' recordings still play."""
+    from PySide6.QtCore import QUrl
+
+    from steno_dictation.service.jobservice import RunState
+
+    win = make_window(qtbot, tmp_path)
+    folder = _fake_recording(tmp_path, job=win.state.get("name"), name="fire-225")
+    page = win.pages["results"]
+    page.refresh()
+    held = [QUrl.fromLocalFile("x.wav")]
+    fake = SimpleNamespace(stop=lambda: None, setSource=lambda u: held.append(u),
+                           source=lambda: held[-1], play=lambda: held.append("played"),
+                           duration=lambda: 0)  # fmt: skip
+    page._player = SimpleNamespace(player=fake)
+    run = SimpleNamespace(active=True, out_dir=folder.parent.parent, state=RunState.RUNNING)
+    try:
+        win.state.service._info = win.state.service.info.__class__(
+            state=RunState.RUNNING, out_dir=run.out_dir)  # fmt: skip
+        page._run_changed(win.state.run)
+        page.shown()
+        page._toggle()
+        assert held[-1].isEmpty() and not page.play_btn.isEnabled()
+        assert "being made" in page.play_btn.toolTip()
+        win.state.service._info = win.state.service.info.__class__(
+            state=RunState.RUNNING, out_dir=tmp_path / "outputs" / "jobs" / "other")  # fmt: skip
+        page.shown()
+        assert not held[-1].isEmpty() and page.play_btn.isEnabled()
+    finally:
+        win.state.service._info = win.state.service.info.__class__()
+        page._player = None

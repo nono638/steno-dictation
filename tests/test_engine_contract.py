@@ -80,7 +80,21 @@ def test_out_of_memory_halves_the_batch_and_the_client_hears(engine, monkeypatch
     assert len(results) == 5  # every line, in spite of the retries
     sizes = [len(c["text"]) for c in engine() if c["op"] == "generate_voice_clone"]
     assert sizes == [2, 2, 1]  # 8 → (out of memory: never recorded) → 4 → 2
-    assert "ran out of graphics memory; retried at 2" in caplog.text
+    assert "ran out of memory; retried at 2" in caplog.text
+
+
+@pytest.mark.parametrize("said", [
+    "[enforce fail at alloc_cpu.cpp:121] DefaultCPUAllocator: not enough memory: you tried to "
+    "allocate 2147483648 bytes.",
+    "The paging file is too small for this operation to complete. (os error 1455)",
+])  # fmt: skip
+def test_the_computers_own_memory_running_out_halves_the_batch_too(engine, monkeypatch, said):
+    """2026-12-23: without an NVIDIA card the message has no "out of memory" in it."""
+    monkeypatch.setenv("STUB_OOM_ABOVE", "2")
+    monkeypatch.setenv("STUB_OOM_TEXT", said)
+    assert len(_speak(clone.Qwen3TTSProvider(), [ITEM] * 5)) == 5
+    sizes = [len(c["text"]) for c in engine() if c["op"] == "generate_voice_clone"]
+    assert sizes == [2, 2, 1]
 
 
 def test_qwen_voice_design_and_worker_agree(engine, tmp_path):

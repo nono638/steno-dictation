@@ -150,6 +150,9 @@ var
   GpuMiB: Integer;  { its memory in MiB, as nvidia-smi says (16376 for a 16 GB card) }
   LocalOk: Boolean;  { the card can run the voices (at least 5 GB, like recommend.card_problem) }
   OllamaThere: Boolean;
+  { the last install's answers, so an upgrade keeps them (ReadEarlierChoices); '' = first install }
+  EarlierCompute, EarlierWriter: String;
+  EarlierVoices: Boolean;
   ItemOllama, ItemWriter, ItemNoWriter, ItemVoices, ItemPictures: Integer;
   WriterTags: TArrayOfString;  { the writer radio items' Ollama tags, by item index }
   ExtrasPage: TOutputProgressWizardPage;
@@ -157,6 +160,7 @@ var
   SkipRequested: Boolean;
   ExtrasResult: String;  { what firstrun.py reported: one "ok|skipped|failed <part>" per line }
   OllamaDownloadPage: TDownloadWizardPage;
+  DeleteAll: Boolean;  { uninstalling: the person said to delete the downloads and keys too }
 
 function GetTickCount: DWord; external 'GetTickCount@kernel32.dll stdcall';
 function GetCurrentProcessId: Integer; external 'GetCurrentProcessId@kernel32.dll stdcall';
@@ -467,6 +471,53 @@ begin
     Result := 'gemma4:e2b-it-qat';
 end;
 
+{ How the installed copy was set up, from the file SaveChoices wrote (the app's Set up page
+  changes it too), so running a new version's Setup doesn't change it, silent or not: it once
+  went by the graphics card alone, and removed the local libraries where it found none
+  (2026-12-23). Before 0.8 there was no file, and every install had PyTorch. }
+procedure ReadEarlierChoices;
+var
+  Data, Line: String;
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  EarlierCompute := '';
+  EarlierWriter := '?';  { not known: an install before 0.8 }
+  EarlierVoices := True;
+  Data := ExpandConstant('{localappdata}\{#AppName}');
+  if LoadStringsFromFile(Data + '\setup-choices.txt', Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+    begin
+      Line := Trim(Lines[I]);
+      if Pos('compute=', Line) = 1 then
+        EarlierCompute := Copy(Line, 9, Length(Line))
+      else if Pos('writer=', Line) = 1 then
+        EarlierWriter := Copy(Line, 8, Length(Line))
+      else if Line = 'voices=no' then
+        { unless they were added since, from Set up }
+        EarlierVoices := DirExists(Data + '\engines\qwen3tts\.venv');
+    end;
+  if (EarlierCompute <> 'local') and (EarlierCompute <> 'runpod') and
+     (EarlierCompute <> 'both') then
+  begin
+    EarlierCompute := '';
+    if DirExists(Data + '\venv\Lib\site-packages\torch') then
+      EarlierCompute := 'local';
+  end;
+end;
+
+{ The writer to pick at first: the last install's ('' = none, chosen on purpose), or on a first
+  install, or after a RunPod-only one or with a writer not offered now, what suits the card. }
+function FirstWriter: String;
+begin
+  Result := SuggestedWriter;
+  if (EarlierCompute = 'local') or (EarlierCompute = 'both') then
+    if (EarlierWriter = '') or (EarlierWriter = 'gemma4:26b') or
+       (EarlierWriter = 'gemma4:26b-a4b-it-qat') or (EarlierWriter = 'gemma4:e4b-it-qat') or
+       (EarlierWriter = 'gemma4:e2b-it-qat') then
+      Result := EarlierWriter;
+end;
+
 function Compute: String;
 begin
   if UsePage.Values[1] then
@@ -486,7 +537,7 @@ procedure AddWriter(const Tag, Text: String);
 var
   I: Integer;
 begin
-  I := Parts.AddRadioButton(Text, '', 1, Tag = SuggestedWriter, True, nil);
+  I := Parts.AddRadioButton(Text, '', 1, Tag = FirstWriter, True, nil);
   if I >= GetArrayLength(WriterTags) then
     SetArrayLength(WriterTags, I + 1);
   WriterTags[I] := Tag;
@@ -501,30 +552,41 @@ end;
 
 procedure CreateChoicePages;
 var
-  Card: String;
+  Card, Picked: String;
   Info: TNewStaticText;
 begin
   DetectGpu;
+  ReadEarlierChoices;
   OllamaThere := OllamaInstalled;
   if GpuName = '' then
     Card := 'Setup couldn''t find an NVIDIA graphics card (or its driver isn''t installed). ' +
-      'Without one, recordings can''t be made on this computer, so RunPod is chosen; if you ' +
-      'know it has one, you can still choose this computer.'
+      'Without one, a recording can take hours on this computer; a card rented from RunPod is ' +
+      'much faster.'
   else if not LocalOk then
     Card := 'This computer has an ' + GpuName + ' with ' + GpuGBText + ' of graphics ' +
       'memory: probably too little to make recordings on it (they need at least 5 GB).'
   else
     Card := 'This computer has an ' + GpuName + ' with ' + GpuGBText + ' of graphics memory.';
+  if EarlierCompute <> '' then
+    Picked := 'Your last choice is picked. '
+  else
+    Picked := 'Choose one. ';
   UsePage := CreateInputOptionPage(wpInfoBefore, 'How will you use the app?',
     'Where the scripts and recordings will be made.',
-    Card + #13#10#13#10 + 'Choose one. You can add the other later from the app''s Set up page.',
+    Card + #13#10#13#10 + Picked + 'You can add the other later from the app''s Set up page.',
     True, False);
   UsePage.Add('On this computer: free, uses your graphics card. The app''s libraries are ' +
     'about ' + SizeText({#LocalMB}) + '; you pick the rest on the next page.');
   UsePage.Add('On rented cloud GPUs (RunPod) only: no graphics card needed, you pay RunPod ' +
     'by the minute. Downloads only about ' + SizeText({#CoreMB}) + '.');
   UsePage.Add('Both: this computer, and RunPod when you choose it.');
-  if LocalOk then
+  if EarlierCompute = 'local' then  { an upgrade keeps how the app is used }
+    UsePage.SelectedValueIndex := 0
+  else if EarlierCompute = 'runpod' then
+    UsePage.SelectedValueIndex := 1
+  else if EarlierCompute = 'both' then
+    UsePage.SelectedValueIndex := 2
+  else if LocalOk then  { a first install: by the graphics card }
     UsePage.SelectedValueIndex := 0
   else
     UsePage.SelectedValueIndex := 1;
@@ -565,9 +627,9 @@ begin
   AddWriter('gemma4:e4b-it-qat', 'Gemma 4 E4B: smaller and faster, weaker scripts; for 8 to 12 GB cards (6 GB download)' + Mark('gemma4:e4b-it-qat'));
   AddWriter('gemma4:e2b-it-qat', 'Gemma 4 E2B: smallest, weakest scripts (4 GB download)' + Mark('gemma4:e2b-it-qat'));
   ItemNoWriter := Parts.AddRadioButton('None: I''ll use Claude or ChatGPT instead (your own ' +
-    'key; a few cents per script; your topic is sent to that company)', '', 1, False, True, nil);
+    'key; a few cents per script; your topic is sent to that company)', '', 1, FirstWriter = '', True, nil);
   ItemVoices := Parts.AddCheckBox('Voices: the Qwen3-TTS voice engine and its voice data ' +
-    '(about 10 GB). Needed to make recordings on this computer.', '', 0, True, True, False,
+    '(about 10 GB). Needed to make recordings on this computer.', '', 0, EarlierVoices, True, False,
     False, nil);
   ItemPictures := Parts.AddCheckBox('Pictures for videos (optional): an AI-drawn picture for ' +
     'each scene (about 38 GB). Without it, videos show a title card.', '', 0, False, True,
@@ -610,12 +672,16 @@ end;
 { What the app reads at its first start (src\steno_dictation\service\compute.py). }
 procedure SaveChoices;
 var
-  Data: String;
+  Data, Voices: String;
 begin
   Data := ExpandConstant('{localappdata}\{#AppName}');
+  if RunPodOnly or WantVoices then
+    Voices := 'yes'  { RunPod only: never asked, so ticked if it's asked later }
+  else
+    Voices := 'no';
   ForceDirectories(Data);
   SaveStringToFile(Data + '\setup-choices.txt', 'compute=' + Compute + #13#10 + 'writer=' +
-    ChosenWriter + #13#10, False);
+    ChosenWriter + #13#10 + 'voices=' + Voices + #13#10, False);
 end;
 
 procedure SkipClick(Sender: TObject);
@@ -973,13 +1039,15 @@ begin
 end;
 
 { Ends firstrun.py and everything it started (uv, an engine's Python), found by its command
-  line, so nothing else is touched. }
+  line, so nothing else is touched. ($PID: not this search, whose own command line has the
+  name in it too.) }
 procedure KillExtras;
 var
   Code: Integer;
 begin
   Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance ' +
-       'Win32_Process | Where-Object { $_.CommandLine -like ''*steno_dictation.service.firstrun*'' } | ' +
+       'Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ' +
+       '$_.CommandLine -like ''*steno_dictation.service.firstrun*'' } | ' +
        'ForEach-Object { taskkill.exe /F /T /PID $_.ProcessId }"', '', SW_HIDE,
        ewWaitUntilTerminated, Code);
 end;
@@ -991,14 +1059,15 @@ begin
   ExtrasPage.ProgressBar.Visible := True;
 end;
 
-{ firstrun.py is still running (asked of Windows by its command line) }
+{ firstrun.py is still running (asked of Windows by its command line; $PID leaves out the
+  asking PowerShell, which has the name in its own) }
 function ExtrasRunning: Boolean;
 var
   Code: Integer;
 begin
   Result := not (Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "if ' +
-    '(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ' +
-    '''*steno_dictation.service.firstrun*'' }) { exit 0 } else { exit 1 }"', '', SW_HIDE,
+    '(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ' +
+    '$_.CommandLine -like ''*steno_dictation.service.firstrun*'' }) { exit 0 } else { exit 1 }"', '', SW_HIDE,
     ewWaitUntilTerminated, Code) and (Code = 1));
 end;
 
@@ -1148,27 +1217,43 @@ begin
     Result := 10;
 end;
 
+{ Ends the saved API keys: the app's entries in Windows Credential Manager (forget_keys.py, with
+  the app's own Python, so before the files are removed) and the plain-text file. }
+procedure DeleteKeys(const Data, Keys: String);
+var
+  Code: Integer;
+begin
+  if not (Exec(Data + '\venv\Scripts\python.exe', '-E -s -m steno_dictation.forget_keys',
+               ExpandConstant('{app}\src'), SW_HIDE, ewWaitUntilTerminated, Code) and
+          (Code = 0)) then
+    SuppressibleMsgBox('Saved API keys may still be on this computer. To remove them, open ' +
+      'Credential Manager from the Start menu, choose Windows Credentials, and remove each ' +
+      'entry with "{#AppName}" in its name.', mbInformation, MB_OK, IDOK);
+  DeleteFile(Keys);
+  RemoveDir(ExtractFileDir(Keys));  { only if nothing else is in it }
+end;
+
 { Offer to remove the downloaded models and settings too (tens of GB), and the saved API keys
-  (src\steno_dictation\credentials.py keys_file: %APPDATA%\steno-dictation\keys.env). The jobs
-  are never deleted (JobsFolder, DeleteDataKeepingJobs). }
+  (src\steno_dictation\credentials.py: Windows Credential Manager, and keys_file,
+  %APPDATA%\steno-dictation\keys.env). Asked before anything is removed, since the keys need the
+  app's Python. The jobs are never deleted (JobsFolder, DeleteDataKeepingJobs). }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data, Keys: String;
 begin
-  if CurUninstallStep = usPostUninstall then
+  Data := ExpandConstant('{localappdata}\Steno Dictation Generator');
+  Keys := ExpandConstant('{userappdata}\steno-dictation\keys.env');
+  if CurUninstallStep = usUninstall then
   begin
-    Data := ExpandConstant('{localappdata}\Steno Dictation Generator');
-    Keys := ExpandConstant('{userappdata}\steno-dictation\keys.env');
-    if (DirExists(Data) or FileExists(Keys)) and (SuppressibleMsgBox('Also delete the ' +
-        'downloaded voice engines and models, settings, and logs (' + Data + '), and any ' +
-        'saved cloud API keys (' + Keys + ')? Your jobs and recordings (' + JobsFolder() +
-        ') are kept either way.' + #13#10#13#10 + 'A script writer model downloaded in ' +
-        'Ollama stays in Ollama; remove it there if you don''t need it.', mbConfirmation,
-        MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then
-    begin
-      DeleteDataKeepingJobs(Data);  { the jobs folder chosen in Settings, or jobs\, stay }
-      DeleteFile(Keys);
-      RemoveDir(ExtractFileDir(Keys));  { only if nothing else is in it }
-    end;
-  end;
+    DeleteAll := (DirExists(Data) or FileExists(Keys)) and (SuppressibleMsgBox('Also delete ' +
+        'the downloaded voice engines and models, settings, and logs (' + Data + '), and any ' +
+        'API keys saved in the app (for Claude, ChatGPT, or RunPod)? Your jobs and recordings (' +
+        JobsFolder() + ') are kept either way.' + #13#10#13#10 + 'A script writer model ' +
+        'downloaded in Ollama stays in Ollama; remove it there if you don''t need it.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES);
+    if DeleteAll then
+      DeleteKeys(Data, Keys);
+  end
+  else if (CurUninstallStep = usPostUninstall) and DeleteAll then
+    DeleteDataKeepingJobs(Data);  { the jobs folder chosen in Settings, or jobs\, stay }
 end;

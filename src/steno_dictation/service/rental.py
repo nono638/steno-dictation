@@ -26,8 +26,10 @@ import json
 import logging
 import math
 import random
+import sys
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from steno_dictation.fileio import atomic_write_text
@@ -42,6 +44,7 @@ JOB_RETRIES = 1  # a job that failed, ran out of time, or got lost is sent again
 SUBMIT_TRIES = 4  # sending one job, when RunPod can't be reached or is busy
 POLL_S = (1.0, 5.0)  # ask how a job is doing: every second at first, then less often
 OFFLINE_PATIENCE_S = 300.0  # keep asking this long without an answer (the job goes on meanwhile)
+ASLEEP_S = 60.0  # a longer gap between two tries: this computer slept, which isn't being offline
 QUEUE_PATIENCE_S = 600.0  # no GPU has even started on it: try more kinds, once, then give up
 START_LIMIT_S = 2400.0  # a GPU is being prepared (the first time, RunPod copies a large image)
 QUEUE_LIMIT_S = 2 * QUEUE_PATIENCE_S + START_LIMIT_S  # the longest a job can wait its turn
@@ -74,6 +77,19 @@ WONT_START = ("The rented GPU didn't start properly, so the app stopped trying a
               "the details.")  # fmt: skip
 
 
+# The worker refused the work or made too much sound for one reply: the same every time, so it
+# isn't sent (and paid for) again.
+REFUSED_WORK = (
+    "The rented GPU couldn't do a piece of this work, and trying again would most likely end the "
+    "same way, so the app didn't. Recordings already made are kept. Help → Report a problem "
+    "collects the details."
+)
+
+
+class _Widened(Exception):
+    """Dearer GPUs are allowed now, and the waiting job was taken back: send it again."""
+
+
 class _Again(Exception):
     """This try of a job is over without a result; ``why`` is a key of ``FAILED``."""
 
@@ -85,6 +101,24 @@ class _Again(Exception):
 def _number(value, default: float) -> float:
     ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     return float(value) if ok and value >= 0 else default
+
+
+@contextmanager
+def _awake():
+    """Windows doesn't go to sleep by itself meanwhile (closing the lid still works). Windows
+    ties this to the thread and drops it when the thread or the process ends, a Stop included."""
+    if sys.platform != "win32":
+        yield
+        return
+    import ctypes
+
+    continuous, system = 0x80000000, 0x00000001
+    set_state = ctypes.windll.kernel32.SetThreadExecutionState
+    set_state(continuous | system)
+    try:
+        yield
+    finally:
+        set_state(continuous)
 
 
 class Rental:
@@ -99,7 +133,9 @@ class Rental:
         self._say, self._emit = log, events or (lambda kind, **data: None)
         self._pools = list(runpod.GPU_CHOICES[self.choices["gpu"]]["pools"])
         self._endpoint: str | None = None
-        self._workers: dict[str, float] = {}  # worker -> its clock when last heard from
+        # worker -> (its clock after its last job, when that job ended by this computer's clock)
+        self._workers: dict[str, tuple[float, float]] = {}
+        self._longest = 0.0  # seconds: the longest piece of work so far
         self._mine: dict[str, dict] = {}  # open jobs by token
         self._kept: list[Path] = []  # replies kept for recordings that aren't saved yet
         self._closed = False
@@ -120,7 +156,8 @@ class Rental:
                 return reply
             except (OSError, ValueError, KeyError, TypeError, RuntimeError):
                 kept.unlink(missing_ok=True)
-        reply = self._work(payload, check)
+        with _awake():
+            reply = self._work(payload, check)
         atomic_write_text(kept, json.dumps(reply))
         self._kept.append(kept)
         return reply
@@ -144,12 +181,12 @@ class Rental:
             self._event("starting")
             self._say("rented GPU: setting it up on RunPod")
             self._set_up()
-        failures = 0
+        failures, widened = 0, False
         while True:
             try:
                 job = self._submit(payload)
                 try:
-                    reply = self._wait(job)
+                    reply = self._wait(job, widened)
                     if check is not None:
                         check(reply)
                     return reply
@@ -158,6 +195,8 @@ class Rental:
                         raise
                     log.warning("a garbled reply from the rented GPU: %s", type(e).__name__)
                     raise _Again("engine") from None
+            except _Widened:
+                widened = True
             except _Again as e:
                 failures += 1
                 if failures > self.retries:
@@ -178,7 +217,11 @@ class Rental:
         if not limit:
             return math.inf
         left = (limit - spend.month_spent(_now())) / self._price() * 3600
-        return left - self.choices["idle_s"] - (0 if self._workers else START_GUESS_S)
+        return left - self.choices["idle_s"] - (0 if self._warm() else START_GUESS_S)
+
+    def _warm(self) -> bool:
+        """Is a GPU of this run probably still on? (It turns off ``idle_s`` after a job.)"""
+        return any(_now() - ended <= self.choices["idle_s"] for _, ended in self._workers.values())
 
     def _submit(self, payload: dict) -> dict:
         left = self._seconds_left()
@@ -217,35 +260,56 @@ class Rental:
                 # billed too: clear this endpoint's queue before sending it again.
                 nameless = [j for j in self._mine.values() if j["id"] is None]
                 try:
-                    runpod.purge_queue(self._endpoint)
+                    removed = runpod.purge_queue(self._endpoint)
                 except RunPodError:
                     nameless.pop(0)  # one entry stays listed: ``close`` clears the queue later
+                else:
+                    # Not in the queue: it never arrived, or a GPU that was on has started it. It
+                    # can't be cancelled without its number, but it ends by itself; count it.
+                    lost = len(nameless) - removed
+                    if lost > 0 and self._gpu_on():
+                        seconds = lost * min(run_s, self._longest or START_GUESS_S)
+                        self._add(seconds, seconds / 3600 * self._price())
                 for j in nameless:
                     self._forget(j)
                 if tries >= SUBMIT_TRIES:
                     raise
                 _sleep(min(30.0, 2.0**tries) + random.random())
 
+    def _gpu_on(self) -> bool:
+        """Is a GPU up that could have started a job right away? Yes if RunPod can't say."""
+        try:
+            w = runpod.workers(self._endpoint)
+        except RunPodError:
+            return True
+        return bool(w.get("running") or w.get("idle"))
+
     def _forget(self, job: dict) -> None:
         self._mine.pop(job["token"], None)
         spend.forget(job)
 
     # --- waiting ---------------------------------------------------------------------------------
-    def _wait(self, job: dict) -> dict:
-        """The job's output. Raises ``_Again`` if it ended without one."""
-        poll, heard = POLL_S[0], _now()
+    def _wait(self, job: dict, widened: bool = False) -> dict:
+        """The job's output. Raises ``_Again`` if it ended without one, and ``_Widened`` when it
+        must be sent again for dearer GPUs (once: ``widened``)."""
+        poll = POLL_S[0]
+        # seconds of trying without an answer. Added up try by try: by the clock alone, one
+        # failed try after this computer slept would look like a long time offline.
+        offline, failed = 0.0, None
         patience, looked = _now(), 0.0
-        widened = False
         while True:
             try:
                 st = runpod.status(job["endpoint"], job["id"])
-                heard = _now()
+                offline, failed = 0.0, None
             except RunPodError as e:
                 if e.kind == "missing":
                     raise self._lost(job, {}) from None
                 if e.kind not in ("busy", "offline"):
                     raise
-                if _now() - heard > OFFLINE_PATIENCE_S:
+                now = _now()
+                offline += min(ASLEEP_S, now - failed) if failed is not None else 0.0
+                failed = now
+                if offline > OFFLINE_PATIENCE_S:
                     raise RunPodError(OFFLINE, "offline") from None
                 _sleep(POLL_S[1])
                 continue
@@ -276,8 +340,8 @@ class Rental:
                     if not self._being_prepared(now - job["sent"]):
                         if widened:
                             self._give_up(NO_GPU, "no-gpu")
-                        widened, patience = True, now
-                        self._widen()
+                        if self._widen(job):
+                            widened, patience = True, now
             elif state != "IN_QUEUE" and job["started"] is None:
                 job["started"] = _now()
                 spend.remember(job)
@@ -310,7 +374,7 @@ class Rental:
         log.warning("the rented GPU reported: %s", text[:300])
         code = text.split(":", 1)[0]
         if code == "bad-input":  # the same answer every time: this app and its image disagree
-            return RunPodError(FAILED["engine"], "engine")
+            return RunPodError(REFUSED_WORK, "engine")
         return _Again("out-of-memory" if code == "out-of-memory" or "out of memory"
                       in text.lower() else "engine")  # fmt: skip
 
@@ -332,15 +396,29 @@ class Rental:
             self._give_up(WONT_START, "start")
         return True
 
-    def _widen(self) -> None:
-        """No GPU of the chosen kinds is free: allow the others too (once)."""
+    def _widen(self, job: dict) -> bool:
+        """No GPU of the chosen kinds is free: allow the others too (once). If they cost more,
+        the waiting job is taken back first and ``_Widened`` raised, because its time limit and
+        price were worked out for the cheaper ones. False: it couldn't be taken back yet."""
         more = [p for p in runpod.POOL_PRICES if p not in self._pools]
         if not more:
-            return
+            return True
+        dearer = max(runpod.POOL_PRICES[p] for p in more) > self._price()
+        if dearer:
+            try:
+                runpod.cancel(job["endpoint"], job["id"])
+            except RunPodError as e:
+                if e.kind != "missing":
+                    log.info("couldn't take a waiting job back yet: %s", e.kind)
+                    return False
+            self._count(job, _status_or_nothing(job))  # nothing, unless it had just started
         self._pools += more
         self._say("rented GPU: none of the chosen kind is free, so faster ones are allowed too "
                   f"(up to ${self._price():.2f} an hour)")  # fmt: skip
         self._set_up()
+        if dearer:
+            raise _Widened
+        return True
 
     def _give_up(self, message: str, kind: str) -> None:
         self._ended = RunPodError(message, kind)
@@ -369,13 +447,18 @@ class Rental:
         work = min(work, job["run_s"] + 60)
         waited = _number(st.get("delayTime"), ((began or now) - job["sent"]) * 1000) / 1000
         who = str(w.get("id") or st.get("workerId") or "?")
-        new = who not in self._workers
+        clock, ended = self._workers.get(who, (0.0, -math.inf))
+        up = _number(w.get("up_before_s"), 0.0)
+        # The same GPU under the same name may have been off in between (its clock started over,
+        # or this job was sent after its idle time was up): that's another start and idle time.
+        new = ("up_before_s" in w and up < clock) or job["sent"] - ended > self.choices["idle_s"]
         if "up_before_s" in w:
-            up = _number(w["up_before_s"], 0.0) - self._workers.get(who, 0.0)
-            before = min(max(0.0, up), waited + self.choices["idle_s"]) + BOOT_S * new
+            up = max(0.0, up - (0.0 if new else clock))
+            before = min(up, waited + self.choices["idle_s"]) + BOOT_S * new
         else:
             before = min(START_GUESS_S, waited) if new else 0.0
-        self._workers[who] = _number(w.get("up_after_s"), 0.0)
+        self._workers[who] = (_number(w.get("up_after_s"), 0.0), now)
+        self._longest = max(self._longest, work)
         seconds = work + before + self.choices["idle_s"] * new
         self._add(seconds, seconds / 3600 * self._price(str(w.get("gpu") or "")))
 
@@ -415,17 +498,29 @@ class Rental:
 
 
 # --- leftovers ------------------------------------------------------------------------------------
+def _status_or_nothing(job: dict) -> dict:
+    """How a job ended or is doing, for counting it; {} if RunPod doesn't say."""
+    try:
+        return runpod.status(job["endpoint"], job["id"], timeout=runpod.QUICK_TIMEOUT_S)
+    except RunPodError:
+        return {}
+
+
 def _cancel(job: dict) -> bool:
-    """Cancel an open job and take it off the list, counting what it may have cost. False if
+    """Cancel an open job and take it off the list, counting what it may have cost: its real
+    time if it had ended and RunPod still knows it, else the most it can have been. False if
     RunPod couldn't be reached (it stays on the list)."""
     keep = OVERRAN_KEEP_S if job.get("overran") else 60.0
     expired = _now() - job.get("sent", 0) > job.get("life_s", 0) + keep  # RunPod removed it
+    st, unseen = {}, False
     if not expired:
         try:
             if job.get("id"):
-                runpod.cancel(job["endpoint"], job["id"])
-            else:  # sent, but its number never arrived
-                runpod.purge_queue(job["endpoint"])
+                st = {} if job.get("overran") else _status_or_nothing(job)
+                if st.get("status") not in ("COMPLETED", "FAILED", "TIMED_OUT", "CANCELLED"):
+                    runpod.cancel(job["endpoint"], job["id"])
+            else:  # sent, but its number never arrived; not in the queue: it may have run
+                unseen = not runpod.purge_queue(job["endpoint"])
         except RunPodError as e:
             if e.kind != "missing":
                 log.warning("a RunPod job couldn't be cancelled yet (%s)", e.kind)
@@ -436,7 +531,14 @@ def _cancel(job: dict) -> bool:
         return True
     began = job.get("started")
     waited = _now() - job.get("sent", _now())
+    delay = _number(st.get("delayTime"), -1) / 1000
+    if not began and delay >= 0 and st.get("status") not in (None, "IN_QUEUE"):
+        began = job.get("sent", _now()) + delay  # it started after the run last looked
     work = min(_now() - began, job.get("run_s", 0)) if began else 0.0
+    if "executionTime" in st and st.get("status") in ("COMPLETED", "FAILED", "TIMED_OUT"):
+        work = min(_number(st["executionTime"], work * 1000) / 1000, job.get("run_s", 0) + 60)
+    if unseen:
+        work = min(START_GUESS_S, job.get("run_s", 0))
     seconds = work + (min(START_GUESS_S, waited) if job.get("id") else 0.0)
     if seconds > 0:
         spend.add(job.get("run", "?"), job.get("job", ""), seconds,

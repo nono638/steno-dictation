@@ -5,6 +5,8 @@ import re
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 from gui_helpers import (  # noqa: E402, F401
     _draft,
     _fake_recording,
@@ -216,15 +218,23 @@ def test_settings_move_the_jobs_out_of_onedrive_in_the_background(qtbot, tmp_pat
     assert "already has files" in page.move_status.text()
 
     asked = []
-    monkeypatch.setattr(QMessageBox, "question", lambda parent, title, text, *a, **k: (
-        asked.append(text), QMessageBox.StandardButton.No)[1])  # fmt: skip
+    monkeypatch.setattr(QMessageBox, "information",
+                        lambda parent, title, text, *a, **k: asked.append(text))  # fmt: skip
     page.move_usual.click()
+    # nothing behind it can be used or saved until it's done (2026-12-23)
+    assert page._move_dialog.isVisible() and page._move_dialog.isModal() and state.locked
     qtbot.waitUntil(lambda: page._moving is None and bool(asked), timeout=10_000)
     assert (new / "jobs" / "fire" / "job.yaml").read_text(encoding="utf-8") == "name: fire\n"
     assert not old.exists()
     assert state.path == new / "jobs" / "fire" / "job.yaml"
     assert state.settings["recent_jobs"] == [str(state.path), str(tmp_path / "elsewhere.yaml")]
-    assert "start again" in asked[0]
+    assert "closes now" in asked[0] and page._move_dialog is None
+    # until the app starts again, nothing goes into the old folder
+    with pytest.raises(OSError, match="were moved"):
+        state.check_can_save()
+    assert state.locked and state.save() == new / "jobs" / "fire" / "job.yaml"
+    state.path = None  # a job not saved before
+    assert new in state.save().parents and not old.exists()
     assert str(new) in page.move_status.text() and "open it again" in page.move_status.text()
     assert "From the next start" in page.jobs_note.text()  # the app still uses the old one
     assert not page.move_usual.isVisibleTo(page) and not page.move_other.isEnabled()
@@ -400,3 +410,40 @@ def test_a_new_recording_uses_the_first_draft_set(qtbot, tmp_path):
     assert voices._new_take() == {"draft": "qa", "wpm_locked": True}  # at the set's speed
     win.state.set(("drafts",), [], "undo")
     assert voices._new_take() == {"wpm": 225}
+
+
+def test_scripts_being_edited_are_saved_before_the_jobs_move(qtbot, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from steno_dictation import jobsfolder
+    from steno_dictation.gui.pages.settings import SettingsPage
+
+    monkeypatch.setattr(jobsfolder, "problem", lambda source, dest: None)
+    page = SettingsPage(_state(tmp_path))
+    qtbot.addWidget(page)
+    saves = []
+    viewer = SimpleNamespace(modified=True, save=lambda: bool(saves.append(1)))  # it fails
+    monkeypatch.setattr(page, "window", lambda: SimpleNamespace(viewers=lambda: [viewer]))
+    for answer in (QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Save):
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, r=answer, **k: r)
+        assert not page.start_move(tmp_path / "new")
+    assert saves == [1] and page._moving is None and not page.state.locked
+
+
+def test_the_move_window_stays_until_the_move_has_stopped(qtbot, tmp_path):
+    from PySide6.QtWidgets import QProgressBar, QPushButton, QWidget
+
+    from steno_dictation.gui.pages.settings import _MoveDialog
+
+    parent, asked = QWidget(), []
+    qtbot.addWidget(parent)
+    dialog = _MoveDialog(parent, tmp_path, QProgressBar(), QPushButton("Cancel"),
+                         lambda: asked.append(1))  # fmt: skip
+    dialog.open()
+    dialog.reject()  # Esc
+    dialog.close()  # X
+    assert asked == [1, 1] and dialog.isVisible()
+    dialog.finish()
+    assert not dialog.isVisible()

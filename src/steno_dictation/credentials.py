@@ -157,6 +157,23 @@ def _vault_set(spec: "KeySpec", value: str) -> bool:
     return ok
 
 
+def forget_all() -> bool:
+    """Delete this app's keys, and nothing else, from the credential store: for uninstalling
+    (``forget_keys``). False if one may still be there."""
+    vault = _vault()
+    if vault is None:
+        return False
+    gone = True
+    for spec in KEY_SPECS.values():
+        try:
+            if vault.get_password(VAULT_SERVICE, spec.env_var) is not None:
+                vault.delete_password(VAULT_SERVICE, spec.env_var)
+                gone = gone and vault.get_password(VAULT_SERVICE, spec.env_var) is None
+        except Exception:  # noqa: BLE001 - go on to the others; the caller says what to do
+            gone = False
+    return gone
+
+
 def key_location() -> str:
     """Where a newly saved key goes, in words for the user."""
     return VAULT_NAME if _vault() is not None else str(keys_file())

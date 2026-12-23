@@ -258,8 +258,11 @@ def pace_take(
 
     def silent(speed_of: dict[str, float]) -> list[int]:
         """Lines with words that came back without sound ("A. --" has nothing to say)."""
-        return [i for i, u in enumerate(utts)
-                if not len(clip(i, speed_of)[0]) and any(c.isalnum() for c in u.text)]  # fmt: skip
+        return [
+            i
+            for i, u in enumerate(utts)
+            if mix.is_silent(clip(i, speed_of)[0]) and any(c.isalnum() for c in u.text)
+        ]
 
     def check_sound(speed_of: dict[str, float], at: float) -> None:
         """A line with nothing to say ("A. --") may come back empty; one with words may not:

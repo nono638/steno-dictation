@@ -31,6 +31,7 @@ Practices (docs.ollama.com API/FAQ, 2026):
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -83,10 +84,16 @@ class OllamaModel:
 
 
 def ollama_host() -> str:
-    host = os.environ.get("OLLAMA_HOST", "").strip() or DEFAULT_HOST
-    if "://" not in host:
-        host = f"http://{host}"
-    return host.replace("://0.0.0.0", "://127.0.0.1")  # a bind address, not a destination
+    """The server's address, reading ``OLLAMA_HOST`` as Ollama does: without a port it's 11434
+    (unless it starts with http:// or https://), and without a host it's this computer."""
+    value = os.environ.get("OLLAMA_HOST", "").strip().strip("\"'").strip() or DEFAULT_HOST
+    scheme, sep, rest = value.rpartition("://")
+    m = re.fullmatch(r"(\[[^\]]*\]|[^:/]*)(?::(\d*))?(/.*)?", rest)
+    host, port, path = m.groups() if m else (f"[{rest}]", None, None)  # a bare IPv6 address
+    if host in ("", "0.0.0.0", "[::]"):  # a bind address, not a destination
+        host = "127.0.0.1"
+    port = port or ("" if sep else DEFAULT_HOST.rpartition(":")[2])
+    return f"{scheme or 'http'}://{host}{':' if port else ''}{port}{path or ''}"
 
 
 class OllamaProvider:
@@ -294,7 +301,9 @@ class OllamaProvider:
                     f"{model} used its whole {budget}-token budget thinking before it started "
                     "answering. Turn off the writer's thinking option, or try again."
                 )
-            raise TruncatedOutput(f"{model} hit the {budget}-token output limit")
+            raise TruncatedOutput(
+                f"{model} hit the {budget}-token output limit", partial=result.text
+            )
         return result
 
     def _stream(self, payload: dict, model: str, on_text) -> tuple[list[str], int, dict]:

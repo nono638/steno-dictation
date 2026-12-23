@@ -61,6 +61,19 @@ def test_running_out_of_memory_gives_the_fix_for_that_engine(engine, message):
     assert "writer" not in message
 
 
+@pytest.mark.parametrize("exc", [
+    WorkerError("qwen3tts worker: RuntimeError: [enforce fail at alloc_cpu.cpp:121] "
+                "DefaultCPUAllocator: not enough memory: you tried to allocate 99 bytes."),
+    WorkerError("qwen3tts worker: OSError: The paging file is too small for this operation to "
+                "complete. (os error 1455)"),
+    MemoryError("Unable to allocate 3.1 GiB for an array"),
+])  # fmt: skip
+def test_the_computers_own_memory_running_out_never_blames_the_graphics_card(exc):
+    got = explain(raised(exc))
+    assert got.kind == "memory" and got.message == errors.COMPUTER_MEMORY
+    assert "graphics card" not in got.message
+
+
 def test_a_card_pytorch_has_no_code_for_is_named_as_the_problem():
     text = "qwen3tts worker: RuntimeError: CUDA error: no kernel image is available"
     got = explain(raised(WorkerError(text)))

@@ -22,7 +22,15 @@ def assign_voices(
     overrides = overrides or {}
     defaults = DEFAULT_VOICES if defaults is None else defaults
     spares = SPARE_VOICES if spares is None else spares
-    out = {s: overrides.get(s) or defaults.get(s) for s in speakers}
+    picked = {}  # a voice chosen by hand -> who has it: nobody else gets it by default
+    for s in speakers:
+        if overrides.get(s):
+            picked.setdefault(overrides[s], ALIASES.get(s, s))
+    out = {}
+    for s in speakers:
+        d = defaults.get(s)
+        free = picked.get(d, ALIASES.get(s, s)) == ALIASES.get(s, s)
+        out[s] = overrides.get(s) or (d if free else None)
     for alias, canonical in ALIASES.items():
         if alias in out and canonical in out and alias not in overrides:
             out[alias] = out[canonical]

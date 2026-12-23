@@ -7,10 +7,10 @@ downloaded again.
 
 1. HOW YOU'LL USE IT
 - On this computer: uses your NVIDIA graphics card (8 GB of memory or more is best). Setup
-  shows which card it found.
+  shows which card it found. Without one it still works, but a recording can take hours.
 - On rented cloud GPUs (RunPod) only: for a computer without a suitable graphics card. Much
-  smaller download. Making recordings on RunPod comes in a later version; until then this
-  writes scripts with Claude or ChatGPT (your own API key) and grades transcripts.
+  smaller download. Recordings are made on a GPU you rent with your own RunPod account, and
+  scripts are written with Claude or ChatGPT (your own API key).
 - Both.
 
 2. WHAT TO DOWNLOAD (on this computer, or both)
@@ -25,6 +25,10 @@ If this computer doesn't have the Microsoft Visual C++ Runtime yet (a fresh Wind
 Setup also downloads it from Microsoft (about 20 MB) and Windows asks for permission.
 
 You can stop any download; running Setup again later continues where it stopped.
+
+Keep about 40 GB free in all, or 80 GB with pictures.
+
+If the app is already installed, your earlier choices are picked for you.
 
 WHERE YOUR WORK GOES
 Your jobs and recordings are saved in a "Steno Dictation Generator" folder in your Windows

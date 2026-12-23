@@ -60,6 +60,26 @@ def commit_typing() -> None:
         focused.clearFocus()  # emits editingFinished -> the value reaches the job
 
 
+class CompareDock(QDockWidget):
+    """A Compare panel: its X asks before unsaved script edits are lost."""
+
+    def close_now(self) -> None:
+        """Close without asking (the caller already did)."""
+        self._asked = True
+        self.close()
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt naming)
+        viewer = self.widget()
+        if viewer.modified and not getattr(self, "_asked", False):
+            sb = QMessageBox.StandardButton
+            r = QMessageBox.question(self, "Unsaved script edits", "Save the changes to this "
+                                     "script first?", sb.Save | sb.Discard | sb.Cancel)  # fmt: skip
+            if r != sb.Discard and (r != sb.Save or not viewer.save()):
+                event.ignore()
+                return
+        super().closeEvent(event)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, state: AppState | None = None, restore: bool = True):
         super().__init__()
@@ -95,7 +115,8 @@ class MainWindow(QMainWindow):
         self.job_label = label("", "caption")
         self.rename_btn = tool_button("ph.pencil-simple", "Rename this job. A job is one "
                                       "practice project: its topic, scripts, and recordings. "
-                                      "Its folder gets the same name.")  # fmt: skip
+                                      "What it makes from then on goes in a "
+                                      "folder with the new name.")  # fmt: skip
         self.rename_btn.clicked.connect(self.rename_job)
         name_row = QHBoxLayout()
         name_row.setContentsMargins(0, 0, 0, 0)
@@ -473,7 +494,7 @@ class MainWindow(QMainWindow):
         self._compare_n += 1
         viewer = ScriptViewer(self.state)
         viewer.set_path(Path(path))
-        dock = QDockWidget(f"Compare: {Path(path).parent.name}", self)
+        dock = CompareDock(f"Compare: {Path(path).parent.name}", self)
         dock.setObjectName(f"compare:{self._compare_n}")
         dock.setWidget(viewer)
         dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -513,10 +534,13 @@ class MainWindow(QMainWindow):
             return
         dlg = QInputDialog(self)
         dlg.setWindowTitle("Rename the job")
-        dlg.setLabelText(
-            f"Name this job. Its scripts and recordings go in a folder of this name in "
-            f"{OUTPUT_DIR / 'jobs'}."
-        )
+        text = (f"Name this job. Its scripts and recordings go in a folder of this name in "
+                f"{OUTPUT_DIR / 'jobs'}.")  # fmt: skip
+        if self.state.output_dir().exists():
+            text += ("\n\nFiles already made aren't moved: they stay in the folder "
+                     f"“{self.state.output_dir().name}”, and this job won't use them under its "
+                     "new name.")  # fmt: skip
+        dlg.setLabelText(text)
         dlg.setTextValue(str(self.state.get("name") or ""))
         if not dlg.exec():
             return
@@ -599,8 +623,8 @@ class MainWindow(QMainWindow):
     def _job_reset(self) -> None:
         """A new or opened job: Compare panels showed the old job's scripts."""
         for dock in self.findChildren(QDockWidget):
-            if dock.objectName().startswith("compare:"):
-                dock.close()
+            if isinstance(dock, CompareDock):
+                dock.close_now()
 
     def open_job(self, path=None, template: bool = False) -> None:
         """``template``: an example; Save then goes to the job's own folder, not over it."""
@@ -618,6 +642,13 @@ class MainWindow(QMainWindow):
             from steno_dictation.gui.problems import show_problem
 
             show_problem(self, f"Can't open {Path(path).name}", e)
+            return
+        if self.state.left_out:
+            QMessageBox.information(
+                self, "Some settings were left out",
+                f"These settings in {Path(path).name} couldn't be read, so the job opened "
+                f"without them:\n\n{chr(10).join(self.state.left_out)}\n\nThe file itself "
+                "only changes when you save the job.")  # fmt: skip
 
     def save_job(self) -> bool:
         """Saves to the job's own folder (``job.yaml`` next to its scripts and recordings),
@@ -812,8 +843,8 @@ class MainWindow(QMainWindow):
         ):
             return
         for dock in self.findChildren(QDockWidget):
-            if dock.objectName().startswith("compare:"):
-                dock.close()
+            if isinstance(dock, CompareDock):
+                dock.close_now()
         self.restoreState(self._default_state, LAYOUT_VERSION)
 
     # --- closing ---------------------------------------------------------------------------

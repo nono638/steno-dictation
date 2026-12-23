@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QRadioButton,
     QSpinBox,
+    QVBoxLayout,
 )
 
 from steno_dictation.gui.forms import rich_tip
@@ -32,6 +33,38 @@ class _MoveSignals(QObject):
 
     progress = Signal(object, object)  # bytes done, total (may pass 2 GB: not int)
     finished = Signal(object, object)  # Moved or the exception; (source, dest)
+
+
+class _MoveDialog(QDialog):
+    """The move's progress, in front of the app until it's done: a grade, script, or job saved
+    meanwhile would go to the folder that's about to be deleted (2026-12-23). Esc and X ask for
+    Cancel; the window stays until the move has really stopped."""
+
+    def __init__(self, parent, dest: Path, bar: QProgressBar, cancel_button, cancel):
+        super().__init__(parent)
+        self.setWindowTitle("Moving your jobs")
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.setMinimumWidth(440)
+        self._cancel, self._done = cancel, False
+        self.text = label(f"Moving your jobs to {dest}. The app can be used again when it's done.")
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.text)
+        lay.addWidget(bar)
+        lay.addLayout(hbox(None, cancel_button))
+
+    def finish(self) -> None:
+        self._done = True
+        self.accept()
+
+    def reject(self) -> None:
+        self._cancel()
+
+    def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if self._done:
+            event.accept()
+        else:
+            event.ignore()
+            self._cancel()
 
 
 THEMES = (("system", "Same as Windows"), ("light", "Light"), ("dark", "Dark"))
@@ -289,8 +322,8 @@ for those steps."""
             lines.append(f"<b>Graphics card</b>: {g.name}, with {g.vram_total_gb:.0f} GB of its "
                          f"own memory (driver {g.driver})")  # fmt: skip
         else:
-            lines.append(f"<b>Graphics card</b>: none usable ({hw.gpu_note}). Recordings need "
-                         "an NVIDIA graphics card; Set up says more.")  # fmt: skip
+            lines.append(f"<b>Graphics card</b>: none usable ({hw.gpu_note}). Recordings are "
+                         "very slow without an NVIDIA card; Set up says more.")  # fmt: skip
         o = sysinfo.ollama
         writer = "<b>Script writer on this computer</b>: Ollama"
         if o is not None and o.running:
@@ -445,6 +478,7 @@ for those steps."""
         for w in (self.move_bar, self.move_status, self.move_cancel):
             w.hide()
         self._moving: threading.Event | None = None  # set: cancel the move
+        self._move_dialog: _MoveDialog | None = None
         self._mover = _MoveSignals(self)
         self._mover.progress.connect(self._move_progress)
         self._mover.finished.connect(self._move_finished)
@@ -453,7 +487,6 @@ for those steps."""
         card.body.addWidget(self.jobs_where)
         card.body.addWidget(self.jobs_note)
         card.body.addLayout(hbox(self.move_usual, self.move_other, None, open_jobs))
-        card.body.addLayout(hbox(self.move_bar, self.move_cancel, stretch_at=None))
         card.body.addWidget(self.move_status)
         self._show_jobs_folder()
         return card
@@ -534,12 +567,19 @@ for those steps."""
             self.move_status.setProperty("tone", "danger")
             self.move_status.setVisible(bool(why))
             return False
+        if not self._keep_script_edits():
+            return False
         self._moving = threading.Event()
+        self.state.hold_saves(True)
         self.move_status.setProperty("tone", None)
         self.move_status.setText(f"Moving your jobs to {dest}…")
         for w in (self.move_bar, self.move_status, self.move_cancel):
             w.show()
         self.move_bar.setValue(0)
+        self.move_cancel.setEnabled(True)
+        self._move_dialog = _MoveDialog(self, dest, self.move_bar, self.move_cancel,
+                                        self._cancel_move)  # fmt: skip
+        self._move_dialog.open()
         self._show_jobs_folder()
         cancel, signals = self._moving, self._mover
 
@@ -554,24 +594,63 @@ for those steps."""
         threading.Thread(target=work, name="move-jobs", daemon=True).start()
         return True
 
+    def _keep_script_edits(self) -> bool:
+        """Scripts being edited are saved before the move: afterwards their folder is gone."""
+        from PySide6.QtWidgets import QMessageBox
+
+        from steno_dictation.gui.app import commit_typing
+
+        commit_typing()
+        viewers = getattr(self.window(), "viewers", list)()
+        edited = [v for v in viewers if v.modified]
+        if not edited:
+            return True
+        sb = QMessageBox.StandardButton
+        r = QMessageBox.question(
+            self, "Unsaved script edits",
+            "A script has edits that aren't saved. Save them before your jobs are moved?",
+            sb.Save | sb.Discard | sb.Cancel)  # fmt: skip
+        if r == sb.Save:
+            return all([v.save() for v in edited])
+        if r == sb.Discard:
+            for v in edited:
+                v.reload()
+            return True
+        return False
+
     def _cancel_move(self) -> None:
         if self._moving is not None:
             self._moving.set()
-            self.move_status.setText("Cancelling…")
+            self._say_move("Cancelling…")
+
+    def _say_move(self, text: str) -> None:
+        self.move_status.setText(text)
+        if self._move_dialog is not None:
+            self._move_dialog.text.setText(text)
 
     def _move_progress(self, done, total) -> None:
         gb = 1024**3
         self.move_bar.setValue(int(1000 * done / total) if total else 1000)
-        self.move_status.setText(f"Copying {done / gb:.1f} of {total / gb:.1f} GB…")
+        if self._moving is not None and self._moving.is_set():
+            return  # keep saying "Cancelling…"
+        self._say_move(f"Copying {done / gb:.1f} of {total / gb:.1f} GB…")
 
     def _move_finished(self, result, where) -> None:
         from steno_dictation import jobsfolder
 
         source, dest = where
         self._moving = None
+        if self._move_dialog is not None:
+            for w in (self.move_bar, self.move_cancel):  # they live here between moves
+                w.setParent(self)
+            self._move_dialog.finish()
+            self._move_dialog.deleteLater()
+            self._move_dialog = None
         self.move_bar.hide()
         self.move_cancel.hide()
-        if isinstance(result, BaseException):
+        failed = isinstance(result, BaseException)
+        self.state.hold_saves(False, moved=None if failed else (source, dest))
+        if failed:
             from steno_dictation.errors import UserError, explain
 
             message = explain(result).message
@@ -595,11 +674,12 @@ for those steps."""
         self._show_jobs_folder()
         from PySide6.QtWidgets import QMessageBox
 
-        text = (f"Your jobs are now in {dest}.{left}\n\nThe app needs to start again to use "
-                "the new folder. Close it now? (Open it again from the Start menu.)")  # fmt: skip
-        yes = QMessageBox.StandardButton.Yes
-        if QMessageBox.question(self, "Your jobs were moved", text) == yes:
-            self.window().close()
+        # no "later": until it starts again, the app would save into the old folder
+        QMessageBox.information(
+            self, "Your jobs were moved",
+            f"Your jobs are now in {dest}.{left}\n\nThe app closes now. Open it again from the "
+            "Start menu to use the new folder.")  # fmt: skip
+        self.window().close()
 
     def show_prune_result(self, removed: int) -> None:
         self.prune_note.setVisible(bool(removed))

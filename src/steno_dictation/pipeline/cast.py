@@ -22,7 +22,7 @@ def _norm(g) -> str | None:
 
 def _addressed_as(script, name: str) -> str | None:
     """'male'/'female' from how others address someone ("Ms. Vance"), if they do, one way."""
-    words = re.findall(r"[A-Za-z][A-Za-z'\-]*", name or "")
+    words = re.findall(r"[^\W\d_](?:[^\W\d_]|['\-])*", name or "")
     if not words or words[-1].lower() in ("witness", "the"):
         return None
     pat = re.compile(rf"\b(Mr|Ms|Mrs|Miss)\.?\s+{re.escape(words[-1])}\b", re.IGNORECASE)

@@ -390,7 +390,7 @@ def test_heard_times_when_nothing_was_recognized():
     from steno_dictation.pipeline.validate import heard_times
 
     events, wer, matched = heard_times(_take(n=2), [])  # silence, or ASR heard nothing
-    assert events == [] and np.isnan(wer) and matched == 0.0
+    assert events == [] and wer == 1.0 and matched == 0.0
 
 
 def test_asr_validate_times_key_words_by_what_was_heard_and_unloads(monkeypatch):

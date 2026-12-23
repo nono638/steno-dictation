@@ -27,7 +27,11 @@ class Qwen3TTSModel:
     def generate_voice_clone(self, text: list, language: list, voice_clone_prompt: list):
         limit = int(os.environ.get("STUB_OOM_ABOVE", "0"))
         if limit and len(text) > limit:
-            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+            raise (
+                RuntimeError(os.environ["STUB_OOM_TEXT"])  # the processor's own message
+                if os.environ.get("STUB_OOM_TEXT")
+                else torch.cuda.OutOfMemoryError("CUDA out of memory")
+            )
         assert len(text) == len(language) == len(voice_clone_prompt)
         seen("generate_voice_clone", text=text, language=language)
         return [_wav() for _ in text], RATE

@@ -113,3 +113,13 @@ def test_conflicts_leave_out_the_forms_the_user_unchecked():
     avoid = [Rule("testimony", "testimony", "testimonies")]
     assert conflicts([Rule("testify", "testify", "testimony")], avoid) == [("testify", "testimony")]
     assert conflicts([Rule("testify", "testify")], avoid) == []  # "testimony" unchecked
+
+
+@pytest.mark.parametrize("term", ["fiancé", "José", "résumé", "a.m.", "U.S."])
+def test_every_word_that_is_accepted_can_be_found(term):
+    from steno_dictation.vocab.families import expand
+
+    assert check_format(term) is None
+    text = f"He said {term} twice, {term}."
+    assert len(expand(term).find(text)) == 2 and check_term(term).warning is None
+    assert expand(term).find("He said nothing of the sum or the arm.") == []

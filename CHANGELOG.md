@@ -4,12 +4,26 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 0.14.0 (2026-12-23)
+
 ### Added
 - **Recordings on a rented GPU (RunPod) are switched on.** The program that runs there is
   published, and a first real recording was made with it: a minute and a half at 200 WPM took
   7 minutes and about 4 cents. The estimates before a run, the help, and the website use that
   measurement now.
 - The website, with the three ways to make recordings.
+
+### Changed
+- **A computer without an NVIDIA graphics card can make recordings.** The app used to refuse; now
+  it warns that it can take hours and may fail, and lets you go on. In our one test, on a fast
+  computer, a 4-minute recording took 18 minutes on the processor.
+- Without an NVIDIA card, the check before a run also says when the script writer will be slow or
+  the computer has little memory, and running low on memory makes the app record fewer lines at a
+  time.
+- When you write a script again, the old one is kept under Earlier scripts.
+- Renaming a job says that files already made stay in the folder with the old name.
+- Set up and the guide agree on disk space (40 GB, or 80 GB with pictures), and the guide names the
+  script writer the app really picks for your graphics card.
 
 ### Fixed
 - Rented GPUs, found on the first real runs: the program on the GPU crashed as it started; a run
@@ -29,6 +43,45 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
   the next start tries again (for up to a day).
 - Pillow, which videos need, is now a declared dependency (it used to come in through another
   package).
+- **Your work:** moving your jobs to another folder could delete a grade, script, or job saved while
+  the files were being copied. Nothing else can be used during the move now, and the app closes
+  when it's done.
+- **Installing a new version** keeps how you set the app up. On a computer without an NVIDIA card it
+  could remove the parts that make recordings.
+- **Uninstalling** with "also delete" really removes your saved API keys now.
+- Setup no longer says that recording on RunPod is still to come, and no longer waits forever if one
+  of its optional downloads crashes.
+- **Scripts**, above all from smaller writers, had questions without answers and piled-up
+  objections, because repeated lines were taken out one by one. Whole exchanges go now, the writer
+  gets more chances to reach the length you asked for, and the app says when a script is short.
+- A writer whose reply is cut off no longer ends the whole run when there's something to keep.
+- A recording set to "(a new script)" reused its script from an earlier session even after the topic
+  or settings changed.
+- Speaker labels like MS. VAN DYKE:, MR. McCARTHY:, or THE COURT REPORTER: get their own voice. They
+  were read aloud by whoever spoke before.
+- Picking a voice for one person could give a second person the same voice.
+- A line the voice engine returned as silence is recorded again, and a recording the speech check
+  can't hear at all gets a warning.
+- A short first or last word next to a pause (the "No" in "No, I did not.") could be cut off.
+- Making a recording again while its old video is open in a player, or opening Play recordings during
+  a run, could stop the run and lose the new recording.
+- The timer in videos longer than an hour started over at 00:00.
+- Rented GPUs: a run failed if the computer slept for a few minutes. It goes on now, and Windows
+  doesn't go to sleep by itself while the rented GPU works.
+- Rented GPUs: the estimated cost and the monthly limit now include starting a GPU again between
+  recordings, the price of faster GPUs when the app switches to them, and work sent twice because
+  the connection dropped. `steno batch` uses the limit as soon as you change it in the app.
+- Rent a GPU said "Nothing is rented right now" when your key can't show that.
+- Closing a Compare panel with unsaved script edits asks first; it used to drop them.
+- Grading accepts "7:00 a.m." for "seven a.m." when numbers may be written either way.
+- Swapping two tags' names in Manage tags merged them on every saved result.
+- Answer keys and scripts saved by older Windows programs open normally.
+- One damaged saved grade can't stop the app from starting, and a job file with mistakes from editing
+  it by hand opens, saying what was left out.
+- Words to include or avoid can have accents or be abbreviations (fiancé, a.m.).
+- The app finds Ollama when OLLAMA_HOST is set without a port.
+- Check for updates no longer blames your internet connection when nothing newer is published.
+- `steno` commands say what went wrong in plain words; the details go to `cli.log`.
 
 ## 0.13.0 (2026-12-17)
 

@@ -9,6 +9,8 @@ what it is, and Help → Rented cloud GPUs explains the rest.
 Choices live in ``state.settings["runpod"]`` (``service.runpod.choices`` fills in defaults);
 the key lives only in Windows Credential Manager (``credentials``), never in settings or jobs."""
 
+import logging
+
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -30,6 +32,7 @@ from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.widgets import Card, MoreOptions, button, hbox, label
 from steno_dictation.service import runpod
 
+log = logging.getLogger("steno.runpod")
 HELP = "runpod"
 CONFIRM_SETTING = "runpod_confirm"  # False: don't ask before a run that rents a GPU
 
@@ -347,6 +350,7 @@ class RentedGpuCard(Card):
         self.max_gpus.setValue(c["max_gpus"])
         self.job_minutes.setValue(c["job_minutes"])
         self._loading = False
+        self._keep()
         self.expert.setVisible(self.more.isChecked())
         self._show()
 
@@ -358,7 +362,18 @@ class RentedGpuCard(Card):
     def _changed(self, *_) -> None:
         if not self._loading:
             self.state.settings["runpod"] = runpod.choices(self.current())
+            self._keep()
             self._show()
+
+    def _keep(self) -> None:
+        """``steno batch`` reads the choices from a file of their own (``spend.save_choices``):
+        a limit set here must hold there too, before any run from the window."""
+        if self.state.settings.get("runpod") is None:
+            return  # nothing chosen: the defaults, there too
+        try:
+            self.state.save_rental_choices()
+        except OSError as e:  # the next run from the window writes it again
+            log.warning("couldn't save the RunPod choices: %s", type(e).__name__)
 
     def use_defaults(self) -> None:
         self.state.settings["runpod"] = dict(runpod.DEFAULTS)
@@ -435,12 +450,17 @@ class RentedGpuCard(Card):
             return f"<b>Connected</b>, but: {error}"
         if error is not None:
             return "<b>Connected.</b> RunPod couldn't be checked just now."
-        if self.account is not None and self.account.credit is not None:
-            running = self.account.spend_per_hour or 0
-            now = (f"<br><b>Something on your RunPod account is running now</b>, costing about "
+        if self.account is not None:
+            running = self.account.spend_per_hour
+            now = (" RunPod didn't tell the app whether anything is running on your account (the "
+                   "key needs the GraphQL API permission, read, for that). RunPod's console "
+                   "shows it, under Pods and Serverless." if running is None else
+                   f"<br><b>Something on your RunPod account is running now</b>, costing about "
                    f"${running:.2f} an hour. If you didn't start it on purpose, stop it in "
                    "RunPod's console (Pods and Serverless)." if running > 0
                    else " Nothing is rented right now.")  # fmt: skip
+            if self.account.credit is None:
+                return f"<b>Connected.</b> RunPod didn't say how much credit is left.{now}"
             return f"<b>Connected.</b> ${self.account.credit:.2f} of credit left on RunPod.{now}"
         return "<b>Connected.</b> Press Test the connection (step 4) to see your credit."
 
@@ -463,8 +483,9 @@ class RentedGpuCard(Card):
         self.status.setText(self.glance_text())
         self.spent.setText(spent_text(self.state))
         self.spent.setVisible(bool(self.spent.text()))
-        running = self.account is not None and (self.account.spend_per_hour or 0) > 0
-        self.console.setVisible(on and running)
+        # also when RunPod didn't say (None): then the console is the only place that shows it
+        look = self.account is not None and self.account.spend_per_hour != 0
+        self.console.setVisible(on and look)
         c = runpod.choices(self.state.settings.get("runpod"))
         custom = c != runpod.DEFAULTS
         self.defaults.setEnabled(custom)

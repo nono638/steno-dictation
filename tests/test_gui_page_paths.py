@@ -296,8 +296,10 @@ def test_a_failed_move_says_the_jobs_stayed_where_they_were(qtbot, tmp_path, mon
     assert state.path == tmp_path / "outputs" / "jobs" / "fire" / "job.yaml"  # not rebased
 
 
-def test_after_a_move_the_app_offers_to_close_and_names_files_left_behind(qtbot, tmp_path,
+def test_after_a_move_the_app_closes_and_names_files_left_behind(qtbot, tmp_path,
                                                                           monkeypatch):  # fmt: skip
+    from PySide6.QtWidgets import QMessageBox
+
     from steno_dictation import jobsfolder
 
     state, page = _settings(qtbot, tmp_path, monkeypatch)
@@ -306,13 +308,16 @@ def test_after_a_move_the_app_offers_to_close_and_names_files_left_behind(qtbot,
     state.settings["recent_jobs"] = [str(source / "jobs" / "a" / "job.yaml")]
     closed = []
     monkeypatch.setattr(page, "window", lambda: SimpleNamespace(close=lambda: closed.append(1)))
+    told = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: told.append(a[2]))
     page._move_finished(jobsfolder.Moved(dest, 3, 100, [source / "jobs" / "locked.wav"]),
                         (source, dest))  # fmt: skip
     assert state.path is None
     assert state.settings["recent_jobs"] == [str(dest / "jobs" / "a" / "job.yaml")]
     assert f"1 old file(s) couldn't be deleted; delete {source} yourself." in (
         page.move_status.text())  # fmt: skip
-    assert closed == [1]  # the fixture answers Yes
+    # never "later": the app would go on saving into the old folder
+    assert closed == [1] and "The app closes now" in told[0]
 
 
 # --- Pick a topic: adding sources -------------------------------------------------------------

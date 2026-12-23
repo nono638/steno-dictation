@@ -89,10 +89,10 @@ Expert*."""
         self.compute.addItem("On a rented GPU (RunPod)", "runpod")
         self.compute.setToolTip(
             rich_tip(
-                "Where the voices are recorded and checked. This computer needs an NVIDIA graphics "
-                "card. A rented GPU is paid from your own RunPod credit; Rent a GPU (at the top of "
-                "the sidebar) explains it and connects your account. Scripts, pictures, videos, "
-                "and grading aren't rented: they're made as usual."
+                "Where the voices are recorded and checked. This computer is very slow at it "
+                "without an NVIDIA graphics card. A rented GPU is paid from your own RunPod "
+                "credit; Rent a GPU (at the top of the sidebar) explains it and connects your "
+                "account. Scripts, pictures, videos, and grading aren't rented."
             )
         )
         self.compute.setAccessibleName("Where recordings are made")

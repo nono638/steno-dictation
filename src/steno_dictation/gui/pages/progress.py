@@ -419,6 +419,7 @@ on this computer, in the *practice* folder (link above)."""
     def set_tag(self, name: str, on: bool) -> None:
         """Add (or take off) a tag on every selected result."""
         try:
+            self.state.check_can_save()  # the jobs folder is being moved
             for a in self.selected():
                 tags = [*a.tags, name] if on and name not in a.tags else \
                     [t for t in a.tags if t != name or on]  # fmt: skip
@@ -432,6 +433,7 @@ on this computer, in the *practice* folder (link above)."""
         picked = self.selected()
         restore = bool(picked) and all(a.discarded for a in picked)
         try:
+            self.state.check_can_save()
             for a in picked:
                 history.update(a.folder, discarded=not restore)
         except OSError as e:
@@ -441,6 +443,11 @@ on this computer, in the *practice* folder (link above)."""
     def delete_selected(self) -> None:
         picked = self.selected()
         if not picked:
+            return
+        try:
+            self.state.check_can_save()
+        except OSError as e:
+            show_problem(self, "Couldn't delete the results", e)
             return
         first = picked[0]
         what = (f"the result from {first.when:%B %d, %Y %I:%M %p} ({percent(first.accuracy)}%)"

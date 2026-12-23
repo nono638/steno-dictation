@@ -170,9 +170,9 @@ class ManageTags(QDialog):
             if not new:
                 continue
             if old and new != old:
-                history.rename_tag(old, new)
                 self.renamed[old] = new
             names.append(new)
+        history.rename_tags(self.renamed)  # together: two tags may have swapped names
         history.save_tag_names(names)
         super().accept()
 

@@ -333,3 +333,81 @@ def test_settings_can_turn_off_automatic_retries(qtbot, tmp_path):
     page.auto_retry.setChecked(False)
     assert win.state.app_choices()["auto_retry"] is False
     assert "auto_retry: false" in win.state.job_yaml()
+
+
+def _edited_compare(qtbot, tmp_path, monkeypatch, answer):
+    """A Compare panel with an unsaved edit, closed with its X. Returns (window, dock, file)."""
+    from PySide6.QtWidgets import QMessageBox
+
+    win = make_window(qtbot, tmp_path)
+    script = win.state.output_dir() / "scripts" / "qa" / "script.txt"
+    script.parent.mkdir(parents=True)
+    script.write_text("Q. As written?\n", encoding="utf-8")
+    dock = win.open_compare(script)
+    dock.widget().text.setPlainText("Q. Edited?\n")
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[1]) or answer)
+    dock.close()
+    qtbot.wait(20)
+    assert asked == ["Unsaved script edits"]
+    return win, script
+
+
+def test_closing_a_compare_panel_asks_about_unsaved_edits(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    sb = QMessageBox.StandardButton
+    win, script = _edited_compare(qtbot, tmp_path, monkeypatch, sb.Cancel)
+    assert len(win.viewers()) == 2 and "As written" in script.read_text(encoding="utf-8")
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: sb.Save)
+    next(v for v in win.viewers() if v.modified).parent().close()
+    qtbot.waitUntil(lambda: len(win.viewers()) == 1)
+    assert script.read_text(encoding="utf-8") == "Q. Edited?\n"
+
+
+def test_discarding_a_compare_panels_edits_closes_it(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    win, script = _edited_compare(qtbot, tmp_path, monkeypatch, QMessageBox.StandardButton.Discard)
+    assert len(win.viewers()) == 1 and "As written" in script.read_text(encoding="utf-8")
+
+
+def test_renaming_says_files_already_made_stay(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    win = make_window(qtbot, tmp_path)
+    shown = []
+    monkeypatch.setattr(QInputDialog, "exec", lambda dlg: shown.append(dlg.labelText()) or 0)
+    win.rename_job()
+    win.state.output_dir().mkdir(parents=True)
+    win.rename_job()
+    assert "aren't moved" not in shown[0] and "aren't moved" in shown[1]
+    assert "gets the same name" not in win.rename_btn.toolTip()
+
+
+ANSI = "Q. Wasn\u2019t he home?\r\nA. No.\r\n".encode("cp1252")  # an older Windows program's file
+
+
+def test_an_answer_key_that_isnt_utf8_is_graded(qtbot, tmp_path):
+    from steno_dictation.grading import history
+
+    key = tmp_path / "key.txt"
+    key.write_bytes(ANSI)
+    page = make_window(qtbot, tmp_path).pages["grade"]
+    page._recording = history.Recording.from_key_file(key)
+    page.transcript.setPlainText("Q. Wasn't he home?\nA. No.\n")
+    page.run_grade()
+    assert page._grade is not None and page._grade.errors == 0
+
+
+def test_a_script_that_isnt_utf8_opens_and_saves(qtbot, tmp_path):
+    script = tmp_path / "old" / "script.txt"
+    script.parent.mkdir()
+    script.write_bytes(ANSI)
+    win = make_window(qtbot, tmp_path)
+    win.pages["review"].open_earlier(script)
+    viewer = win.open_compare(script).widget()
+    assert "Wasn\u2019t he" in viewer.text.toPlainText() and not viewer.modified
+    win.state.scripts_changed.emit()
+    viewer.text.setPlainText("Q. Edited?\n")
+    assert viewer.save() and script.read_text(encoding="utf-8") == "Q. Edited?\n"

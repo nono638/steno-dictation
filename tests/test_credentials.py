@@ -377,6 +377,9 @@ class _FakeVault:
     def set_password(self, service, name, value):
         self.store[(service, name)] = value
 
+    def delete_password(self, service, name):
+        del self.store[(service, name)]
+
 
 @pytest.fixture
 def vault(monkeypatch, tmp_path):
@@ -545,3 +548,32 @@ def test_redact_doesnt_start_git_for_every_log_line(tmp_path, monkeypatch):
     monkeypatch.setattr(cr, "file_warnings", lambda path: pytest.fail("no git per log line"))
     out = cr.redact(f"the key was {secret}")
     assert secret not in out and "WXYZ" in out
+
+
+def test_uninstalling_forgets_only_this_apps_keys(vault, monkeypatch, capsys):
+    import steno_dictation.credentials as cr
+    from steno_dictation import forget_keys
+
+    for provider in ("anthropic", "runpod"):  # and no OpenAI key: that's fine
+        cr.store_key(provider, cr.KEY_SPECS[provider].prefix + "A" * 40)
+    vault.store[("Another program", "RUNPOD_API_KEY")] = "theirs"
+    vault.store[(cr.VAULT_SERVICE, "SOMETHING_ELSE")] = "not a key of ours"
+    assert forget_keys.main() == 0
+    assert set(vault.store) == {("Another program", "RUNPOD_API_KEY"),
+                                (cr.VAULT_SERVICE, "SOMETHING_ELSE")}  # fmt: skip
+    # a key Windows won't let go of doesn't keep the others, and the uninstaller hears of it
+    cr.store_key("anthropic", "sk-ant-" + "A" * 40)
+    cr.store_key("runpod", "rpa_" + "A" * 40)
+    real = vault.delete_password
+
+    def stuck(service, name):
+        if name == "ANTHROPIC_API_KEY":
+            raise OSError("in use")
+        real(service, name)
+
+    monkeypatch.setattr(vault, "delete_password", stuck, raising=False)
+    assert forget_keys.main() == 1
+    assert (cr.VAULT_SERVICE, "RUNPOD_API_KEY") not in vault.store
+    monkeypatch.setattr(cr, "_vault", lambda: None)  # no store to ask
+    assert forget_keys.main() == 1
+    assert capsys.readouterr() == ("", "")

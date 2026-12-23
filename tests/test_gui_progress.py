@@ -308,3 +308,18 @@ def test_grade_rules_restore_only_when_saved(qtbot, tmp_path):
     assert page.punctuation.currentData() == "none" and not page.capitals.isChecked()
     page.restore_settings({})  # nothing saved yet: the rules stay
     assert page.punctuation.currentData() == "none"
+
+
+def test_two_tags_can_swap_names(qtbot, tmp_path):
+    from steno_dictation.grading import history
+    from steno_dictation.gui.grading_widgets import ManageTags
+
+    _save(datetime(2026, 10, 1, 9, 0), tags=("Serious",))
+    _save(datetime(2026, 10, 2, 9, 0), tags=("Not serious",))
+    dlg = ManageTags()
+    qtbot.addWidget(dlg)
+    dlg.list.item(0).setText("Not serious")
+    dlg.list.item(1).setText("Serious")
+    dlg.accept()
+    assert [a.tags for a in history.attempts()] == [("Not serious",), ("Serious",)]
+    assert history.tag_names() == ["Not serious", "Serious"]

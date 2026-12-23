@@ -250,9 +250,11 @@ def make_video(take_dir: Path, out: Path | None = None, title: str | None = None
     if font:
         ff = f"fontfile='{_escape_path(font)}'"
         total_txt = rf"{int(span // 60):02d}\:{int(span % 60):02d}"
+        at = f"max(0,floor(t-{intro:.3f}))"  # not gmtime's %M:%S: that starts over after an hour
         timer = (f"[v1]drawtext={ff}:fontsize=36:fontcolor=0xd6e0eb:x={W - BAR_X}-tw:"
                  f"y={BAR_Y + 26}:enable='gte(t,{intro:.3f})':"
-                 rf"text='%{{pts\:gmtime\:{-intro:.3f}\:%M\\\:%S}} / {total_txt}'")  # fmt: skip
+                 rf"text='%{{eif\:floor({at}/60)\:d\:2}}\:%{{eif\:mod({at},60)\:d\:2}}"
+                 rf" / {total_txt}'")  # fmt: skip
         if intro > 0.5:  # countdown while the speakers introduce themselves
             timer += "[v2]"
             graph.append(timer)

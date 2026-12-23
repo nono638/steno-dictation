@@ -7,14 +7,22 @@ is the answer key.
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from steno_dictation.generate import prompts
 from steno_dictation.generate.sources import SourceDoc, contains_run, verbatim_runs
-from steno_dictation.llm import LLMError, LLMProvider, TruncatedOutput
+from steno_dictation.llm import ChatResult, LLMError, LLMProvider, LLMUnavailable, TruncatedOutput
 from steno_dictation.naming import short_topic
-from steno_dictation.pipeline.script import Script, parse_script, split_sentences, starts_turn
+from steno_dictation.pipeline.script import (
+    NAME,
+    OFFICER,
+    Script,
+    parse_script,
+    split_sentences,
+    starts_turn,
+)
 from steno_dictation.vocab import KeywordReport, KeywordRule, check_keywords
 from steno_dictation.wordcount import CountMethod, count_words
 
@@ -30,6 +38,11 @@ PLAN_TRIES = 3  # ...and the plan, which a script cannot do without: one more
 # is kept. A script with no lines at all after that is an error, never a saved empty script.
 SCRIPT_TRIES = 2
 MIN_SCRIPT_FRACTION = 0.5
+SHORT_SCRIPT_FRACTION = 0.9  # under this, the script is kept but the user is told
+# Parts past the planned ones, when the writer writes short or repeats itself: always up to
+# EXTRA_PARTS, then more only while each still adds new lines.
+EXTRA_PARTS, MOST_EXTRA_PARTS = 2, 5
+CUT_OFF_SEED_STEP = 5003  # a cut-off reply is asked for again with another seed
 SCRIPT_RETRY_SEED_STEP = 7907
 BAD_REPLY = (
     "The script writer's replies didn't come back in the form the app needs, {n} times in a "
@@ -53,15 +66,12 @@ class WriterReplyError(LLMError):
 SOURCE_DIRECT_WORDS = 4000  # sources up to this size go into prompts whole
 DIGEST_CHUNK_WORDS = 2500  # larger sources are digested in chunks of this size
 DIGEST_NOTE_WORDS = 300  # notes per chunk
-_QA_LINE = re.compile(
-    r"^(?:Q\.|A\.|BY (?:MR|MS|MRS|DR)\. [A-Z][A-Z'\- ]*:|THE COURT:|THE WITNESS:|"
-    r"(?:MR|MS|MRS|DR)\. [A-Z][A-Z'\-]*(?: [A-Z][A-Z'\-]*)?:)"
-)
+_QA_LINE = re.compile(rf"^(?:Q\.|A\.|BY {NAME}:|THE COURT:|THE WITNESS:|{NAME}:)")
 _DOUBLE_LABEL = re.compile(  # a Q./A. stuck before another speaker's label
-    r"^(?:Q\.|A\.)\s+(?=(?:THE COURT|THE WITNESS|(?:MR|MS|MRS|DR)\. [A-Z][A-Z'\-]*"
-    r"(?: [A-Z][A-Z'\-]*)?):)"
+    rf"^(?:Q\.|A\.)\s+(?=(?:THE COURT|THE WITNESS|{NAME}):)"
 )
-_DESIGNATION = re.compile(r"^((?:Q\.|A\.)|[A-Z][A-Z.'\- ]+:)\s*")
+_DESIGNATION = re.compile(rf"^((?:Q\.|A\.)|(?:BY )?{NAME}:|{OFFICER}:|[A-Z][A-Z.'\- ]+:)\s*")
+_QA_COLON = re.compile(r"^([QA]):\s+")  # "Q: Where?" for "Q. Where?"
 
 PLAN_QA_SCHEMA = {
     "type": "object",
@@ -161,8 +171,14 @@ def _strip_fences(text: str) -> str:
     return text.replace("**", "").replace("__", "")
 
 
+def _plain(name: str) -> str:
+    """A name in the plain letters labels use: "García" -> "Garcia", "O’Brien" -> "O'Brien"."""
+    letters = unicodedata.normalize("NFKD", name or "").replace("’", "'")
+    return "".join(c for c in letters if not unicodedata.combining(c))
+
+
 def _last_name(name: str, fallback: str) -> str:
-    words = re.findall(r"[A-Za-z][A-Za-z'\-]*", name or "")
+    words = re.findall(r"[^\W\d_](?:[^\W\d_]|['\-])*", _plain(name))
     return (words[-1] if words else fallback).upper()
 
 
@@ -212,7 +228,7 @@ _NEXT_TURN = re.compile(r"[.?!][\"')\]]*\s+(?=[QA]\.\s+\S)")
 # Words that end in a period without ending the sentence before a "Q."/"A." (initials are
 # checked apart): "Mr. Q. Lee". "p.m." and the like do end sentences ("at 6 p.m. Q. Why?").
 _NOT_AN_END = {"mr", "mrs", "ms", "dr", "st", "no", "vs", "mt", "fig", "e.g", "i.e", "approx"}
-_BY_THEN_TURN = re.compile(r"^(BY (?:MR|MS|MRS|DR)\. [A-Z][A-Z'\- ]*:)\s+(?=[QA]\.)")
+_BY_THEN_TURN = re.compile(rf"^(BY {NAME}:)\s+(?=[QA]\.)")
 _TIGHT_QA = re.compile(r"^([QA])\.(?=[^\s.])(?![A-Za-z]\.)")  # "Q.Where?", not "A.M."
 
 
@@ -239,6 +255,16 @@ def _split_turns(line: str) -> list[str]:
     return [_TIGHT_QA.sub(r"\1. ", part) for part in out if part]
 
 
+def _cast_label(label: str, designations: set[str]) -> str:
+    """The cast's label a writer's label stands for: "MS. GARCÍA" or "MS. DE LA GARCIA" for
+    MS. GARCIA (the cast's labels are a title and one plain word), or ``label`` unchanged."""
+    words = _plain(label).upper().split()
+    if label in designations or len(words) < 2:
+        return label
+    short = f"{words[0]} {words[-1]}"
+    return short if short in designations else label
+
+
 def clean_chunk(text: str, category: str, designations: set[str]) -> tuple[list[str], int]:
     """Keep well-formed lines; returns (lines, dropped count)."""
     out, dropped = [], 0
@@ -247,7 +273,7 @@ def clean_chunk(text: str, category: str, designations: set[str]) -> tuple[list[
         if not line:
             continue
         if category == "qa":
-            parts = _split_turns(line)
+            parts = _split_turns(_QA_COLON.sub(r"\1. ", line))
             if len(parts) > 1:
                 more, lost = clean_chunk("\n".join(parts), category, designations)
                 out += more
@@ -258,6 +284,9 @@ def clean_chunk(text: str, category: str, designations: set[str]) -> tuple[list[
                 dropped += 1
                 continue
             label = line.split(":", 1)[0].removeprefix("BY ") if ":" in line[:40] else ""
+            if label and not line.startswith(("Q.", "A.", "BY ")):
+                known = _cast_label(label, designations)
+                line, label = known + line[len(label) :], known
             if label and label not in designations and label not in ("THE COURT", "THE WITNESS"):
                 if not line.startswith(("Q.", "A.")):
                     dropped += 1
@@ -358,7 +387,7 @@ def _as_prose(lines: list[str]) -> list[str]:
     does); a lettered element ("A. That the defendant ...") is kept as written."""
     out = []
     for line in (ln.strip() for ln in lines):
-        if starts_turn(line) and not re.match(r"[QA]\.\s", line):
+        if starts_turn(line) and not re.match(r"[QA][.:]\s", line):
             line = line.split(":", 1)[1].strip()
         if line:
             out.append(line)
@@ -379,7 +408,7 @@ def render_text(lines: list[str], category: str) -> str:
         return "THE COURT: " + "\n".join(out) + "\n"
     if category == "literary":
         text = " ".join(_as_prose(lines))  # one narrator turn
-        return re.sub(r"^([QA])\.(?=\s)", r"(\1)", text) + "\n"  # "A. ..." would be a witness
+        return re.sub(r"^([QA])[.:](?=\s)", r"(\1)", text) + "\n"  # "A. ..." would be a witness
     return "\n".join(lines) + "\n"
 
 
@@ -389,6 +418,8 @@ def trim_script_text(text: str, category: str, target: float, method: CountMetho
     if script_words(text, method) <= 1.05 * target:
         return text
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if category == "qa":
+        lines = [_QA_COLON.sub(r"\1. ", ln) for ln in lines]
     if category == "jury_charge" and lines and lines[0].startswith("THE COURT:"):
         lines[0] = lines[0].removeprefix("THE COURT:").strip()
     return render_text(trim_to_target(lines, category, target, method), category)
@@ -468,15 +499,26 @@ class ScriptGenerator:
         self.auto_retry = True  # False: one try for a structured reply and for a script
 
     def _chat(self, system: str, user: str, *, schema=None, temperature=0.9, max_tokens=2048,
-              seed=None, kind="chat") -> str:  # fmt: skip
+              seed=None, kind="chat", keep_partial=False) -> str:  # fmt: skip
+        """One reply. A reply cut off at its length limit is asked for once more, with twice
+        the room and another seed (the same one would loop the same way). ``keep_partial``:
+        if that's cut off too, use the whole lines written by then, if there are any."""
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         try:
             res = self.llm.chat(messages, schema=schema, temperature=temperature,
                                 max_tokens=max_tokens, seed=seed)  # fmt: skip
         except TruncatedOutput as e:  # e.g. a long reasoning pass: once more, with room
             self.log(f"generate: {e}; retrying with a {max_tokens * 2}-token budget")
-            res = self.llm.chat(messages, schema=schema, temperature=temperature,
-                                max_tokens=max_tokens * 2, seed=seed)  # fmt: skip
+            again = None if seed is None else seed + CUT_OFF_SEED_STEP
+            try:
+                res = self.llm.chat(messages, schema=schema, temperature=temperature,
+                                    max_tokens=max_tokens * 2, seed=again)  # fmt: skip
+            except TruncatedOutput as e2:
+                whole = max((x.partial.rpartition("\n")[0] for x in (e, e2)), key=len)
+                if not (keep_partial and whole.strip()):
+                    raise
+                self.log("generate: cut off again; keeping the lines it finished")
+                res = ChatResult(whole, self.llm.model)
         self.seconds += res.seconds or 0.0
         self.calls.append({"kind": kind, "prompt": user, "reply": res.text,
                            "seconds": round(res.seconds or 0.0, 1)})  # fmt: skip
@@ -580,8 +622,10 @@ class ScriptGenerator:
         lines: list[str] = [f"BY {examiner}:"] if qa else []
         forbidden = _forbidden_text(rules)
         part = written = 0
-        while part < parts + 2:  # two extra parts allowed if the model writes short
+        added = True  # the last part had new lines
+        while part < parts + EXTRA_PARTS or (added and part < parts + MOST_EXTRA_PARTS):
             part += 1
+            added = False
             have = script_words(render_text(lines, req.category), req.method) if lines else 0.0
             if have >= req.target_words:
                 break
@@ -608,9 +652,16 @@ class ScriptGenerator:
                 forbidden=forbidden, guidance=guidance,
                 what="transcript lines" if qa else "text",
             )  # fmt: skip
-            text = self._chat(system, source_block + user + distinct, max_tokens=CHUNK_WORDS * 3,
-                              temperature=req.temperature, seed=req.seed + part,
-                              kind=f"part {part}")  # fmt: skip
+            try:
+                text = self._chat(system, source_block + user + distinct,
+                                  max_tokens=CHUNK_WORDS * 3, temperature=req.temperature,
+                                  seed=req.seed + part, kind=f"part {part}",
+                                  keep_partial=True)  # fmt: skip
+            except TruncatedOutput:
+                if not written:
+                    raise  # nothing to keep: say why (e.g. it only thinks)
+                notes.append(f"part {part}: the reply was cut off twice")
+                continue
             new, dropped = clean_chunk(text, req.category, designations)
             new = [ln for ln in new if not ln.startswith("BY ")]  # the code owns the BY line
             new, repeats = _drop_repeats(lines, new)
@@ -627,6 +678,7 @@ class ScriptGenerator:
                 if joined:
                     notes.append(f"part {part}: joined {joined} back-to-back Q. or A. line(s)")
             written += 1
+            added = True
             which = f"part {part}/{parts}" if part <= parts else f"extra part {part - parts}"
             self.log(f"generate: {which} -> {len(lines)} lines")
             self.progress(0.15 + 0.7 * min(part, parts) / parts)
@@ -651,7 +703,7 @@ class ScriptGenerator:
         script = parse_script(text)
         words = script_words(text, req.method)
         self.progress(1.0)
-        if words < 0.9 * req.target_words:
+        if words < SHORT_SCRIPT_FRACTION * req.target_words:
             notes.append(f"script is short: {words:.0f} of {req.target_words:.0f} words")
         if qa and speakers >= 3 and "THE COURT" not in script.speakers:
             notes.append("THE COURT never speaks; regenerate or edit the script")
@@ -809,8 +861,14 @@ class ScriptGenerator:
             new = None
             for attempt in range(INSERT_TRIES):
                 seed = req.seed + 300 + 10 * k + attempt
-                text = self._chat(system, user, temperature=0.7, max_tokens=600, seed=seed,
-                                  kind="add word")  # fmt: skip
+                try:
+                    text = self._chat(system, user, temperature=0.7, max_tokens=600, seed=seed,
+                                      kind="add word")  # fmt: skip
+                except LLMUnavailable:
+                    raise
+                except LLMError as e:  # one word's line: never worth losing the script for
+                    notes.append(f"adding '{rule.term}' failed: {getattr(e, 'reason', e)}")
+                    continue
                 new = _new_lines(text, req.category, designations)
                 body = " ".join(_DESIGNATION.sub("", ln) if qa else ln for ln in new or [])
                 if new and fam.find(body) and not any(b.family().find(body) for b in banned):
@@ -881,24 +939,41 @@ def _norm_line(line: str) -> str:
     return " ".join(re.findall(r"[a-z0-9']+", line.lower()))
 
 
+def _is_talk(line: str) -> bool:
+    """A line outside the questions and answers: an objection, a ruling, the judge."""
+    return not line.startswith(("Q.", "A.", "BY "))
+
+
 def _drop_repeats(lines: list[str], new: list[str]) -> tuple[list[str], int]:
-    """Continuation parts sometimes re-emit the excerpt they were shown. Drop substantial lines
-    (6+ words) already in the script, and an answer whose question was dropped. Short lines
-    like "A. Yes." legitimately repeat."""
+    """Writers sometimes repeat themselves: the excerpt a continuation part was shown, or their
+    own lines. A substantial line (6+ words) already in the script counts as a repeat; short
+    ones like "A. Yes." legitimately come again. An exchange (a question and everything up to
+    the next one) goes as a whole if its question or an answer in it is a repeat, so no
+    question loses its answer and no objection its question (2026-12-23). Elsewhere (prose, and
+    lines before a part's first question) each line is judged alone."""
     seen = {_norm_line(ln) for ln in lines if len(ln.split()) >= 6}
-    out, dropped, skip_answer = [], 0, False
+
+    def repeat(ln: str) -> bool:
+        return len(ln.split()) >= 6 and _norm_line(ln) in seen
+
+    groups: list[list[str]] = []
     for ln in new:
-        if skip_answer and ln.startswith("A."):
-            skip_answer = False
-            dropped += 1
+        if ln.startswith("Q.") or not groups or not groups[-1][0].startswith("Q."):
+            groups.append([ln])
+        else:
+            groups[-1].append(ln)
+    out: list[str] = []
+    for group in groups:
+        if any(repeat(ln) for ln in group if len(group) == 1 or not _is_talk(ln)):
             continue
-        skip_answer = False
-        if len(ln.split()) >= 6 and _norm_line(ln) in seen:
-            dropped += 1
-            skip_answer = ln.startswith("Q.")
-            continue
-        out.append(ln)
-    return out, dropped
+        for i, ln in enumerate(group):
+            # the judge's long remark again, on its own; an objection keeps its ruling
+            alone = not any(_is_talk(x) for x in (*group[max(0, i - 1) : i], *group[i + 1 : i + 2]))
+            if i and _is_talk(ln) and alone and repeat(ln):
+                continue
+            out.append(ln)
+        seen |= {_norm_line(ln) for ln in group if len(ln.split()) >= 6}
+    return out, len(new) - len(out)
 
 
 def _attr(text: str) -> str:

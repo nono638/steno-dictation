@@ -25,6 +25,9 @@ from steno_dictation.layout import SUMMARY, Take, media_dir
 from steno_dictation.service.results import TakeResult, list_all_takes, list_takes
 
 COLUMNS = ("Recording", "Length", "Speed (WPM)", "Pace check", "Clarity", "Script", "Job")
+PLAY_TIP = "Play or pause the recording. Drag the slider to move through it."
+PLAY_BUSY = ("This job's recordings are being made now, and playing one could stop the run from "
+             "replacing it. Play it when the run is done.")  # fmt: skip
 COLUMN_TIPS = (
     "The recording's name: its speed, type, number of voices, and topic. Its video, MP3, and "
     "answer key have the same name.",
@@ -218,8 +221,7 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         self.pace = label("", "caption")
         self.pace.hide()
         self.play_btn = button("Play", "primary", "ph.play",
-                               tip="Play or pause the recording. Drag the slider to move "
-                                   "through it.")  # fmt: skip
+                               tip=PLAY_TIP)  # fmt: skip
         self.play_btn.clicked.connect(self._toggle)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.sliderMoved.connect(self._seek)
@@ -327,7 +329,15 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             self._player.player.setSource(QUrl())
         if self._was_active and not info.active:
             self.refresh()  # a run just ended: new takes may be there
+        elif info.active != self._was_active:
+            self._selected()  # Play is off for the job being made
         self._was_active = info.active
+
+    def _being_made(self, t: TakeResult) -> bool:
+        """Is ``t`` in the job being made now? The player holds its file open, and Windows
+        then won't let the run replace it, so it isn't played until the run ends."""
+        run = self.state.run
+        return run.active and (run.out_dir is None or Path(run.out_dir) in Path(t.folder).parents)
 
     def _current(self) -> TakeResult | None:
         rows = {i.row() for i in self.table.selectedItems()}
@@ -358,7 +368,10 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             "and make it again."))  # fmt: skip
         self.pace.setText(pace_text(t))
         self.pace.setVisible(bool(self.pace.text()))
-        source = QUrl.fromLocalFile(str(t.audio))
+        busy = self._being_made(t)
+        self.play_btn.setEnabled(not busy)
+        self.play_btn.setToolTip(rich_tip(PLAY_BUSY if busy else PLAY_TIP))
+        source = QUrl() if busy else QUrl.fromLocalFile(str(t.audio))
         if self._player is not None and self._player.player.source() != source:
             # another recording; the same one (a refresh: page shown, autosave, run end,
             # search typing) keeps playing where it was
@@ -368,7 +381,7 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
     # --- playback ------------------------------------------------------------------------------
     def _toggle(self) -> None:
         t = self._current()
-        if t is None:
+        if t is None or self._being_made(t):
             return
         if self._player is None:
             self._player = Player(self)

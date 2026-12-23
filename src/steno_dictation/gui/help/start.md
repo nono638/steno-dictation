@@ -15,15 +15,15 @@ ready once each row has a check mark.
 
 | Row in Set up | What it is for | Size |
 |---|---|---|
-| **Graphics card** | Nothing to download. It shows your card and whether it's suitable. Recordings need an NVIDIA graphics card. | |
+| **Graphics card** | Nothing to download. It shows your card and whether it's suitable. Without an NVIDIA graphics card, recordings are very slow to make. | |
 | **Disk space** | Nothing to download. It shows the free room where recordings are saved. | |
 | **Ollama (runs the script writer)** | A free program from ollama.com. The script writer runs inside it, on this computer, so your topics stay private. | small |
-| **Script writer** | The AI that writes your scripts. Set up picks the one that suits your graphics card. | 7 to 18 GB |
+| **Script writer** | The AI that writes your scripts. Set up picks the one that suits your graphics card. | 4 to 18 GB |
 | **Voice engine** | The program that reads scripts aloud. | about 5 GB |
 | **Voice data** | What the voice engine needs to speak. Install the voice engine first. | about 4.5 GB |
 | **Pictures for videos (optional)** | Lets videos show a drawn picture for each scene. Without it, videos show a title card and everything else works the same. | about 38 GB |
 
-**In all**: about 30 GB for everything needed, or about 70 GB with pictures. Each download
+**In all**: keep about 40 GB free for everything needed, or about 80 GB with pictures. Each download
 happens once and is kept. If the connection drops, a download carries on by itself.
 
 **The order**: Ollama first, then the script writer (it downloads through Ollama). The voice
@@ -32,8 +32,8 @@ engine, then the voice data. Pictures whenever you like, or never.
 **Using Claude or ChatGPT instead**: a cloud writer replaces both Ollama and the script
 writer, so you can skip those two rows. It needs your own API key, costs a few cents per
 script, and your topic is sent to that company. Press **Use a cloud writer…** on the Script
-writer row, or see *Cloud script writers*. You still need the voice engine and voice data:
-recordings are always made on this computer.
+writer row, or see *Cloud script writers*. You still need the voice engine and voice data,
+unless you make your recordings on a rented GPU.
 
 The Set up icon shows a warning while something needed is missing, and a check when you're
 ready.

@@ -5,6 +5,8 @@ import base64
 import io
 import json
 import logging
+import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -197,6 +199,7 @@ def test_a_request_the_worker_will_always_refuse_isnt_sent_again(fake, tmp_path)
     with pytest.raises(RunPodError) as e:
         rent(tmp_path).call(JOB)
     assert e.value.kind == "engine" and len(fake.jobs) == 1
+    assert "second try" not in str(e.value)  # there was none
 
 
 def test_an_error_inside_a_finished_job_is_tried_again(fake, tmp_path):
@@ -288,6 +291,75 @@ def test_a_lost_connection_ends_the_run_after_a_while_and_the_job_stays_listed(f
     assert fake.alive() == [] and spend.open_jobs() == []
 
 
+def test_a_computer_that_slept_isnt_taken_for_offline(fake, tmp_path, monkeypatch):
+    r = rent(tmp_path)
+    slept = []
+
+    def sleep(s):
+        fake.sleep(s)
+        if fake.t > 65 and not slept:  # the job is running
+            slept.append(True)
+            fake.t += 20 * 60
+            fake.faults = [["GET", "/status/", "drop", 3]]  # Wi-Fi isn't back yet
+
+    monkeypatch.setattr(rental, "_sleep", sleep)
+    assert r.call(JOB)["clips"] and slept and len(fake.jobs) == 1
+
+
+def test_a_computer_that_sleeps_while_offline_goes_on_trying(fake, tmp_path, monkeypatch):
+    fake.faults = [["GET", "/status/", "drop", 5]]
+    monkeypatch.setattr(rental, "_sleep", lambda s: fake.sleep(s + (900 if fake.t < 20 else 0)))
+    assert rent(tmp_path).call(JOB)["clips"] and len(fake.jobs) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own setting")
+@pytest.mark.parametrize("fate", ["ok", "bad-input"])
+def test_windows_stays_awake_only_while_rented_work_is_out(fake, tmp_path, monkeypatch, fate):
+    import ctypes
+
+    calls = []
+    kernel = SimpleNamespace(SetThreadExecutionState=calls.append)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel))
+    fake.script = [fate]
+    try:
+        rent(tmp_path).call(JOB)
+    except RunPodError:
+        assert fate == "bad-input"
+    assert calls == [0x80000001, 0x80000000]
+
+
+def test_a_copy_that_a_running_gpu_took_before_the_queue_was_cleared_is_counted(
+    fake, tmp_path, monkeypatch
+):
+    """Its number never arrived, so it can't be cancelled; it's billed all the same."""
+    r = rent(tmp_path)
+    r.call(JOB)
+    real = fake._purge_queue
+
+    def too_late(url, ep, jid, body):
+        for j in fake.alive():
+            j["state"] = "IN_PROGRESS"
+        return real(url, ep, jid, body)
+
+    fake._purge_queue = too_late
+    fake.summary = {"running": 1}
+    adds = []
+    add = r._add
+    monkeypatch.setattr(r, "_add", lambda s, d: adds.append(s) or add(s, d))
+    fake.faults = [["POST", "/run", "deaf", 1]]
+    assert r.call(job_n(1))["clips"]
+    assert len(adds) == 2 and adds[0] == pytest.approx(20)  # as long as the longest piece so far
+    assert spend.month_spent() == pytest.approx(r.dollars, abs=0.001)
+
+
+@pytest.mark.parametrize("what", ["deaf", "drop"])
+def test_a_copy_that_no_gpu_can_have_started_isnt_counted(fake, tmp_path, what):
+    r = rent(tmp_path)
+    fake.faults = [["POST", "/run", what, 1]]
+    r.call(JOB)
+    assert r.seconds == pytest.approx(115, abs=1)  # one start and one piece of work
+
+
 @pytest.mark.parametrize("what", ["deaf", "drop", 500])
 def test_sending_again_never_leaves_two_copies_in_the_queue(fake, tmp_path, what):
     """The first copy may be queued although no answer came: the queue is cleared first."""
@@ -341,13 +413,50 @@ def test_no_free_gpu_allows_the_other_kinds_once_then_gives_up(fake, tmp_path):
     r = rent(tmp_path)
     with pytest.raises(RunPodError, match="No rented GPU is free") as e:
         r.call(JOB)
-    assert e.value.kind == "no-gpu" and len(fake.jobs) == 1
+    assert e.value.kind == "no-gpu" and len(fake.jobs) == 2  # sent again for the dearer ones
     (ep,) = fake.endpoints.values()
     assert ep["gpu"]["pools"] == ["AMPERE_16", "AMPERE_24", "ADA_24"]
     assert ep["workers"]["max"] == 0  # and none may start later, when nobody's waiting
     assert fake.alive() == [] and spend.open_jobs() == []
     with pytest.raises(RunPodError, match="No rented GPU is free"):  # no second long wait
         r.call(job_n(1))
+    assert len(fake.jobs) == 2 and r.seconds == 0
+
+
+def test_widening_to_dearer_gpus_works_out_the_time_limit_and_price_again(fake, tmp_path):
+    """The waiting job kept the cheaper GPUs' time limit, so it could pass the monthly limit."""
+    spend.add("earlier", "x", 3600, 4.80)
+    fake.script = ["stuck", "timeout"]
+    r = rent(tmp_path, monthly_limit=5)
+    with pytest.raises(RunPodError) as e:
+        r.call(JOB)
+    assert e.value.kind == "limit"
+    first, second = (b["policy"]["executionTimeout"] / 1000 for b in fake.bodies)
+    assert first == pytest.approx(0.2 / 0.75 * 3600 - 210, abs=1)
+    assert second == pytest.approx(0.2 / 1.34 * 3600 - 210, abs=1)
+    assert next(iter(fake.jobs.values()))["state"] == "CANCELLED" and fake.alive() == []
+
+
+def test_a_waiting_job_that_cant_be_taken_back_isnt_sent_twice(fake, tmp_path):
+    fake.script = ["stuck"]
+    fake.faults = [["POST", "/cancel/", "drop", 1]]
+    r = rent(tmp_path)
+    seen = []
+    real = fake._run
+
+    def run(url, ep, jid, body):
+        seen.append(len(fake.alive()))
+        return real(url, ep, jid, body)
+
+    fake._run = run
+    assert r.call(JOB)["clips"]
+    assert seen == [0, 0]  # nothing else was out when each was sent
+
+
+def test_dearer_kinds_already_allowed_keep_the_waiting_job(fake, tmp_path):
+    fake.script = ["stuck"]
+    with pytest.raises(RunPodError, match="No rented GPU is free"):
+        rent(tmp_path, gpu="fastest").call(JOB)
     assert len(fake.jobs) == 1
 
 
@@ -447,6 +556,20 @@ def test_a_gpu_that_was_frozen_overnight_isnt_counted_as_running(fake, tmp_path)
     assert r.seconds < 200
 
 
+@pytest.mark.parametrize("load_s", [5.0, 200.0])
+def test_a_gpu_that_was_off_between_two_jobs_counts_as_started_again(fake, tmp_path, load_s):
+    """RunPod may start it again under the same name: its loading and idle time are billed again,
+    whether its clock is behind the last reading or already past it."""
+    r = rent(tmp_path)
+    r.call(JOB)
+    first = r.seconds
+    fake.t += 120  # mixing on this computer takes longer than the idle time
+    fake.booted = fake.t + 1.0 - load_s
+    r.call(job_n(1))
+    up = min(load_s, 1 + 30)  # what the worker says, never more than it can have been
+    assert r.seconds - first == pytest.approx(20 + up + 15 + 30, abs=1)
+
+
 def test_an_unknown_gpu_costs_the_dearest_price_allowed(fake, tmp_path):
     fake.GPU = "NVIDIA Something New"
     r = rent(tmp_path, gpu="fastest")
@@ -499,6 +622,33 @@ def test_a_killed_runs_job_is_cancelled_by_whoever_looks_next(fake, tmp_path, mo
     assert len(fake.alive()) == 1
     assert rental.cancel_leftovers() == 0
     assert fake.alive() == [] and spend.open_jobs() == [] and spend.month_spent() > 0
+
+
+def test_a_leftover_that_had_finished_is_counted_by_its_real_time(fake, tmp_path, monkeypatch):
+    _killed(fake, tmp_path, monkeypatch, at=65.0)  # it started, and 20 s later it was done
+    fake.t += 20 * 60
+    assert rental.cancel_leftovers() == 0 and spend.open_jobs() == []
+    assert 20 <= spend.last_run()["seconds"] <= 20 + rental.START_GUESS_S  # not 20 minutes
+    assert fake.asked("POST", "/cancel/") == 0
+
+
+def test_a_leftover_that_started_unseen_is_counted_from_its_start(fake, tmp_path, monkeypatch):
+    fake.script = ["forever"]
+    _killed(fake, tmp_path, monkeypatch, at=30.0)  # still in the queue then
+    fake.t = 600.0
+    rental.cancel_leftovers()
+    assert fake.alive() == []
+    assert spend.last_run()["seconds"] == pytest.approx(540 + rental.START_GUESS_S, abs=2)
+
+
+def test_a_leftover_without_a_number_that_wasnt_in_the_queue_is_counted(fake, tmp_path):
+    rent(tmp_path).call(JOB)
+    (ep,) = fake.endpoints
+    before = spend.month_spent()
+    spend.remember({"endpoint": ep, "id": None, "sent": fake.now(), "life_s": 999, "run_s": 1800,
+                    "price": 0.75, "run": "x", "owner": [4, 1.0]})  # fmt: skip
+    assert rental.cancel_leftovers() == 0 and spend.open_jobs() == []
+    assert spend.month_spent() - before == pytest.approx(180 / 3600 * 0.75, abs=0.001)
 
 
 def test_a_run_killed_before_the_jobs_number_arrived_has_its_queue_cleared(
@@ -580,7 +730,7 @@ def test_no_free_gpu_still_says_so_when_turning_it_off_fails(fake, tmp_path, mon
         raise RunPodError(runpod.BUSY, "offline")
 
     monkeypatch.setattr(runpod, "park", unreachable)
-    fake.script = ["stuck"]
+    fake.script = ["stuck"] * 2
     with pytest.raises(RunPodError) as e:
         rent(tmp_path).call(JOB)
     assert e.value.kind == "no-gpu" and fake.alive() == [] and spend.open_jobs() == []

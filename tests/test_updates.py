@@ -40,9 +40,16 @@ def test_check_with_a_sparse_answer_points_at_the_releases_page(monkeypatch):
 
 
 def test_check_raises_when_github_says_no(monkeypatch):
-    _github(monkeypatch, httpx.Response(404, json={"message": "Not Found"}))
+    _github(monkeypatch, httpx.Response(403, json={"message": "rate limit exceeded"}))
     with pytest.raises(httpx.HTTPStatusError):
         updates.check("o/r")
+
+
+def test_no_release_yet_means_nothing_newer(monkeypatch):
+    monkeypatch.setattr(updates, "current_version", lambda: "0.14.0")
+    _github(monkeypatch, httpx.Response(404, json={"message": "Not Found"}))
+    u = updates.check("o/r")
+    assert (u.current, u.latest, u.newer) == ("0.14.0", "0.14.0", False)
 
 
 def test_current_version_falls_back_to_zero(monkeypatch):

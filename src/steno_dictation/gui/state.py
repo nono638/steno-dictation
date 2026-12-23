@@ -19,6 +19,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from steno_dictation import layout
 from steno_dictation._paths import OUTPUT_DIR
+from steno_dictation.errors import UserError
 from steno_dictation.service import JobService, RunBusy, RunEvent, RunInfo
 
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -107,6 +108,86 @@ def friendly(message: str) -> str:
     return message
 
 
+class SavesHeld(UserError, OSError):
+    """Nothing can be saved in the jobs folder now (``AppState.hold_saves``). Also an
+    ``OSError``, so whatever already copes with a file that can't be written copes with this."""
+
+
+def repair_job(data: dict) -> tuple[dict, list[str]]:
+    """``data`` (a job file, perhaps edited by hand) in the shape the pages expect, and what
+    had to be left out, for the user. Only values of the wrong kind go ("drafts: [qa]"): one
+    that's merely wrong (a speed of 9000) stays, and the job's own check names it."""
+    from steno_dictation.jobs import DraftSpec, Job, KeywordSpec, LLMSettings, SourceSpec, Variant
+
+    lists = {"include": KeywordSpec, "exclude": KeywordSpec, "sources": SourceSpec,
+             "drafts": DraftSpec, "variants": Variant}  # fmt: skip
+    out, dropped = _fit(Job, data, "", skip={*lists, "llm", "briefs"})
+    for key, cls in lists.items():
+        value = data.get(key)
+        if value is None:
+            continue
+        words = key in ("include", "exclude")
+        if words and isinstance(value, (str, int, float)):
+            value = [value]  # "include: fire"
+        if not isinstance(value, list):
+            dropped.append(key)
+            continue
+        out[key] = []
+        for i, item in enumerate(value):
+            where = f"{key}, number {i + 1}"
+            if isinstance(item, (int, float)) and not isinstance(item, bool) and words:
+                item = str(item)
+            if isinstance(item, str) and (words or key == "sources"):
+                out[key].append(item)
+            elif isinstance(item, dict):
+                fitted, bad = _fit(cls, item, f"{where}: ")
+                dropped += bad
+                if words and not fitted.get("term"):
+                    dropped.append(where)
+                else:
+                    out[key].append(fitted)
+            else:
+                dropped.append(where)
+    for key in ("llm", "briefs"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            if key == "llm":
+                out[key], bad = _fit(LLMSettings, value, "llm: ")
+            else:
+                out[key] = {k: v for k, v in value.items() if isinstance(v, str)}
+                bad = [
+                    f"briefs: {k}" for k, v in value.items() if v is not None and k not in out[key]
+                ]
+            dropped += bad
+        elif value is not None:
+            dropped.append(key)
+    # in the file's own order, so a saved job reads as before
+    return {k: out[k] for k in data if k in out}, dropped
+
+
+def _fit(cls, data: dict, where: str, skip=()) -> tuple[dict, list[str]]:
+    """``data``'s settings that are the kind of value ``cls`` (a job dataclass) wants."""
+    from dataclasses import fields
+
+    from steno_dictation.jobs import JobError, _typed
+
+    known, out, dropped = {f.name: f for f in fields(cls)}, {}, []
+    for k, v in data.items():
+        if k in skip or v is None:  # left empty ("idea:"): the default applies
+            continue
+        if k in known:
+            try:
+                v = _typed(known[k], v, k)
+            except JobError:
+                dropped.append(f"{where}{k}")
+                continue
+            if k == "temperatures" and not all(type(x) in (int, float) for x in v):
+                dropped.append(f"{where}{k}")
+                continue
+        out[k] = v
+    return out, dropped
+
+
 class AppState(QObject):
     job_changed = Signal(str)  # who changed it (a pane's object name), so it can skip the echo
     job_reset = Signal()  # a new or opened job replaced the whole job: start every page over
@@ -135,6 +216,9 @@ class AppState(QObject):
         self.dirty = False
         self.error = ""
         self.locked = False
+        self._holding = ""  # why nothing can be saved now ("" = it can): ``hold_saves``
+        self._moved: tuple[Path, Path] | None = None  # the jobs folder: from, to
+        self.left_out: list[str] = []  # what ``open`` couldn't read in the job file
         # Service listeners run on its reader thread. A queued connection hands each event to
         # the GUI thread, the only thread allowed to touch widgets.
         self._from_reader.connect(self._on_service_event, Qt.ConnectionType.QueuedConnection)
@@ -322,7 +406,8 @@ class AppState(QObject):
         return items
 
     def script_status(self, path: Path) -> str:
-        """Is a script "session" (written or opened in this session), "earlier", or "missing"?"""
+        """Is a script "session" (in use: written or opened in this session, or a recording's own
+        that still fits the job), "earlier" (a run writes a new one), or "missing"?"""
         path = Path(path)
         try:
             mtime = path.stat().st_mtime
@@ -330,7 +415,23 @@ class AppState(QObject):
             return "missing"
         if mtime >= self.session_start or path.resolve() in self._opened():
             return "session"
-        return "earlier"
+        return "session" if self._own_script_fits(path) else "earlier"
+
+    def _own_script_fits(self, path: Path) -> bool:
+        """A script a recording of this job wrote for itself, from the topic and settings the
+        job still has: it stays in use (a new one would replace the finished recording)."""
+        if path.parent.parent != layout.recording_dir(self.output_dir(), "x").parent:
+            return False
+        from steno_dictation.jobs import JobError, own_script_fits, parse_job, script_source
+
+        try:
+            job = parse_job(self.job_yaml())
+        except (JobError, ValueError):
+            return False
+        out_dir = self.output_dir()
+        return any(own_script_fits(job, v, out_dir) for v in job.variants
+                   if not v.draft and not v.script
+                   and script_source(job, v, out_dir) == path)  # fmt: skip
 
     def _opened(self) -> "set[Path]":  # (the class defines set())
         return {p.resolve() for p in self.opened_scripts}
@@ -344,15 +445,12 @@ class AppState(QObject):
         self.scripts_changed.emit()
 
     def archive_earlier_drafts(self) -> list[Path]:
-        """Move this job's drafts from earlier sessions (not opened again) out of the way, so
-        a run writes new ones. Returns where they went."""
+        """Move this job's scripts from earlier sessions (not opened again) out of the way, so
+        a run writes new ones: drafts, and the scripts recordings wrote for themselves if the
+        topic or settings changed since (their audio stays). Returns where they went."""
         from steno_dictation.service.scripts import archive
 
-        old = [
-            p.parent
-            for _, p in self.planned_scripts()
-            if p.parent.parent.name == layout.SCRIPTS and self.script_status(p) == "earlier"
-        ]
+        old = [p.parent for _, p in self.planned_scripts() if self.script_status(p) == "earlier"]
         moved = archive(old, self.output_dir())
         if moved:
             self.scripts_changed.emit()
@@ -375,6 +473,7 @@ class AppState(QObject):
     def open(self, path: Path, template: bool = False) -> None:
         """Load a job file. Refuses files with credentials or that aren't job files; anything
         else loads, even if invalid, so it can be fixed here (the problems show as usual).
+        Settings of the wrong kind are left out and named in ``left_out`` (``repair_job``).
         ``template`` (an example): it isn't this job's file, so Save goes to the job folder."""
         from steno_dictation.jobs import check_no_credentials
 
@@ -382,6 +481,7 @@ class AppState(QObject):
         data = check_no_credentials(text, str(path))
         if not isinstance(data, dict):
             raise ValueError(f"{path} is not a job file (expected a mapping)")
+        data, self.left_out = repair_job(data)
         folder = None if template else job_folder_name(Path(path))
         if folder and data.get("name") != folder:
             data["name"] = folder  # a copied job folder: it's this folder's job, not the original's
@@ -411,7 +511,12 @@ class AppState(QObject):
         return p
 
     def save(self, path: Path | None = None) -> Path:
+        self.check_can_save(moved_ok=True)
         path = Path(path) if path else self.save_target()
+        if self._moved:  # the folder in use now is the old one: save in the new one
+            from steno_dictation.jobsfolder import rebase
+
+            path = rebase(path, *self._moved)
         from steno_dictation.fileio import atomic_write_text
 
         atomic_write_text(path, self.job_yaml())
@@ -420,6 +525,26 @@ class AppState(QObject):
         self.path_changed.emit()
         self.remember_recent(path)
         return path
+
+    def hold_saves(self, on: bool, moved: tuple[Path, Path] | None = None) -> None:
+        """While the jobs folder is being moved (``on``), nothing is saved in it, edited, or
+        run. ``moved`` (from, to): it was moved, so that lasts until the app starts again,
+        except that the job file itself saves in the new folder."""
+        self._moved = moved
+        self._holding = (
+            f"Your jobs were moved to {moved[1]}. Close the app and open it again to go on."
+            if moved
+            else "Your jobs are being moved to another folder. Try again when that's done."
+            if on
+            else ""
+        )
+        self._set_locked()
+
+    def check_can_save(self, moved_ok: bool = False) -> None:
+        """Raises ``SavesHeld`` if a file saved in the jobs folder now would be lost
+        (``hold_saves``). Call it before saving a grade, a script, or anything else there."""
+        if self._holding and not (moved_ok and self._moved):
+            raise SavesHeld(self._holding)
 
     RECENT_LIMIT = 8
 
@@ -440,7 +565,7 @@ class AppState(QObject):
     def preflight(self, scripts_only: bool, regenerate: bool = False):
         """What would stop (or slow) a run now: ``service.preflight.check`` on this job.
         Scripts will be written (so the writer must be there) when they're rewritten, or when
-        earlier-session drafts are about to be moved away (``archive_earlier_drafts``)."""
+        earlier-session scripts are about to be moved away (``archive_earlier_drafts``)."""
         from steno_dictation.jobs import parse_job
         from steno_dictation.service import preflight
 
@@ -448,8 +573,7 @@ class AppState(QObject):
         if job.compute == "runpod":
             self.save_rental_choices()
         writes = regenerate or any(
-            p.parent.parent.name == layout.SCRIPTS and self.script_status(p) == "earlier"
-            for _, p in self.planned_scripts()
+            self.script_status(p) == "earlier" for _, p in self.planned_scripts()
         )
         return preflight.check(job, self.output_dir(), scripts_only, hardware=self.system.hw,
                                will_write=writes)  # fmt: skip
@@ -457,6 +581,7 @@ class AppState(QObject):
     def start_run(self, scripts_only: bool, regenerate: bool = False,
                   rerecord: bool = False) -> int:  # fmt: skip
         """Raises JobError / RunBusy / OSError for the caller to show."""
+        self.check_can_save()
         if self.validate():
             from steno_dictation.jobs import JobError
 
@@ -491,9 +616,14 @@ class AppState(QObject):
     def _refresh_lock(self) -> None:
         info = self.run
         self.run_changed.emit(info)
-        if info.active != self.locked:
-            self.locked = info.active
-            self.locked_changed.emit(self.locked)
+        self._set_locked()
+
+    def _set_locked(self) -> None:
+        locked = self.run.active or bool(self._holding)
+        if locked != self.locked:
+            self.locked = locked
+            self.locked_changed.emit(locked)
 
 
-__all__ = ["AppState", "RunBusy", "fresh_name", "job_folder_name", "new_job_data", "unused_name"]
+__all__ = ["AppState", "RunBusy", "SavesHeld", "fresh_name", "job_folder_name", "new_job_data",
+           "repair_job", "unused_name"]  # fmt: skip

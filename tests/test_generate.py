@@ -217,11 +217,12 @@ def test_new_lines_that_miss_the_word_are_not_kept():
 
 # --- when the writer misbehaves --------------------------------------------------------------
 PROSE_PLAN = {"title": "The Harbor", "topic": "harbor night", "beats": ["fog", "bells", "dawn"]}
-PROSE = (
+PROSE = "".join(  # no paragraph twice: a repeat is dropped
     "The fog rolled over the harbor before the boats came home that evening. "
     "Old sailors waited on the pier and talked about the storms of their youth. "
-    "A bell rang twice from the church on the hill above the water.\n"
-) * 4
+    f"A bell rang twice from the {church} church on the hill above the water.\n"
+    for church in ("old", "stone", "white", "little")
+)
 SOURCE = (
     "Four score and seven years ago our fathers brought forth on this continent, a new "
     "nation, conceived in Liberty, and dedicated to the proposition that all men are created "
@@ -229,7 +230,7 @@ SOURCE = (
 )
 COPYING = "".join(
     f"Q. What did the speech say, part {i}?\n"
-    "A. It said our fathers brought forth on this continent a new nation, conceived in "
+    f"A. Part {i} said our fathers brought forth on this continent a new nation, conceived in "
     "Liberty, and dedicated to the proposition that all men are created equal.\n"
     for i in range(6)
 )
@@ -764,9 +765,10 @@ def test_notes_too_long_for_a_prompt_are_digested_again():
 def test_a_long_revision_is_trimmed_again_only_if_the_keyword_survives(where):
     long_a = "A. " + " ".join(["seventeen"] * 20)  # the two longest lines get the rewrite
     chunk = "".join(
-        "Q. Where did you go then?\nA. I went home right after that.\n" for _ in range(6)
+        f"Q. Where did you go on day {i}?\nA. I went home right after {i}.\n" for i in range(5)
     )
-    chunk += f"Q. What happened at the door?\n{long_a}\nQ. What happened in the hall?\n{long_a}\n"
+    chunk += f"Q. What happened at the door?\n{long_a}\n"
+    chunk += f"Q. What happened in the hall?\n{long_a.replace('seventeen', 'nineteen', 1)}\n"
 
     def revise(user):
         first, last = sorted(_offered(user))
@@ -1337,3 +1339,98 @@ def test_a_q_label_stuck_before_another_speaker_is_removed():
     lines, dropped = clean_chunk(text, "qa", {"MR. HARRIS", "A"})
     assert lines == ["THE COURT: Please be clear, Mr. Vance.", "MR. HARRIS: No further questions."]
     assert dropped == 0
+
+
+# --- 2026-12-23: repeats, cut-off replies, and labels ----------------------------------------
+def _where(n: int, answer: str = "") -> list[str]:
+    return [f"Q. Where did the witness go on day number {n}?",
+            answer or f"A. She went to the harbor office on day {n}."]  # fmt: skip
+
+
+def test_a_repeated_question_or_answer_takes_its_whole_exchange_along():
+    talk = ["MS. OKAFOR: Objection.", "THE COURT: Overruled."]
+    lines = ["BY MR. HARRIS:", *_where(1), *_where(2)]
+    again = [_where(1)[0], *talk, "A. I already told you that."]  # the question is a repeat
+    reworded = ["Q. And on the first day, where was she?", *talk, _where(1)[1]]  # the answer is
+    new = _where(3)
+    kept, dropped = _drop_repeats(lines, again + reworded + [new[0], *talk, new[1]])
+    assert kept == [new[0], *talk, new[1]] and dropped == 8
+
+
+def test_repeats_inside_one_reply_are_caught_but_repeated_rulings_stay():
+    ruling = ["MS. OKAFOR: Objection, that calls for pure speculation.",
+              "THE COURT: Overruled. The witness may answer the question."]  # fmt: skip
+    one = [_where(1)[0], *ruling, _where(1)[1]]
+    two = [_where(2)[0], *ruling, _where(2)[1]]
+    kept, dropped = _drop_repeats([], one + two + one)
+    assert kept == one + two and dropped == 4
+
+
+def test_a_writer_that_repeats_some_exchanges_gets_more_parts_to_reach_the_length():
+    parts = itertools.count(0)
+
+    def write(_):  # 6 exchanges a part, 2 of them already in the script
+        k = next(parts)
+        return _pairs(4 * k, 6)
+
+    llm = Scripted(write=write)
+    res = _generate(llm, ScriptRequest("x", "qa", 420, CountMethod.ACTUAL))
+    lines = res.text.splitlines()[1:]
+    assert res.words >= 0.9 * 420 and len(lines) == len(set(lines))
+    assert len(llm.by_kind["write"]) == 6  # the planned part and all five extra ones
+    assert [ln[0] for ln in lines] == ["Q", "A"] * (len(lines) // 2)
+
+
+class CutOff(Scripted):
+    """Replies of ``kind`` are cut off at the limit, with ``partial`` written by then."""
+
+    def __init__(self, kind, partial, after=0, **replies):
+        super().__init__(**replies)
+        self.kind, self.partial, self.after = kind, partial, after
+
+    def chat(self, messages, *, schema=None, **kw):
+        res = super().chat(messages, schema=schema, **kw)
+        if self.seeds[-1][0] == self.kind and len(self.by_kind[self.kind]) > self.after:
+            raise TruncatedOutput("the model hit its limit", partial=self.partial)
+        return res
+
+
+def test_a_part_cut_off_twice_keeps_its_whole_lines_and_the_retry_has_another_seed():
+    llm = CutOff("write", _pairs(0, 6) + "Q. And then the wri")
+    res = _generate(llm, ScriptRequest("x", "qa", 100, CountMethod.ACTUAL))
+    assert res.words == 108 and "And then the wri" not in res.text
+    seeds = [s for k, s in llm.seeds if k == "write"]
+    assert len(seeds) == 2 and seeds[0] != seeds[1]
+
+
+def test_a_later_part_cut_off_with_nothing_written_does_not_lose_the_earlier_ones():
+    llm = CutOff("write", "", after=1)
+    res = _generate(llm, ScriptRequest("x", "qa", 200, CountMethod.ACTUAL))
+    assert res.words >= 100 and any("cut off twice" in n for n in res.notes)
+
+
+def test_a_cut_off_word_insertion_does_not_lose_the_script():
+    llm = CutOff("insert", "", revise=lambda u: "[]")
+    req = ScriptRequest("x", "qa", 100, CountMethod.ACTUAL, keywords=(KeywordRule("cranium"),))
+    res = _generate(llm, req)
+    assert res.words >= 90 and not res.keywords.ok
+    assert any("couldn't fit 'cranium'" in n for n in res.notes)
+
+
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [("García", "GARCIA"), ("Luis Muñoz", "MUNOZ"), ("Núñez", "NUNEZ"), ("O’Brien", "O'BRIEN")],
+)
+def test_surnames_with_accents_stay_whole(name, label):
+    cast = build_cast({**PLAN, "opposing_last_name": name}, 4)
+    assert cast[-1]["designation"] == f"MS. {label}"
+    given = f"MS. {name.split()[-1].upper()}: Objection.\nMS. DE LA {label}: Same objection.\n"
+    lines, dropped = clean_chunk(given, "qa", {f"MS. {label}"})
+    assert lines == [f"MS. {label}: Objection.", f"MS. {label}: Same objection."] and not dropped
+
+
+def test_q_and_a_with_colons_are_turns_too():
+    lines, dropped = clean_chunk("Q: Where were you?\nA: At home.\n", "qa", {"A"})
+    assert lines == ["Q. Where were you?", "A. At home."] and not dropped
+    prose = parse_script(render_text(["A: That the act was his."], "literary"))
+    assert prose.speakers == ["NARRATOR"]

@@ -78,3 +78,47 @@ def test_sentences_end_at_question_and_exclamation_marks_after_a_letter():
     assert split_sentences("Was it plan B? Yes.") == ["Was it plan B?", "Yes."]
     assert split_sentences("Go to plan B! Now.") == ["Go to plan B!", "Now."]
     assert split_sentences("It was J. Smith. Then I left.") == ["It was J. Smith.", "Then I left."]
+
+
+@pytest.mark.parametrize(
+    ("label", "speaker"),
+    [
+        ("MS. VAN DYKE", "MS. VAN DYKE"),
+        ("MR. VAN DER BERG", "MR. VAN DER BERG"),
+        ("THE COURT REPORTER", "THE COURT REPORTER"),
+        ("MR. O’BRIEN", "MR. O'BRIEN"),
+        ("MR. McCARTHY", "MR. MCCARTHY"),
+        ("MS. GARCÍA", "MS. GARCÍA"),
+        ("MR. SMITH, JR.", "MR. SMITH, JR."),
+    ],
+)
+def test_every_usual_label_starts_its_own_turn(label, speaker):
+    script = parse_script(f"A. Home.\n{label}: Please repeat that.\n")
+    assert script.speakers == ["A", speaker]
+    assert [t.text for t in script.turns] == ["Home.", "Please repeat that."]
+    assert script.answer_key() == f"A. Home.\n{label}: Please repeat that.\n"  # as written
+    if not label.startswith("THE"):
+        asked = parse_script(f"BY {label}:\nQ. Where?\n{label}: Withdrawn.\n")
+        assert asked.speakers == [speaker]
+
+
+def test_q_and_a_with_a_colon_are_the_examination():
+    script = parse_script("Q: Hi?\nA: Yes: it was.\n")
+    assert script.speakers == ["Q", "A"] and script.answer_key() == "Q. Hi?\nA. Yes: it was.\n"
+
+
+def test_words_with_a_colon_are_not_labels():
+    script = parse_script("A. I said this.\nTHE sign read: stop.\nMs. Van Dyke: she left.\n")
+    assert script.speakers == ["A"]
+
+
+def test_the_witness_with_an_accented_name_is_addressed_as_ms():
+    script = parse_script("Q. Ms. García, where were you?\nA. Home.\n")
+    assert speaker_genders(script, [{"designation": "A", "name": "Ana García"}]) == {"A": "female"}
+
+
+def test_a_default_voice_picked_by_hand_for_someone_else_is_not_used_twice():
+    got = assign_voices(["Q", "A", "THE COURT"], {"A": "bm_george"})
+    assert got["A"] == "bm_george" and len(set(got.values())) == 3
+    both = assign_voices(["A", "THE WITNESS"], {"THE WITNESS": "af_heart"})
+    assert both == {"A": "af_heart", "THE WITNESS": "af_heart"}  # one person

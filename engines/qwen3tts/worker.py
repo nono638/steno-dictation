@@ -33,7 +33,12 @@ _state: dict = {"kind": None, "model": None, "prompts": {}, "batch_limit": None}
 
 
 def _out_of_memory(e: Exception) -> bool:
-    return isinstance(e, torch.cuda.OutOfMemoryError) or "out of memory" in str(e).lower()
+    """Of the graphics card, or of the computer when it runs on the processor: PyTorch says
+    "DefaultCPUAllocator: not enough memory", Windows "The paging file is too small" (1455)."""
+    said = str(e).lower()
+    return isinstance(e, (torch.cuda.OutOfMemoryError, MemoryError)) or any(
+        s in said for s in ("out of memory", "not enough memory", "paging file is too small")
+    )
 
 
 def _free_memory() -> None:

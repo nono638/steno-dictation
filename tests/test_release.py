@@ -248,11 +248,89 @@ def test_setup_knows_setup_env_has_ended_by_the_same_file():
     assert lock in _installer_file("steno-dictation.iss")
 
 
+def _routine(iss: str, name: str) -> str:
+    """One procedure or function of the installer's script."""
+    code = iss[re.search(rf"^(?:procedure|function) {name}\b", iss, re.M).start() :]
+    return code[: code.index("\nend;")]
+
+
 def test_also_delete_settings_includes_the_saved_api_keys():
+    """Both places: the plain-text file, and Windows Credential Manager (2026-12-23: the keys
+    there stayed). The second needs the app's Python, so it's done before the files go."""
     from steno_dictation import credentials
 
+    iss = _installer_file("steno-dictation.iss")
     keys = f"{{userappdata}}\\{credentials.APP_DIR_NAME}\\{credentials.KEYS_FILENAME}"
-    assert keys in _installer_file("steno-dictation.iss")
+    step = _routine(iss, "CurUninstallStepChanged")
+    assert keys in step
+    before, after = step.split("usPostUninstall")
+    assert "usUninstall then" in before and "DeleteKeys(Data, Keys)" in before
+    assert "DeleteDataKeepingJobs(Data)" in after
+    delete = _routine(iss, "DeleteKeys")
+    module = re.search(r"-m ([\w.]+)", delete)[1]
+    assert (ROOT / "src" / Path(*module.split("."))).with_suffix(".py").is_file()
+    assert credentials.VAULT_SERVICE == re.search(r'#define AppName "(.+)"', iss)[1]  # by hand
+    assert "DeleteFile(Keys)" in delete
+
+
+def test_an_upgrade_keeps_how_the_app_was_set_up():
+    """2026-12-23: Setup went by the graphics card alone, so upgrading a computer without one
+    removed the libraries that make recordings on it (uv sync is exact)."""
+    from steno_dictation.service import compute, recommend
+
+    iss = _installer_file("steno-dictation.iss")
+    earlier = _routine(iss, "ReadEarlierChoices")
+    assert compute.CHOICES_FILE in earlier and compute.CHOICES_FILE in _routine(iss, "SaveChoices")
+    pages = _routine(iss, "CreateChoicePages")
+    order = [pages.index(f"EarlierCompute = '{c}'") for c in compute.COMPUTES]
+    assert pages.index("ReadEarlierChoices") < min(order)
+    assert max(order) < pages.index("else if LocalOk then")  # the card: only on a first install
+    first = _routine(iss, "FirstWriter")
+    offered = set(re.findall(r"AddWriter\('([^']+)'", pages))
+    assert offered == set(re.findall(r"EarlierWriter = '([^']+)'", first))
+    assert offered == {n for n, _, _ in recommend.GEMMA_TIERS} - {"gemma4:31b"}
+
+
+def test_setup_doesnt_mistake_its_own_search_for_the_downloads():
+    """The PowerShell that looks for firstrun.py by command line has that name in its own, so it
+    always found itself, and Setup waited forever for a download that had crashed."""
+    iss = _installer_file("steno-dictation.iss")
+    for name in ("KillExtras", "ExtrasRunning"):
+        code = _routine(iss, name)
+        assert "firstrun" in code and "$_.ProcessId -ne $PID" in code, name
+
+
+def test_setups_first_page_says_rented_gpus_make_recordings():
+    text = _installer_file("before-install.txt")
+    assert "later version" not in text and "40 GB" in text and "80 GB" in text
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell")
+@pytest.mark.parametrize("uv, raised", [(None, False), (1, False), (0, True)])
+def test_a_failed_version_bump_changes_nothing(tmp_path, uv, raised):
+    """Without uv (a worktree), or when it fails, a second try mustn't raise the number twice."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("bump-version.ps1", "project-env.ps1"):
+        shutil.copy(ROOT / "scripts" / name, scripts)
+    (scripts / "uv.ps1").write_text(f"exit {uv or 0}\n", encoding="utf-8")
+    if uv is not None:
+        (tmp_path / ".tools" / "uv").mkdir(parents=True)
+        (tmp_path / ".tools" / "uv" / "uv.exe").touch()
+    files = {"pyproject.toml": b'version = "0.13.0"\n', "uv.lock": b"lock\n",
+             "CHANGELOG.md": b"# Changelog\n\n## Unreleased\n\n- A fix.\n"}  # fmt: skip
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+    r = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+         str(scripts / "bump-version.ps1")], capture_output=True,
+        text=True, timeout=60)  # fmt: skip
+    now = {name: (tmp_path / name).read_bytes() for name in files}
+    assert (r.returncode == 0) == raised, r.stdout + r.stderr
+    if raised:
+        assert b'"0.14.0"' in now["pyproject.toml"] and b"## 0.14.0 (" in now["CHANGELOG.md"]
+    else:
+        assert now == files
 
 
 def test_the_program_folder_can_never_be_one_with_jobs_in_it():

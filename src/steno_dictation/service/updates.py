@@ -46,11 +46,16 @@ def current_version() -> str:
 
 
 def check(repo: str = REPO, timeout: float = 10.0) -> Update:
-    """The newest release. Raises ``httpx.HTTPError`` when GitHub can't be reached."""
+    """The newest release. Raises ``httpx.HTTPError`` when GitHub can't be reached. GitHub
+    answers 404 when nothing is released yet (only drafts or test versions): then this version
+    counts as the newest."""
     import httpx
 
     r = httpx.get(f"https://api.github.com/repos/{repo}/releases/latest", timeout=timeout,
                   headers={"Accept": "application/vnd.github+json"})  # fmt: skip
+    if r.status_code == 404:
+        this = current_version()
+        return Update(this, this, f"https://github.com/{repo}/releases")
     r.raise_for_status()
     data = r.json()
     return Update(current_version(), str(data.get("tag_name", "0")),

@@ -115,8 +115,11 @@ uv and Python):
   `pyvenv.cfg` names still exists and (installed copy) its marker names the hash of the
   engine's `uv.lock` in this version; otherwise it offers **Repair** (an environment whose
   Python is gone is set aside first: `uv sync` would keep it as it is).
-- Uninstall's "also delete" includes the saved API keys (`%APPDATA%\steno-dictation\keys.env`)
-  and says that a writer model downloaded in Ollama stays there. It keeps the data folder's
+- An upgrade keeps the last install's answers (`setup-choices.txt`: compute, writer, voices),
+  also when silent; the graphics card decides only on a first install.
+- Uninstall's "also delete" includes the saved API keys (the app's entries in Windows Credential
+  Manager, removed by `steno_dictation.forget_keys` while its Python is still there, and
+  `%APPDATA%\steno-dictation\keys.env`) and says that a writer model downloaded in Ollama stays there. It keeps the data folder's
   `jobs` (the OneDrive fallback) and `jobs-folder.txt`, and names the jobs folder it keeps.
 
 ## Before a public release

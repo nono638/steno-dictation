@@ -75,12 +75,12 @@ recordings, and transcripts stay here.
 - **A web page you give as source material.** The app fetches the page itself.
 - **Help → Check for updates.**
 
-## Why it needs an NVIDIA graphics card
+## Why it works best with an NVIDIA graphics card
 
 The voice engine is a large AI model. A graphics card does that kind of arithmetic many
 times faster than a processor, and the voice engine is built for NVIDIA's cards. Without
-one, the app won't start a recording on this computer. Writing scripts with a cloud writer,
-grading, and Track progress work on any computer.
+one, recordings are made on the processor, which can take hours. Writing scripts with a cloud
+writer, grading, and Track progress work on any computer.
 
 The app can also use a card you rent over the internet: see *Rented cloud GPUs (RunPod)*.
 

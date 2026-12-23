@@ -720,3 +720,31 @@ def test_the_real_writer_and_engines_have_the_switches_the_job_turns_off():
     assert ScriptGenerator(SimpleNamespace()).auto_retry is True
     assert Qwen3TTSProvider().restarts == worker_mod.ENGINE_RESTARTS == 2
     assert ImageGenerator().restarts == worker_mod.ENGINE_RESTARTS
+
+
+@pytest.mark.parametrize("hiss", [0.0, 0.001])
+def test_a_clip_of_silence_or_faint_hiss_counts_as_no_sound(monkeypatch, hiss):
+    """2026-12-23: it has a length, so it passed as good, and the key had words the audio lacks."""
+    quiet = SCRIPT.utterances[3].text
+
+    class Hissing(Voice):
+        def synthesize_many(self, reqs):
+            first = [self.asked.get(text, 0) == 0 for text, _, _ in reqs]
+            out = super().synthesize_many(reqs)
+            for r, (text, _, _), nth0 in zip(out, reqs, first, strict=True):
+                if text == quiet and nth0:
+                    noise = np.random.default_rng(1).uniform(-1, 1, len(r.audio))  # not cut short
+                    object.__setattr__(r, "audio", (noise * hiss).astype(np.float32))
+            return out
+
+    def vad(a, sr):  # finds nothing in silence, so the clip comes back untrimmed
+        segs = [(0.0, len(a) / sr)] if np.abs(a).max() > 0.01 else []
+        return SpeechSegments(segs, len(a) / sr)
+
+    monkeypatch.setattr(pacing, "detect_speech", vad)
+    tts = Hissing()
+    take = _pace(tts)
+    assert tts.asked[quiet] == 2  # recorded again
+    line = take.utterances[3]
+    a, b = int(line.start_s * SR), int(line.end_s * SR)
+    assert np.abs(take.audio[a:b]).max() > 0.05

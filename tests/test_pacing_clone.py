@@ -118,6 +118,7 @@ def worker(tmp_path, monkeypatch):
 
     monkeypatch.setattr(clone, "EngineWorker", FakeWorker)
     monkeypatch.setattr("steno_dictation.service.system.free_vram_gb", lambda: None)
+    _ram(monkeypatch, 64.0)  # not this computer's, which may be low while other tests run
     monkeypatch.setattr(clone, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(clone, "reference_audio", lambda v, speed: f"{v.id}@{speed:g}.wav")
     return calls
@@ -233,17 +234,35 @@ def test_the_log_says_how_many_lines_fit_and_any_retry(worker, monkeypatch, capl
     monkeypatch.setattr(clone.sf, "read", lambda *a, **k: (np.zeros(10, np.float32), 24000))
     with caplog.at_level(logging.INFO, logger="steno.engine"):
         tts.synthesize("Two.", "judge")
-    assert "qwen3tts: ran out of graphics memory; retried at 2 line(s) at a time" in caplog.text
+    assert "qwen3tts: ran out of memory; retried at 2 line(s) at a time" in caplog.text
 
 
-def test_the_log_says_when_free_memory_cant_be_read(worker, caplog):
+def _ram(monkeypatch, gb: float) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("psutil.virtual_memory", lambda: SimpleNamespace(available=gb * 1024**3))
+
+
+@pytest.mark.parametrize("ram_gb, size", [(64.0, 8), (21.6, 8), (14.0, 4), (8.0, 1)])
+def test_without_a_card_lines_at_a_time_come_from_the_computers_free_memory(
+    worker, monkeypatch, ram_gb, size
+):
+    from steno_dictation.tts.clone import Qwen3TTSProvider
+
+    _ram(monkeypatch, ram_gb)  # the fixture: no reading of a graphics card
+    Qwen3TTSProvider().synthesize("One.", "judge")
+    assert worker[-1][2]["batch"] == size
+
+
+def test_the_log_says_which_memory_was_read(worker, monkeypatch, caplog):
     import logging
 
     from steno_dictation.tts.clone import Qwen3TTSProvider
 
+    _ram(monkeypatch, 64.0)
     with caplog.at_level(logging.INFO, logger="steno.engine"):
         Qwen3TTSProvider().synthesize("One.", "judge")
-    assert "no reading of free graphics memory, so up to 8 line(s) at a time" in caplog.text
+    assert "64.0 GB of computer memory free, so up to 8 line(s) at a time" in caplog.text
 
 
 def test_chatterbox_variants_and_natural_pace_by_engine_name(worker):

@@ -26,6 +26,7 @@ from steno_dictation.grading.tokens import (
     maybe_contraction,
     mostly_capitals,
     number_values,
+    same_whole_hour,
     tokenize,
     without_periods,
 )
@@ -397,6 +398,9 @@ def _same(K: list[str], A: list[str], i0: int, i1: int, j0: int, j1: int,
     if all(is_numeric(w) for w in k + a):
         kv, av = number_values(k), number_values(a)
         if kv & av:
+            return "number", rules.numbers
+        # "seven a.m." for "7:00 a.m."
+        if {*K[i1 : i1 + 1], *A[j1 : j1 + 1]} & {"am", "pm"} and same_whole_hour(kv, av):
             return "number", rules.numbers
         # "May 1st", "October the 14th", "the 14th of October"
         in_date = any(w in MONTHS for w in K[max(0, i0 - 2) : i0] + K[i1 : i1 + 2])

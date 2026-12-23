@@ -127,6 +127,44 @@ def test_the_timer_waits_for_the_introductions_then_counts_the_dictation(tmp_pat
     assert (first != text(intro + 1.2, left=False)).mean() > 0.005  # 00:01
 
 
+def test_the_timer_keeps_counting_past_an_hour(tmp_path, monkeypatch):
+    """The timer's own text, drawn by ffmpeg at 1:00:05: "60:05", as the total is written. (It
+    started over at 00:00.)"""
+    import re
+    from pathlib import Path
+
+    import imageio_ffmpeg
+
+    from steno_dictation import video
+
+    if video.find_font("bold") is None:
+        pytest.skip("no font for the timer")
+    seen = []
+
+    def ffmpeg(cmd, **kw):
+        seen.append(cmd[cmd.index("-filter_complex") + 1])
+        Path(cmd[-1]).write_bytes(b"mp4")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    real = subprocess.run
+    monkeypatch.setattr(video.subprocess, "run", ffmpeg)
+    video.make_video(_take(tmp_path / "t", 4.0), scenes=[], log=lambda s: 0)
+    monkeypatch.setattr(video.subprocess, "run", real)
+    drawn = re.search(r"\[v1\](drawtext=.*?)\[v\]", seen[0]).group(1)
+    drawn = re.sub(r":x=.*?:enable='[^']*'", ":x=5:y=5", drawn)
+
+    def frame(text):
+        out = tmp_path / "f.rgb"
+        real([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+              f"color=black:s=400x60:r=1:d=1,setpts=PTS+3605/TB,{text}", "-frames:v", "1",
+              "-f", "rawvideo", "-pix_fmt", "rgb24", str(out)], check=True)  # fmt: skip
+        return np.frombuffer(out.read_bytes(), np.uint8)
+
+    fixed = re.sub(r"text='.*? / ", lambda m: r"text='60\:05 / ", drawn)
+    assert fixed != drawn and frame(fixed).any()
+    assert np.array_equal(frame(drawn), frame(fixed))
+
+
 def test_the_ai_note_follows_the_choice_made_for_the_video(tmp_path, monkeypatch):
     from PIL import Image
 

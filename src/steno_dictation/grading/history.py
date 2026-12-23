@@ -191,7 +191,7 @@ def attempts(root: Path | None = None) -> list[Attempt]:
             continue
         try:
             out.append(_attempt(folder, json.loads(f.read_text(encoding="utf-8"))))
-        except (OSError, ValueError, KeyError, TypeError) as e:  # it just won't be listed
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             log.warning("skipping a graded attempt that can't be read: %s: %s", folder.name, e)
     return sorted(out, key=lambda a: a.when)
 
@@ -247,15 +247,21 @@ def save_tag_names(names: list[str], root: Path | None = None) -> None:
 
 def rename_tag(old: str, new: str, root: Path | None = None) -> None:
     """Rename a tag in the list and on every attempt that has it."""
-    new = new.strip()
-    if not new or new == old:
+    rename_tags({old: new}, root)
+
+
+def rename_tags(renamed: dict[str, str], root: Path | None = None) -> None:
+    """Rename several tags (old -> new) at once, so two tags can swap names: one after the
+    other would merge them on every attempt."""
+    renamed = {o: n.strip() for o, n in renamed.items() if n.strip() and n.strip() != o}
+    if not renamed:
         return
     names = tag_names(root)
-    save_tag_names([new if n == old else n for n in names] if old in names else [*names, new],
-                   root)  # fmt: skip
+    save_tag_names([renamed.get(n, n) for n in names]
+                   + [new for old, new in renamed.items() if old not in names], root)  # fmt: skip
     for a in attempts(root):
-        if old in a.tags:
-            update(a.folder, tags=[new if t == old else t for t in a.tags])
+        if renamed.keys() & set(a.tags):
+            update(a.folder, tags=[renamed.get(t, t) for t in a.tags])
 
 
 def remove_tag(name: str, root: Path | None = None) -> int:

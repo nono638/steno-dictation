@@ -15,6 +15,7 @@ Multi-word terms ("blood spatter") inflect the head (last) word; the rest is fix
 
 import re
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache
@@ -33,7 +34,9 @@ _SUFFIXES = (
     ("ingly", ""), ("ing", "e"), ("ing", ""), ("ied", "y"), ("ies", "y"), ("ed", "e"),
     ("ed", ""), ("ers", ""), ("er", ""), ("ly", ""), ("es", ""), ("s", ""),
 )  # fmt: skip
-_WORD_RE = re.compile(r"[A-Za-z]+(?:['’-][A-Za-z]+)*")
+# any alphabet's letters ("fiancé"), and an abbreviation's inner periods ("a.m."), as
+# ``check.check_format`` allows them (2026-12-23: cut up, such a word was never found)
+_WORD_RE = re.compile(r"[^\W\d_]+(?:['’.-][^\W\d_]+)*")
 
 
 @dataclass(frozen=True)
@@ -184,11 +187,13 @@ def expand(term: str) -> WordFamily:
 
 @cache
 def _expand(term: str) -> WordFamily:
-    raw = _WORD_RE.findall(term)
+    raw = _WORD_RE.findall(unicodedata.normalize("NFC", term))
     if not raw:
         raise ValueError(f"no word in keyword {term!r}")
     words = [w.lower() for w in raw]
     head, prefix = words[-1], tuple(words[:-1])
+    if "." in head:  # an abbreviation ("a.m.") has no other forms
+        return WordFamily(term, head, prefix, (head,), (head,))
     # Typed capitalized and unknown or only a proper noun in WordNet = a name ("Brady"):
     # match it exactly (plus possessive), never inflect it.
     if raw[-1][0].isupper() and all(w.lemma()[0].isupper() for w in _en().words(head)):

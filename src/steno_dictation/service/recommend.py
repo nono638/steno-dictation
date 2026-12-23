@@ -29,17 +29,17 @@ class EngineSpec:
 ENGINE_SPECS = (
     EngineSpec("qwen3tts", "Qwen3-TTS", "Apache 2.0", False, 8,
                "Natural voices from the app's voice library. The best quality.",
-               "Needs an NVIDIA graphics card: this computer can't make recordings "
-               "without one.",
+               "Very slow without an NVIDIA graphics card: a recording can take hours.",
                "qwen3tts"),
     EngineSpec("chatterbox", "Chatterbox", "MIT", False, 8,
                "A second set of natural voices, for variety.",
-               "Needs an NVIDIA graphics card.", "chatterbox"),
+               "Very slow without an NVIDIA graphics card.", "chatterbox"),
     EngineSpec("chatterbox-turbo", "Chatterbox Turbo", "MIT", False, 6,
-               "A faster version of Chatterbox.", "Needs an NVIDIA graphics card.", "chatterbox"),
+               "A faster version of Chatterbox.",
+               "Very slow without an NVIDIA graphics card.", "chatterbox"),
     EngineSpec("omnivoice", "OmniVoice", "CC BY-NC (weights)", True, 6,
                "Exact speed control and trained accents. Personal, non-commercial use "
-               "only.", "Needs an NVIDIA graphics card.", "omnivoice"),
+               "only.", "Very slow without an NVIDIA graphics card.", "omnivoice"),
     EngineSpec("kokoro", "Kokoro", "Apache 2.0", False, 0,
                "Small and fast, and works well without a graphics card, but its voices sound "
                "canned and are widely recognized.",

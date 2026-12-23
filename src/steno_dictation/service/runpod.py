@@ -514,8 +514,8 @@ def run(endpoint: str, body: dict) -> dict:
     return _call("POST", f"{JOBS}/{_id(endpoint)}/run", body, tries=TRIES)
 
 
-def status(endpoint: str, job: str) -> dict:
-    return _call("GET", f"{JOBS}/{_id(endpoint)}/status/{_id(job)}")
+def status(endpoint: str, job: str, timeout: float = TIMEOUT_S) -> dict:
+    return _call("GET", f"{JOBS}/{_id(endpoint)}/status/{_id(job)}", timeout=timeout)
 
 
 def cancel(endpoint: str, job: str) -> None:
@@ -523,6 +523,9 @@ def cancel(endpoint: str, job: str) -> None:
     _call("POST", f"{JOBS}/{_id(endpoint)}/cancel/{_id(job)}", tries=2, timeout=QUICK_TIMEOUT_S)
 
 
-def purge_queue(endpoint: str) -> None:
-    """Remove every job of this endpoint that hasn't started. (RunPod allows 2 in 10 seconds.)"""
-    _call("POST", f"{JOBS}/{_id(endpoint)}/purge-queue", tries=2, timeout=QUICK_TIMEOUT_S)
+def purge_queue(endpoint: str) -> int:
+    """Remove every job of this endpoint that hasn't started, and say how many that were (0 if
+    RunPod doesn't say). (RunPod allows 2 in 10 seconds.)"""
+    url = f"{JOBS}/{_id(endpoint)}/purge-queue"
+    removed = _call("POST", url, tries=2, timeout=QUICK_TIMEOUT_S).get("removed")
+    return removed if isinstance(removed, int) else 0

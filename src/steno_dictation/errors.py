@@ -34,6 +34,11 @@ VOICE_MEMORY = (
     "free. Close other programs that use it (games, video editors, other AI apps), then try "
     "again. Recordings already made are kept."
 )
+COMPUTER_MEMORY = (
+    "This computer ran out of memory. Close other programs, then try again. Recordings already "
+    "made are kept. If it keeps happening, this computer may not have enough memory for this "
+    "step; recordings can also be made on a rented GPU."
+)
 PICTURE_MEMORY = (
     "The graphics card ran out of memory while drawing the pictures. Close other programs that "
     "use it (games, video editors, other AI apps), then make the recordings again."
@@ -126,6 +131,10 @@ def explain(exc: BaseException) -> Explained:
     # the order matters: a friendly message wins, and memory before generic worker failures
     if type(exc).__name__ in _FRIENDLY or isinstance(exc, UserError):
         return out(str(exc), getattr(exc, "error_kind", "app"))
+    # the computer's own memory: PyTorch on the processor, Windows (error 1455), Python, NumPy
+    if (names & {"MemoryError", "_ArrayMemoryError"} or "defaultcpuallocator" in low
+            or "paging file is too small" in low or "os error 1455" in low):  # fmt: skip
+        return out(COMPUTER_MEMORY, "memory")
     if "OutOfMemoryError" in names or "out of memory" in low or "CUBLAS_STATUS_ALLOC" in text:
         worker = re.match(r"(\w+) worker", text)  # which engine: the fix differs
         if not worker:

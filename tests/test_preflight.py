@@ -40,7 +40,8 @@ def test_preflight_lists_everything_that_would_stop_a_run(tmp_path, monkeypatch)
     got = pf.check(job, tmp_path / "out", hardware=CPU_ONLY, ollama=down)
     text = " ".join(got.problems)
     assert "isn't running" in text and "isn't installed" in text and "disk space" in text
-    assert "needs an NVIDIA graphics card" in text  # GPU-only for recordings (2026-11-11)
+    assert "graphics card" not in text  # a warning, not a stop (2026-12-23)
+    assert any("on the processor" in w for w in got.warnings)
 
 
 def test_a_writer_must_be_downloaded(ready, tmp_path):
@@ -191,7 +192,7 @@ def test_the_hardware_is_probed_when_not_given(ready, tmp_path):
 
     ready.setattr(system, "probe_hardware", lambda: CPU_ONLY)
     got = pf.check(parse_job(JOB), tmp_path, ollama=ollama_with("gemma4:26b"))
-    assert any("needs an NVIDIA graphics card" in p for p in got.problems)
+    assert got.ok and "recordings are made on the processor" in got.warnings[0]
 
     def broken():
         raise RuntimeError("probe failed")
@@ -432,3 +433,35 @@ def test_a_recording_unlocked_far_from_its_scripts_speed_is_a_warning(ready, tmp
         "of 5 minutes, and the results may not be what you expect. To read it at the "
         "script's speed, lock it in step 4, Pick voices & speed."
     ]
+
+
+def test_no_card_is_only_mentioned_for_what_will_happen(ready, tmp_path):
+    """2026-12-23: a job with nothing to record was warned about slow recordings, and one that
+    also writes its script never heard that the writer is slow too."""
+    up = ollama_with("gemma4:26b")
+    nothing_to_record = parse_job("name: p\nidea: x\ndrafts: [{name: qa}]\n")
+    got = pf.check(nothing_to_record, tmp_path, hardware=CPU_ONLY, ollama=up).warnings
+    assert len(got) == 1 and "script writer runs on the processor" in got[0]
+    both = pf.check(parse_job(JOB), tmp_path, hardware=CPU_ONLY, ollama=up).warnings
+    assert len(both) == 2 and "recordings are made on the processor" in both[0]
+    assert "script writer runs on the processor" in both[1]
+
+
+def test_little_memory_and_no_card_is_a_warning(ready, tmp_path):
+    up = ollama_with("gemma4:26b")
+    small = Hardware("Windows", "cpu", 4, 8, 7.8, ())
+    got = " ".join(pf.check(parse_job(JOB), tmp_path, hardware=small, ollama=up).warnings)
+    assert "8 GB of memory, which may be too little" in got
+    with_card = Hardware("Windows", "cpu", 4, 8, 7.8, RTX.gpus)
+    assert pf.check(parse_job(JOB), tmp_path, hardware=with_card, ollama=up).warnings == []
+
+
+def test_a_recordings_own_script_thats_written_again_needs_the_writer(ready, tmp_path):
+    job = parse_job(JOB)
+    script = tmp_path / "recordings" / job.variants[0].label() / "script.txt"
+    script.parent.mkdir(parents=True)
+    script.write_text("Q. Hi?\nA. Hi.\n", encoding="utf-8")
+    down = OllamaStatus(False, "http://127.0.0.1:11434")
+    assert pf.check(job, tmp_path, hardware=RTX, ollama=down).ok
+    got = pf.check(job, tmp_path, hardware=RTX, ollama=down, will_write=True)
+    assert any("isn't running" in p for p in got.problems)

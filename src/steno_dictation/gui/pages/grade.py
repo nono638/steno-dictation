@@ -360,8 +360,8 @@ Change any rule under *Choose what counts*.
         if not r:
             return
         try:
-            key = Path(r.key_file).read_text(encoding="utf-8-sig")
-        except OSError as e:
+            key = read_transcript(Path(r.key_file))  # any Windows text file, not only UTF-8
+        except Exception as e:  # noqa: BLE001 - shown to the user, explained
             show_problem(self, "Couldn't read the answer key", e)
             return
         self._transcript = self.transcript.toPlainText()
@@ -407,6 +407,7 @@ Change any rule under *Choose what counts*.
         now = datetime.now()
         html = view.html_page(self._grade, self._graded.title, now)
         try:
+            self.state.check_can_save()  # the jobs folder is being moved
             self._attempt = history.save(self._grade, self._transcript, self._graded, html, now,
                                          tags=self.tags.selected(), feeling=feeling)  # fmt: skip
         except OSError as e:

@@ -67,7 +67,7 @@ ChatGPT on your account. See *Cloud script writers*.
 computer. It needs an API key, and your topic and words are sent to that company.
 
 **Graphics card**: the part of the computer that does the heavy work of writing and
-speaking. Recordings need an NVIDIA one. It has its own memory, and more of it means
+speaking. Recordings are very slow without an NVIDIA one. It has its own memory, and more of it means
 recordings are made sooner.
 
 **Job**: one project: a topic, its scripts, and its recordings, saved together in one

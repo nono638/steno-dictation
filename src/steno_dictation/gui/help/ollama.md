@@ -20,17 +20,18 @@ If the app says Ollama isn't running, start it from the Start menu and try again
 ## Getting a script writer
 
 In **Set up**, press **Download** on the **Script writer** row. The app picks the writer
-that suits your graphics card and shows the progress. It's a large download (7 to 18 GB),
+that suits your graphics card and shows the progress. It's a large download (4 to 18 GB),
 done once. The app never downloads a writer unless you click.
 
 The writers are Google's Gemma 4 models, in several sizes:
 
 | Your graphics card's memory | Writer | Download | Scripts |
 |---|---|---|---|
-| 20 GB or more | gemma4:26b | about 18 GB | the best; the usual choice |
-| 20 GB or more, more patience | gemma4:31b | about 20 GB | a little stronger, slower |
-| 12 to 16 GB | gemma4:e4b | about 9.6 GB | good; need a little more fixing |
-| 8 GB, or no NVIDIA card | gemma4:e2b | about 7.2 GB | basic; need more fixing |
+| 24 GB or more | gemma4:26b | about 18 GB | the best |
+| 24 GB or more, more patience | gemma4:31b | about 20 GB | a little stronger, slower |
+| 16 to 20 GB | gemma4:26b-a4b-it-qat | about 16 GB | nearly as good; the same writer made smaller |
+| 8 to 12 GB | gemma4:e4b-it-qat | about 6 GB | good; need a little more fixing |
+| 6 GB, or no NVIDIA card | gemma4:e2b-it-qat | about 4 GB | basic; need more fixing |
 
 ## Choosing the writer in the app
 

@@ -59,10 +59,10 @@ the app found. Troubleshooting in Help has more.
 
 ## Do I need an NVIDIA graphics card?
 
-To make recordings on your own computer, yes. If you don't have one, you can rent one over the
-internet from RunPod, with your own account. Trying it on the processor alone is possible only with
-typed commands, is untested, and might take hours and then still not work. Grading, Track progress,
-and writing scripts with Claude or ChatGPT need no graphics card.
+No, but recordings are much faster with one. Without it, they're made on the processor, which might
+take hours and then still not work. In our one test, on a fast computer, a 4-minute recording took
+18 minutes. You can also rent a card over the internet from RunPod, with your own account. Grading,
+Track progress, and writing scripts with Claude or ChatGPT need no graphics card.
 
 ## What if something fails halfway?
 

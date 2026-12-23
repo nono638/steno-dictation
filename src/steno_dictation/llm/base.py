@@ -19,7 +19,12 @@ class LLMUnavailable(LLMError):
 
 
 class TruncatedOutput(LLMError):
-    """The model hit its output-token limit; the text is incomplete."""
+    """The model hit its output-token limit; the text is incomplete. ``partial`` is what it
+    had written by then ("" when it was still thinking)."""
+
+    def __init__(self, message: str = "", partial: str = ""):
+        super().__init__(message)
+        self.partial = partial
 
 
 def url_host(url: str) -> str:

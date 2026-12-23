@@ -115,7 +115,11 @@ HI = [{"role": "user", "content": "hi"}]
     ("setting", "host"),
     [(None, ol.DEFAULT_HOST), ("gpu-box:11500", "http://gpu-box:11500"),
      ("0.0.0.0:11434", "http://127.0.0.1:11434"),  # "every address" means this computer
-     ("https://ollama.lan", "https://ollama.lan")],
+     ("https://ollama.lan", "https://ollama.lan"),
+     ("0.0.0.0", "http://127.0.0.1:11434"), ("localhost", "http://localhost:11434"),
+     (":11500", "http://127.0.0.1:11500"), ("192.168.1.5", "http://192.168.1.5:11434"),
+     ("::1", "http://[::1]:11434"), ("[::]:11434", "http://127.0.0.1:11434"),
+     ("http://0.0.0.0", "http://127.0.0.1")],
 )  # fmt: skip
 def test_ollama_host_honors_the_environment(monkeypatch, setting, host):
     if setting is None:

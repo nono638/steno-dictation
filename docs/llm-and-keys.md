@@ -39,11 +39,14 @@ Sources: [API: /api/chat](https://docs.ollama.com/api/chat), [FAQ](https://docs.
 Run `steno keys help` for the full user guidance; the GUI shows it at the end of Help → Cloud
 script writers.
 - **Where keys live:** first the environment variables `ANTHROPIC_API_KEY` /
-  `OPENAI_API_KEY`, then the keys file in the per-user config folder
-  (`%APPDATA%\steno-dictation\keys.env` on Windows), never a project folder.
+  `OPENAI_API_KEY` / `RUNPOD_API_KEY`, then Windows Credential Manager (where the app and
+  `steno keys set` save them), then the keys file in the per-user config folder
+  (`%APPDATA%\steno-dictation\keys.env` on Windows), never a project folder. A
+  key found in the file moves to Credential Manager and leaves the file.
   `STENO_KEYS_FILE` overrides the location.
 - **`steno keys set anthropic`:** prompts for the key without echoing it, so it stays out of
-  shell history. It writes the file with owner-only permissions on POSIX, and there is
+  shell history. Where there's no credential store, it writes the file (owner-only
+  permissions on POSIX). There is
   deliberately no `--key` flag.
 - **In memory:** keys are held in a `Secret`, whose repr is masked (`sk-ant-…WXYZ`). They go
   straight to the SDK client and are never copied into `os.environ`. Engine worker processes

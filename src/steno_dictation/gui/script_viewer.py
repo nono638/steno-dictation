@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import QMessageBox, QPlainTextEdit, QVBoxLayout, QWidget
 
 from steno_dictation import layout
+from steno_dictation.grading.files import decode_text
 from steno_dictation.gui.theme import SPACE, THEME, polish
 from steno_dictation.gui.widgets import Banner, FolderLink, button, hbox, label
 from steno_dictation.jobs import LLM_NOTICE
@@ -24,6 +25,13 @@ def script_meta(path: Path) -> dict:
         return json.loads(meta.read_text(encoding="utf-8"))
     except (ValueError, OSError):
         return {}
+
+
+def read_script(path: Path) -> str:
+    """The script's text, whichever Windows program saved it (an opened file may not be
+    UTF-8), with the line endings the editor uses."""
+    text = decode_text(path.read_bytes())
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def meta_line(m: dict) -> str:
@@ -170,7 +178,7 @@ class ScriptViewer(QWidget):
         self._disk = ""
         m = {}
         if self.path and self.path.exists():
-            self._disk = self.path.read_text(encoding="utf-8-sig")
+            self._disk = read_script(self.path)
             m = script_meta(self.path)
         name = self.path.parent.name if self.path else ""
         self.title.setText(f"{name}: {m['caption']}" if m.get("caption") else name)
@@ -198,7 +206,7 @@ class ScriptViewer(QWidget):
         if not self.path or self.modified:
             return
         try:
-            now = self.path.read_text(encoding="utf-8-sig") if self.path.exists() else ""
+            now = read_script(self.path) if self.path.exists() else ""
         except OSError:
             return
         if now != self._disk:  # rewritten by a run or another viewer
@@ -213,7 +221,8 @@ class ScriptViewer(QWidget):
         from steno_dictation.gui.problems import show_problem
 
         try:
-            on_disk = self.path.read_text(encoding="utf-8-sig") if self.path.exists() else ""
+            self.state.check_can_save()  # the jobs folder is being moved
+            on_disk = read_script(self.path) if self.path.exists() else ""
             if on_disk != self._disk and QMessageBox.question(
                 self, "The script changed", "This script's file changed since you opened it. "
                 "Replace it with your version?",

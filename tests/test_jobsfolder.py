@@ -208,3 +208,37 @@ def test_paths_into_the_old_folder_follow_the_move(tmp_path):
     other = tmp_path / "elsewhere" / "job.yaml"
     assert jobsfolder.rebase(other, old, new) == other
     assert jobsfolder.usual_folder() == _paths.DATA_DIR / "outputs"  # this checkout
+
+
+def test_what_is_saved_while_the_jobs_are_copied_moves_too(where):
+    """2026-12-23: the old folder was deleted whole, with anything saved during the copy."""
+    old, new = where
+    saved = []
+
+    def progress(done, total):
+        if done == total and not saved:  # everything is copied; the old folder isn't deleted yet
+            saved.append(1)
+            (old / "practice" / "today").mkdir()
+            (old / "practice" / "today" / "grade.json").write_bytes(b"new grade")
+            (old / "jobs" / "fire" / "job.yaml").write_bytes(b"name: fire\nidea: edited\n")
+
+    moved = jobsfolder.move_jobs(old, new, progress=progress)
+    tree = _tree(new)
+    assert saved and tree["practice/today/grade.json"] == b"new grade"
+    assert tree["jobs/fire/job.yaml"] == b"name: fire\nidea: edited\n"
+    assert moved.left_behind == [] and not old.exists()
+
+
+def test_a_late_file_that_cant_be_copied_is_kept(where, monkeypatch):
+    old, new = where
+    real = shutil.copy2
+
+    def copy(src, dst):
+        if Path(src).name == "late.txt":
+            raise PermissionError(13, "in use")
+        return real(src, dst)
+
+    monkeypatch.setattr(jobsfolder.shutil, "copy2", copy)
+    late = old / "jobs" / "late.txt"
+    moved = jobsfolder.move_jobs(old, new, progress=lambda d, t: d == t and late.write_text("x"))
+    assert moved.left_behind == [late] and late.read_text() == "x"

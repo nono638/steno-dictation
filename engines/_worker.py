@@ -77,7 +77,7 @@ def render_in_batches(items, size, render, out_of_memory, free_memory) -> int:
             continue
         free_memory()  # out here: the exception no longer holds the failed batch's tensors
         size = max(1, size // 2)
-        print(f"out of graphics memory: now {size} line(s) at a time", file=sys.stderr, flush=True)
+        print(f"out of memory: now {size} line(s) at a time", file=sys.stderr, flush=True)
     return size
 
 

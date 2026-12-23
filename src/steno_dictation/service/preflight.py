@@ -20,6 +20,9 @@ MB_PER_MINUTE = 40  # a recording's files per minute of audio: WAV, MP3, video, 
 HEADROOM_GB = 2.0  # never fill a disk to the last byte
 QWEN_GB = 9.0  # Qwen3-TTS Base + tokenizer download (VoiceDesign isn't needed for runs)
 WHISPER_GB = 0.2
+# Less memory than a 16 GB computer: an estimate (2026-12-23), not measured. On the processor
+# the voice model alone takes about 8 GB (full precision), beside Windows and everything open.
+CPU_VOICES_RAM_GB = 15.0
 
 
 @dataclass
@@ -70,7 +73,7 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
     """``job``: a parsed ``jobs.Job``. ``hardware`` (``system.Hardware``) and ``ollama``
     (``recommend.OllamaStatus``) can be passed in when the caller has them already.
     ``will_write``: scripts get written even if they're there now (Rewrite, or earlier
-    drafts moved away first), so the writer must be ready."""
+    scripts moved away first), so the writer must be ready."""
     from steno_dictation.jobs import script_source, speed_mismatch, word_conflicts
     from steno_dictation.service import runpod
     from steno_dictation.service.recommend import ENGINE_SPECS, SETUP_ENGINES, engine_installed
@@ -85,11 +88,11 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
     needs_writing = bool(job.draft_index()) and (will_write or any(
         not (out_dir / "scripts" / name / "script.txt").exists() for name in job.draft_index()
     ))  # fmt: skip
-    if not scripts_only:
-        needs_writing = needs_writing or any(
-            not v.script and not v.draft and not script_source(job, v, out_dir).exists()
-            for v in job.variants
-        )
+    # recordings that write their own script (a run that only writes scripts writes these too)
+    needs_writing = needs_writing or any(
+        not v.script and not v.draft and (will_write or not script_source(job, v, out_dir).exists())
+        for v in job.variants
+    )
     if needs_writing and job.llm.provider == "ollama":
         from steno_dictation.service.recommend import ollama_status
 
@@ -201,20 +204,27 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
             except Exception:  # noqa: BLE001 - no probe, no warning
                 hw = None
         if hw is not None and not hw.gpus:
-            if (
-                not scripts_only and not rented
-            ):  # the app is GPU-only for recordings (decided 2026-11-11)
-                out.problems.append(
-                    "Making recordings needs an NVIDIA graphics card, and none was found on "
-                    "this computer (or its driver isn't installed). Writing scripts with a "
-                    "cloud writer, grading, and Track progress still work without one."
+            # a warning since 2026-12-23: it works, tested once (stopped the run before)
+            if not scripts_only and not rented and job.variants:
+                out.warnings.append(
+                    "No NVIDIA graphics card was found (or its driver isn't installed), so "
+                    "recordings are made on the processor. That can take hours, and may still "
+                    "fail. In our one test, on a fast computer, a 4-minute recording took "
+                    "18 minutes."
                     + (
-                        " Or rent one from RunPod: see Rent a GPU, at the top of the sidebar."
+                        " It's much faster on a rented card: see Rent a GPU, at the top of the "
+                        "sidebar."
                         if runpod.available()
                         else ""
                     )
                 )
-            elif job.llm.provider == "ollama" and (scripts_only or needs_writing):
+                if 0 < hw.ram_gb < CPU_VOICES_RAM_GB:
+                    out.warnings.append(
+                        f"This computer has {hw.ram_gb:.0f} GB of memory, which may be too "
+                        "little to make recordings on the processor. Close other programs "
+                        "first."
+                    )
+            if needs_writing and job.llm.provider == "ollama":
                 out.warnings.append(
                     "No NVIDIA graphics card was found, so the script writer runs on the "
                     "processor. It works, but slowly; a cloud writer (Settings) is faster."

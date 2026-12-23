@@ -14,7 +14,7 @@ The bar says **Didn't finish** and a window opens with the reason. The usual rea
 | Ollama isn't running, or isn't answering | Start Ollama from the Start menu (it shows an icon near the clock), then try again. If it isn't installed, open **Set up** and press **Get Ollama**. |
 | The writer isn't downloaded yet | Open **Set up** and download the script writer, or pick another writer in **Write script**. |
 | The voice engine isn't installed yet | Open **Set up** and press **Install** on **Voice engine**, then **Download** on **Voice data**. |
-| Making recordings needs an NVIDIA graphics card | See *The graphics card* below. |
+| No NVIDIA graphics card was found | See *The graphics card* below. |
 | The graphics card ran out of memory | Close other programs that use the graphics card (games, video editors, other AI programs), then try again. If it happened while writing, you can also pick a smaller writer in **Write script**. |
 | The disk is full | Free some space, then try again. Recordings already made are kept. |
 | A download didn't work | Check the internet connection, then try again. It carries on from where it stopped. |
@@ -59,7 +59,7 @@ The recording's pace is fine either way. **Pace report** lists the words.
 
 ## The graphics card
 
-**Which cards work.** Making recordings needs an NVIDIA graphics card: a GeForce RTX 20
+**Which cards work.** Making recordings works best with an NVIDIA graphics card: a GeForce RTX 20
 series or GTX 16 series or newer, with about 5 GB of its own memory free for the voices.
 12 GB or more is best. **Set up** shows the card the app found and what to expect from it.
 
@@ -68,12 +68,14 @@ fewer lines at a time. They still play at exactly the speed you chose. With a sm
 Set up also suggests a smaller script writer, whose scripts need more fixing. Pictures for
 videos need about 3.5 GB free. Without that, videos get a title card.
 
-**No NVIDIA card.** The app won't start a recording on this computer. These still work:
-grading, Track progress, reading and editing scripts, and writing scripts with Claude or ChatGPT.
-Writing scripts with Ollama works too, but slowly.
+**No NVIDIA card.** The app warns you before a run, then makes the recordings on the processor.
+That can take hours, and may still fail. In our one test, on a fast computer (24 cores and 95 GB
+of memory), a 4-minute recording took 18 minutes. Try a one-minute recording first. Videos get a
+title card instead of pictures. Ollama's small writer runs on the processor too, but its scripts
+are weak, so Claude or ChatGPT is a better choice. Grading, Track progress, and editing scripts
+work as usual.
 
-To make recordings anyway, you can rent a card over the internet: see
-*Rented cloud GPUs (RunPod)*.
+For faster recordings, you can rent a card over the internet: see *Rented cloud GPUs (RunPod)*.
 
 **Updating the driver.** The driver is NVIDIA's software for the card. An old one can make
 recordings slow, or stop the card being used at all. In **Set up**, press **Get the NVIDIA
@@ -119,7 +121,7 @@ problem that reaches the screen has already been tried again.
 | The speech check fails | Tries once more, then finishes with a note. The recording is kept |
 | A download in Set up drops | Carries on by itself, up to 4 tries |
 
-**Not retried**, because trying again wouldn't help: no NVIDIA graphics card, a voice engine
+**Not retried**, because trying again wouldn't help: a voice engine
 that isn't installed, a full disk, a wrong API key, and Ollama not running. These need you.
 
 You can turn this off under **Settings → Advanced** (**Try again automatically when a step

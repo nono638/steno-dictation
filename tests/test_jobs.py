@@ -667,7 +667,8 @@ def test_a_writer_that_spills_out_of_graphics_memory_is_warned_about_once(tmp_pa
     run_job(job, tmp_path, scripts_only=True, log=lambda s: None,
             events=lambda kind, **d: kind == "warning" and warnings.append(d["text"]))  # fmt: skip
     assert asked == [1]  # asked after the first script only, while the model is loaded
-    assert warnings == ["The writer (big) is 40% in the computer's memory."]
+    assert warnings[0] == "The writer (big) is 40% in the computer's memory."
+    assert not any("40%" in w for w in warnings[1:])
 
 
 def _tone_tts(log):
@@ -1880,3 +1881,120 @@ def test_the_write_step_says_what_minutes_and_wpm_ask_the_writer_for():
     assert length_text(5, 200, "actual", count=3) == (
         "5 minutes at 200 WPM → 1,000 words. The writer is asked for about 1,000 words each, "
         "then the script is trimmed to length.")  # fmt: skip
+
+
+# --- 2026-12-23 bug sweep ----------------------------------------------------------------------
+def _old_draft(tmp_path, monkeypatch):
+    """A job whose one draft was written, then edited by hand: (job, out folder, script)."""
+    from steno_dictation.jobs import run_job
+
+    _writer_llm(monkeypatch)
+    job = parse_job("name: w\nidea: a fire\ndrafts: [{name: qa, minutes: 1, wpm: 100}]\n")
+    out = tmp_path / "out"
+    run_job(job, out, scripts_only=True, log=lambda s: None)
+    script = out / "scripts" / "qa" / "script.txt"
+    script.write_text("Q. Mine?\nA. Edited by hand.\n", encoding="utf-8")
+    return job, out, script
+
+
+def test_a_failed_rewrite_leaves_the_old_script_as_it_was(tmp_path, monkeypatch):
+    from steno_dictation.jobs import run_job
+    from steno_dictation.llm import TruncatedOutput
+
+    job, out, script = _old_draft(tmp_path, monkeypatch)
+    before = {p.name: p.read_bytes() for p in script.parent.iterdir()}
+
+    def cut_off(self, req):
+        assert not script.exists()  # a run stopped now must not take the old one for the new
+        raise TruncatedOutput("cut off")
+
+    monkeypatch.setattr(_Writer, "generate", cut_off)
+    with pytest.raises(TruncatedOutput):
+        run_job(job, out, scripts_only=True, regenerate=True, log=lambda s: None)
+    assert {p.name: p.read_bytes() for p in script.parent.iterdir()} == before
+    assert not list((out / "earlier-scripts").glob("*"))
+
+
+def test_a_rewrite_keeps_the_old_script_among_the_earlier_ones(tmp_path, monkeypatch):
+    from steno_dictation.jobs import run_job
+
+    job, out, script = _old_draft(tmp_path, monkeypatch)
+    run_job(job, out, scripts_only=True, regenerate=True, log=lambda s: None)
+    assert "Edited by hand" not in script.read_text(encoding="utf-8")
+    kept = list((out / "earlier-scripts").glob("*/qa/script.txt"))
+    assert [p.read_text(encoding="utf-8") for p in kept] == ["Q. Mine?\nA. Edited by hand.\n"]
+    assert {"script.json", "made-from.yaml"} <= {p.name for p in kept[0].parent.iterdir()}
+
+
+def test_a_script_that_came_out_short_is_a_warning(tmp_path, monkeypatch):
+    from steno_dictation.jobs import run_job
+
+    _writer_llm(monkeypatch)
+    write = _Writer.generate
+
+    def short(self, req):
+        res = write(self, req)
+        res.words = 0.8 * req.target_words
+        return res
+
+    monkeypatch.setattr(_Writer, "generate", short)
+    job = parse_job("name: w\nidea: a fire\ndrafts: [{name: qa, minutes: 1, wpm: 100}]\n")
+    said = []
+    run_job(job, tmp_path, scripts_only=True, log=lambda s: None,
+            events=lambda kind, **d: kind == "warning" and said.append(d["text"]))  # fmt: skip
+    assert len(said) == 1 and "‘qa’ came out short: 80 of 100 words" in said[0]
+
+
+@pytest.mark.parametrize(
+    "picked",
+    [{"A": "judge"}, {"THE COURT": "witness"}, {"MR. LEE": "judge"}, {"MR. LEE": "witness"}],
+)
+def test_a_voice_picked_for_one_person_is_not_given_to_another(picked):
+    script = parse_script("THE COURT: Go on.\nBY MR. HARRIS:\nQ. Your name?\nA. Ann.\n"
+                          "MR. LEE: Objection.\n")  # fmt: skip
+    v = cast_voices(script, "qwen3tts", picked)
+    assert picked.items() <= v.items() and len(set(v.values())) == len(v)
+
+
+def test_a_voice_picked_for_the_witness_label_stays_the_witnesss():
+    script = parse_script("Q. Your name?\nA. Ann.\nTHE WITNESS: Sorry.\n")
+    v = cast_voices(script, "qwen3tts", {"THE WITNESS": "witness"})
+    assert v["A"] == v["THE WITNESS"] == "witness"
+
+
+@pytest.mark.parametrize(
+    "bad, msg",
+    [
+        ("variants: 3", r"job.variants: '3' should be a list"),
+        ("variants: [{}]\ninclude: 5", r"job.include: '5' should be a list"),
+        ("drafts: [{name: QA}, {name: qa}]", "two drafts have the same name"),  # one folder
+        ("variants: [{}]\nname: 'Smith v. Jones: cross'", "can't name the job's folder"),
+        ("variants: [{}]\nname: ../x", "can't name the job's folder"),
+        ("variants: [{}]\nname: ''", "can't name the job's folder"),
+        ("variants: [{}]\nname: con", "can't name the job's folder"),
+    ],
+)
+def test_parse_job_refuses_what_would_fail_later(bad, msg):
+    with pytest.raises(JobError, match=msg):
+        parse_job(f"idea: y\n{bad}\n")
+
+
+def test_one_word_or_source_needs_no_list():
+    text = "Testimony of Dr. Smith about the fire"
+    job = parse_job(f"idea: y\nname: Müller v. Jones\ninclude: testify\nexclude: {{term: ash}}\n"
+                    f"sources: ['{text}', 'C:\\my docs\\old.pages', brief.wpd, scan.PDF]\n"
+                    "variants: [{}]\n")  # fmt: skip
+    assert [k.term for k in job.include] == ["testify"] and job.exclude[0].term == "ash"
+    assert [s.text for s in job.sources] == [text, None, None, None]
+    assert [s.file for s in job.sources[1:]] == ["C:\\my docs\\old.pages", "brief.wpd", "scan.PDF"]
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-16", "utf-8-sig"])
+def test_a_script_saved_by_an_older_windows_program_is_recorded_as_written(tmp_path, encoding):
+    from steno_dictation.jobs import recording_text
+
+    text = "Q. Where was Ann’s car?\nA. At the café.\n"
+    script = tmp_path / "mine.txt"
+    script.write_bytes(text.replace("\n", "\r\n").encode(encoding))
+    job = parse_job(f"variants: [{{script: '{script.as_posix()}'}}]")
+    assert recording_text(job, job.variants[0], tmp_path) == text

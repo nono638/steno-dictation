@@ -402,7 +402,8 @@ class ChipInput(QWidget):
         self.partner: ChipInput | None = None
         self.results: dict[str, object] = {}  # term -> vocab.check.TermCheck (None: pending)
         self._checking = False
-        self._failed_on: list[str] | None = None  # the words when a lookup last failed
+        self._looked_up: list[str] = []  # the words when the running lookup started
+        self._failed_on: list[str] | None = None  # the words a lookup last failed on
         self.entry = QLineEdit(placeholderText=placeholder)
         self.entry.returnPressed.connect(self._add)
         self.entry.textEdited.connect(lambda _: self.problem.hide())
@@ -486,12 +487,12 @@ class ChipInput(QWidget):
         todo = [t for t, r in self.results.items() if r is None]
         if not todo or self._checking or self.terms() == self._failed_on:
             return  # after a failure, wait for the words to change
-        self._checking = True
+        self._checking, self._looked_up = True, self.terms()
         run_in_background(lambda: {t: check_term(t) for t in todo}, self._checked)
 
     def _checked(self, results, error) -> None:
         self._checking = False
-        self._failed_on = None if error is None else self.terms()
+        self._failed_on = None if error is None else self._looked_up
         if error is None:
             self.results.update(results)
         else:
@@ -505,6 +506,9 @@ class ChipInput(QWidget):
         """(hover text, tone override) for a chip from its dictionary check."""
         r = self.results.get(term)
         if r is None:
+            if not self._checking and self.terms() == self._failed_on:
+                return ("Couldn't look this word up in the dictionary. The app tries again when "
+                        "this list changes."), None  # fmt: skip
             return "Checking the dictionary…", None
         if r.error:
             return r.error, "warn"

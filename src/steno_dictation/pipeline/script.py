@@ -13,9 +13,15 @@ Designations are not spoken; whether they count toward WPM is configurable (spec
 import re
 from dataclasses import dataclass, field
 
-_NAME = r"(?:MR|MS|MRS|DR)\.\s+[A-Z][A-Z'\-]*"
-_DESIGNATION = re.compile(rf"^(?:(?P<qa>[QA])\.\s+|(?P<name>THE [A-Z]+|{_NAME}):\s+)")
-_EXAMINER = re.compile(rf"^BY\s+(?P<name>{_NAME}):\s*$")
+# Labels are in capitals, accented ones too ("GARCÍA"), with a straight or a curly apostrophe,
+# a "McCARTHY" or "DeLEON", up to three words ("VAN DER BERG"), and "JR." (2026-12-23: a label
+# that didn't match was read aloud, in the voice of whoever spoke before it).
+_UP = "A-Z" + "".join(c for c in map(chr, range(0xC0, 0x250)) if c.isupper())
+_CAPS = rf"(?:Mc|Mac|De|Di|La|Le|Van|Von|Fitz)?[{_UP}][{_UP}'’\-]*"
+NAME = rf"(?:MR|MS|MRS|DR)\.\s+{_CAPS}(?:\s+{_CAPS}){{0,2}}(?:,?\s+[JS]R\.)?"
+OFFICER = rf"THE\s+{_CAPS}(?:\s+{_CAPS}){{0,2}}"  # THE COURT, THE COURT REPORTER
+_DESIGNATION = re.compile(rf"^(?:(?P<qa>[QA])[.:]\s+|(?P<name>{OFFICER}|{NAME}):\s+)")
+_EXAMINER = re.compile(rf"^BY\s+(?P<name>{NAME}):\s*$")
 _ABBREVIATIONS = {
     "mr", "mrs", "ms", "dr", "st", "jr", "sr", "no", "vs", "inc", "co", "mt", "ave", "rd",
     "a.m", "p.m", "u.s", "e.g", "i.e", "etc", "approx", "dept", "fig",
@@ -76,6 +82,11 @@ def starts_turn(line: str) -> bool:
     return bool(_DESIGNATION.match(line) or _EXAMINER.match(line))
 
 
+def speaker_name(label: str) -> str:
+    """One spelling per person: "MR.  O’BRIEN" is MR. O'BRIEN, "McCARTHY" is MCCARTHY."""
+    return re.sub(r"\s+", " ", label).replace("’", "'").upper()
+
+
 def split_sentences(text: str) -> list[str]:
     out, start = [], 0
     for m in _BOUNDARY.finditer(text):
@@ -99,18 +110,20 @@ def parse_script(text: str) -> Script:
         if not line or line.startswith("#"):
             continue
         if m := _EXAMINER.match(line):
-            examiner = re.sub(r"\s+", " ", m.group("name"))
+            examiner = speaker_name(m.group("name"))
             preamble = line
             continue
         m = _DESIGNATION.match(line)
         if m:
             body, designation = line[m.end() :].strip(), m.group(0).strip()
+            if m.group("qa"):
+                designation = f"{m.group('qa')}."  # "Q: Where?" too: one form in the key
             if m.group("qa") == "Q":
                 turns.append(Turn(examiner or "Q", body, designation, "Q", preamble))
             elif m.group("qa") == "A":
                 turns.append(Turn("A", body, designation, "A", preamble))
             else:
-                speaker = re.sub(r"\s+", " ", m.group("name"))
+                speaker = speaker_name(m.group("name"))
                 turns.append(Turn(speaker, body, designation, "", preamble))
             preamble = ""
         elif turns:

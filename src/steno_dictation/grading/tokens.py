@@ -371,6 +371,18 @@ def number_values(words: list[str]) -> set[Number]:
     return out
 
 
+def same_whole_hour(a: set[Number], b: set[Number]) -> bool:
+    """ "7:00" and "seven" (or "7"): the same time, when a.m. or p.m. follows."""
+    plain = {f"{n.value}:00" for n in a | b
+             if not n.ordinal and not n.unit and n.value in _HOURS}  # fmt: skip
+    clock_a, clock_b = ({n.value for n in s if n.value.endswith(":00")} for s in (a, b))
+    # one side is written as a clock time, the other as the bare hour
+    return bool(plain & (clock_a ^ clock_b))
+
+
+_HOURS = {str(h) for h in range(1, 13)}
+
+
 def _decimal_text(value: Decimal) -> str:
     """2500000 for 2.5 million; "2500000.5" keeps its fraction."""
     return str(int(value)) if value == value.to_integral_value() else format(value.normalize(), "f")

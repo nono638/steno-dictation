@@ -92,6 +92,7 @@ def speech_only_wpm(take: Take) -> float:
     return take.words / speech_s * 60 if speech_s else float("nan")
 
 
+GAP_TEXT_WORDS = 25  # when nothing at all was heard, the report quotes this much of the key
 MIN_GAP_WORDS = 3  # key words in a row not heard: fewer is Whisper slipping on a name/number
 SLIP_SIMILARITY = 0.8  # a run spelled this much like what was heard there is the same words
 
@@ -169,8 +170,15 @@ def check_heard(take: Take, heard: list[tuple[float, float, str]]) -> HeardCheck
             hyp_t.append((s + e) / 2)
     mapping = align(ref, hyp)
     known = [(i, hyp_t[j]) for i, j in enumerate(mapping) if j is not None]
-    if not known:
-        return HeardCheck([], float("nan"), 0.0, [])
+    if not known:  # nothing of it was heard: one gap, the whole key
+        if len(words) < MIN_GAP_WORDS:
+            return HeardCheck([], float("nan"), 0.0, [])
+        turn = words[0][1]
+        text = " ".join(w for w, _ in words[:GAP_TEXT_WORDS])
+        text += " …" if len(words) > GAP_TEXT_WORDS else ""
+        whole = Gap(_key_lines(take)[turn], take.script.turns[turn].designation, len(words),
+                    round(take.utterances[0].start_s, 1), text)  # fmt: skip
+        return HeardCheck([], 1.0, 0.0, [whole])
     idx, times = zip(*known, strict=True)
     t = np.interp(np.arange(len(ref)), idx, times)
     events = [(float(ti), float(ti), w) for ti, w in zip(t, ref_w, strict=True)]

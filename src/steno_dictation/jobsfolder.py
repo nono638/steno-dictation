@@ -9,10 +9,12 @@ that folder until the user moves the jobs; this module does the move, safely:
   "Steno Dictation Generator" folder inside it), never into the program or data folders that
   uninstalling deletes;
 - copies everything, checks every file's size, then remembers the new folder
-  (``_paths.JOBS_FOLDER_FILE``), and only then deletes the old folder. A failure or a cancel
-  before that removes the copy and leaves the old folder as it was.
+  (``_paths.JOBS_FOLDER_FILE``), and only then deletes the old files, each one only if it's
+  still what was copied: anything saved meanwhile is copied first (2026-12-23). A failure or a
+  cancel before that removes the copy and leaves the old folder as it was.
 
 The app reads the folder once, at start (``_paths``), so it has to start again afterwards.
+Until then ``AppState.hold_saves`` keeps it from saving into the old folder.
 """
 
 import logging
@@ -120,7 +122,8 @@ def move_jobs(source: Path, dest: Path, progress: Callable[[int, int], None] | N
                         "finished.") from None  # fmt: skip
     try:
         files = sorted(p for p in source.rglob("*") if p.is_file()) if source.is_dir() else []
-        sizes = {f: f.stat().st_size for f in files}
+        copied = {f: _stamp(f) for f in files}  # before copying: a later change shows
+        sizes = {f: size for f, (size, _) in copied.items()}
         total = sum(sizes.values())
         _check_space(dest, total)
         was_there = dest.exists()
@@ -135,7 +138,7 @@ def move_jobs(source: Path, dest: Path, progress: Callable[[int, int], None] | N
                  total / 1024**3, source, dest)  # fmt: skip
         left: list[Path] = []
         if source.exists():
-            shutil.rmtree(source, onexc=lambda _f, path, _e: left.append(Path(path)))
+            left = _delete_old(source, dest, copied)
         if left:
             log.warning("%d old file(s) left in %s", len(left), source)
         return Moved(dest, len(files), total, left)
@@ -214,6 +217,40 @@ def _copy(source, dest, sizes, total, progress, cancelled) -> None:
     if bad:
         raise UserError(f"{len(bad)} file(s) didn't copy correctly (the first: {bad[0].name}). "
                         "Your jobs are still where they were; try again.")  # fmt: skip
+
+
+def _stamp(f: Path) -> tuple[int, int]:
+    st = f.stat()
+    return st.st_size, st.st_mtime_ns
+
+
+def _delete_old(source: Path, dest: Path, copied: dict[Path, tuple[int, int]]) -> list[Path]:
+    """Delete the old folder. A file saved there since it was listed (a grade, an edited
+    script) is copied first; one that can't be stays, and is returned with whatever Windows
+    wouldn't delete."""
+    left: list[Path] = []
+    for f in sorted(p for p in source.rglob("*") if p.is_file()):
+        try:
+            if copied.get(f) != _stamp(f):
+                out = dest / f.relative_to(source)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, out)
+                log.info("Saved during the move, copied too: %s", f.name)
+            f.unlink()
+        except OSError:
+            left.append(f)
+    # empty folders only, deepest first: a file that appeared just now keeps its folder
+    for d in sorted((p for p in source.rglob("*") if p.is_dir()), reverse=True):
+        _rmdir(d)
+    _rmdir(source)
+    return left
+
+
+def _rmdir(folder: Path) -> None:
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
 
 
 def _remove_copy(dest: Path, was_there: bool) -> None:

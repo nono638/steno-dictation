@@ -26,12 +26,7 @@ def read_transcript(path: Path) -> str:
     if path.stat().st_size > MAX_BYTES:
         raise UserError(f"{path.name} is too big to be a transcript.")
     if suffix == ".txt":
-        raw = path.read_bytes()
-        if utf16 := _utf16(raw):
-            return raw.decode(utf16, errors="replace").lstrip("﻿")
-        # UTF-8; a byte that isn't (older Windows programs, or one pasted character) is read
-        # as Windows-1252, so one stray byte doesn't turn every other character into "â€™"
-        return raw.decode("utf-8-sig", errors=_CP1252_FALLBACK)
+        return decode_text(path.read_bytes())
     if suffix == ".rtf":
         from striprtf.striprtf import rtf_to_text
 
@@ -48,6 +43,15 @@ def read_transcript(path: Path) -> str:
         raise UserError(f"{path.name} has no text in it (it may be a scanned picture). Save the "
                         "transcript from your CAT software as text or RTF instead.")  # fmt: skip
     return text
+
+
+def decode_text(raw: bytes) -> str:
+    """A text file's characters, whichever Windows program saved it."""
+    if utf16 := _utf16(raw):
+        return raw.decode(utf16, errors="replace").lstrip("﻿")
+    # UTF-8; a byte that isn't (older Windows programs, or one pasted character) is read
+    # as Windows-1252, so one stray byte doesn't turn every other character into "â€™"
+    return raw.decode("utf-8-sig", errors=_CP1252_FALLBACK)
 
 
 def _cp1252_byte(err: UnicodeDecodeError) -> tuple[str, int]:

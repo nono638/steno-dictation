@@ -249,6 +249,34 @@ def test_at_a_glance_says_when_runpod_couldnt_answer(qtbot, tmp_path, error, say
     assert card.status.text() == says and card.recheck.isEnabled()
 
 
+@pytest.mark.parametrize("per_hour, says, console", [
+    (0.0, "Nothing is rented right now", False),
+    (0.69, "is running now", True),
+    (None, "didn't tell the app whether anything is running", True),
+])  # fmt: skip
+@pytest.mark.parametrize("credit", [20.0, None])
+def test_at_a_glance_never_guesses_that_nothing_is_running(qtbot, tmp_path, per_hour, says,
+                                                           console, credit):  # fmt: skip
+    """A key without GraphQL permission can't see a forgotten GPU (the first real key couldn't)."""
+    _win, card = _card(qtbot, tmp_path)
+    card._checked(runpod.Account(credit, per_hour, 0), None)
+    text = card.status.text()
+    assert says in text and ("Nothing is rented" in text) == (per_hour == 0.0)
+    assert card.console.isHidden() != console
+    assert ("$20.00 of credit" in text) == (credit is not None)
+
+
+def test_steno_batch_gets_a_new_monthly_limit_without_a_run_first(qtbot, tmp_path):
+    win, card = _card(qtbot, tmp_path)
+    card.limit.setCurrentIndex(card.limit.findData(5))
+    assert spend.saved_choices()["monthly_limit"] == 5
+    card.use_defaults()
+    assert spend.saved_choices() == runpod.DEFAULTS
+    win.state.settings["runpod"] = {**runpod.DEFAULTS, "monthly_limit": 20}
+    card.load()  # chosen in an earlier version, which didn't pass it on
+    assert spend.saved_choices()["monthly_limit"] == 20
+
+
 def test_removing_waits_for_the_run_and_asks_first(qtbot, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 

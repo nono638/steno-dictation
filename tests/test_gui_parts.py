@@ -49,7 +49,7 @@ def test_a_failed_dictionary_lookup_leaves_the_word_unchecked_not_unknown(qtbot,
     done(None, OSError("the dictionary couldn't be read"))
     assert chips.results.get("alpha") is None  # to be looked up again, not taken as known
     (chip,) = [c for c in chips.chips.findChildren(QFrame, "chip") if not c.isHidden()]
-    assert "Checking the dictionary" in chip.toolTip() and chip.property("tone") != "warn"
+    assert "look this word up" in chip.toolTip() and chip.property("tone") != "warn"
 
 
 def test_a_failed_dictionary_lookup_waits_for_the_next_change(qtbot, tmp_path, monkeypatch):
@@ -169,3 +169,15 @@ def test_the_computer_button_follows_the_panel_without_toggling_it_back(qtbot, t
     assert bar.graphs.isChecked() and toggled == []
     bar.set_graphs_shown(False)
     assert not bar.graphs.isChecked() and toggled == []
+
+
+def test_a_word_added_while_a_lookup_fails_is_still_looked_up(qtbot, tmp_path, monkeypatch):
+    import steno_dictation.vocab.check as check
+
+    monkeypatch.setattr(check, "check_term", lambda term: term)
+    lookups = _Lookups(monkeypatch)
+    _chips(qtbot, tmp_path, "alpha", "beta")  # beta waits for alpha's lookup
+    fn, done = lookups.jobs.pop()
+    done(None, OSError("the dictionary couldn't be read"))
+    fn, _ = lookups.jobs.pop()
+    assert set(fn()) == {"alpha", "beta"}

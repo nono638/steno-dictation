@@ -188,7 +188,7 @@ def test_the_front_page_says_how_recordings_can_be_made(site, tmp_path):
     ways = _section(pages["index"], "ways")
     assert "Three ways" in ways and ways.count("<dt>") == 3
     assert "<p>Tested &lt; once.</p>" in ways  # site.toml's sentence, as text
-    assert "Nobody has tested it" in ways  # the processor alone
+    assert "tried it once" in ways  # the processor alone
     ways = _section(_built(site, tmp_path / "off")["index"], "ways")
     assert "Two ways" in ways and ways.count("<dt>") == 2 and "RunPod" not in ways
 

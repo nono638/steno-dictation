@@ -8,9 +8,11 @@ reproduce. You'll get an answer within a week.
 
 ## What the app does to stay safe
 
-- **API keys** are read only from the environment or a per-user keys file outside any project
-  (`%APPDATA%\steno-dictation\keys.env`), never stored in job files, never logged unmasked,
-  and never passed to the voice engines. Problem reports mask them.
+- **API keys** are kept in Windows Credential Manager, encrypted by Windows for your sign-in. A
+  key can also come from an environment variable, or from a per-user file
+  (`%APPDATA%\steno-dictation\keys.env`), which the app moves to Credential Manager the first
+  time it uses the key. Keys are never stored in job files, never logged unmasked, and never
+  passed to the voice engines. Problem reports mask them.
 - **Source material from the web** is fetched by the app with guards against private network
   addresses and oversized downloads, and is treated as untrusted text (fenced off from the
   writer's instructions).

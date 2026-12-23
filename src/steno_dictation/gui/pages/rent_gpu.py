@@ -51,8 +51,8 @@ credit is left."""
         what = Card("What it is")
         what.body.addWidget(_text(
             "RunPod is a company that rents out powerful graphics cards (GPUs) over the "
-            "internet, by the second. Making recordings needs a strong NVIDIA card; if this "
-            "computer doesn't have one, the app can rent one for the time a dictation takes. "
+            "internet, by the second. Making recordings works best with a strong NVIDIA card; if "
+            "this computer doesn't have one, the app can rent one for the time a dictation takes. "
             "Only the voices and their pace check run there. <b>Scripts aren't written on the "
             "rented GPU</b>: Claude or ChatGPT writes them (with your own key), or Gemma on this "
             "computer. Your jobs, recordings, grades, and transcripts stay on this computer."

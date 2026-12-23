@@ -151,7 +151,9 @@ class AnthropicProvider:
         if on_text:
             on_text(text)
         if resp.stop_reason == "max_tokens":
-            raise TruncatedOutput(f"{self.model} hit the {max_tokens}-token output limit")
+            raise TruncatedOutput(
+                f"{self.model} hit the {max_tokens}-token output limit", partial=text
+            )
         return ChatResult(text, self.model, resp.usage.input_tokens, resp.usage.output_tokens,
                           time.perf_counter() - t0, resp.stop_reason)  # fmt: skip
 
@@ -252,7 +254,9 @@ class OpenAIProvider:
         if on_text:
             on_text(text)
         if choice.finish_reason == "length":
-            raise TruncatedOutput(f"{self.model} hit the {max_tokens}-token output limit")
+            raise TruncatedOutput(
+                f"{self.model} hit the {max_tokens}-token output limit", partial=text
+            )
         usage = resp.usage
         return ChatResult(text, self.model, usage and usage.prompt_tokens,
                           usage and usage.completion_tokens, time.perf_counter() - t0,

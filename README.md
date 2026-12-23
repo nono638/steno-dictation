@@ -29,8 +29,8 @@ every 30 seconds is on pace. You get an MP3 (and a video, if you like) plus an a
   with a smaller script writer, and recordings take longer to make. Without an NVIDIA card,
   recordings can be made on a GPU rented from RunPod by the second (your own account), and
   grading and writing scripts with Claude or ChatGPT still work. You can also try the processor
-  alone from the command line, but that's untested: it might take hours and then still not work
-  ([how](docs/install.md#without-an-nvidia-card-untested)).
+  alone: it might take hours and then still not work
+  ([more](docs/install.md#without-an-nvidia-card)).
 - **About 40 GB** of free disk space (the app, the voice engine and its voice data, and the
   script writer), or about 80 GB with pictures for videos
 - An internet connection for the first setup

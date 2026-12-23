@@ -5,6 +5,7 @@ import filecmp
 import hashlib
 import json
 import logging
+import os
 import subprocess
 import time
 import uuid
@@ -15,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from steno_dictation.errors import UserError
 from steno_dictation.fileio import _replace, atomic_path, atomic_write_text
 from steno_dictation.layout import Take as TakeFiles
 from steno_dictation.layout import claim_media_name, describe
@@ -67,6 +69,33 @@ def write_mp3(wav_path: Path, mp3_path: Path, bitrate: str = "128k",
         run_ffmpeg([*cmd, str(tmp)], 600, tries)
 
 
+DELETE_WAITS_S = (0.1, 0.4, 1.0)  # antivirus or a sync program lets go; a player doesn't
+
+
+def _movable(path: Path) -> bool:
+    """Whether Windows lets the file go: not while another program (a player) has it open."""
+    for wait in (*DELETE_WAITS_S, None):
+        try:
+            if path.exists():
+                os.rename(path, path)  # changes nothing, but needs the same access as deleting
+            return True
+        except PermissionError:
+            if wait is not None:
+                time.sleep(wait)
+    return False
+
+
+def _keep_old_media(files: TakeFiles) -> None:
+    """The recording's old MP3 or video is open in another program: leave its old files as they
+    are and give the new recording a name of its own, so an open player never costs a finished
+    recording (2026-12-23)."""
+    old = files.media_name
+    files.media_file.unlink(missing_ok=True)  # forgotten, so the old name counts as taken
+    new = claim_media_name(files, old)
+    _log.warning("‘%s’ is open in another program, so its old files stay; the new recording is "
+                 "‘%s’", old, new)  # fmt: skip
+
+
 def _write_wav(files: TakeFiles, audio: np.ndarray, sample_rate: int) -> bool:
     """Save the recording's WAV; True if its audio changed. The same audio leaves the file
     alone: the speech check saves a recording again, and on Windows replacing a WAV the
@@ -79,9 +108,18 @@ def _write_wav(files: TakeFiles, audio: np.ndarray, sample_rate: int) -> bool:
         sf.write(tmp, audio, sample_rate)
         if wav.is_file() and filecmp.cmp(tmp, wav, shallow=False):
             return False
-        for old in (files.mp3, files.video):
-            old.unlink(missing_ok=True)
+        stuck = [p for p in (files.mp3, files.video) if not _movable(p)]
+        if stuck and files.media_name:
+            _keep_old_media(files)
+            stuck = []
+        if not stuck:
+            for old in (files.mp3, files.video):
+                old.unlink(missing_ok=True)
         _replace(tmp, wav)  # waits a moment for antivirus or a sync program to let go
+        if stuck:  # outside a job the names are fixed: the new WAV is safe, the rest can't be
+            raise UserError(f"The new recording is saved ({wav.name}), but {stuck[0].name} is "
+                            "still the old one: another program has it open. Close that program, "
+                            "then make the recording again.")  # fmt: skip
         return True
     finally:
         tmp.unlink(missing_ok=True)
@@ -136,8 +174,10 @@ def export_take(
     if files.media_folder is not None:
         speakers = [u.speaker for u in take.utterances]
         voices = len({u.voice for u in take.utterances})
-        claim_media_name(files, describe(files, cfg.target_wpm, cfg.method.value, speakers,
-                                         voices, topic))  # fmt: skip
+        name = describe(files, cfg.target_wpm, cfg.method.value, speakers, voices, topic)
+        if files.media_name and not all(_movable(p) for p in (files.mp3, files.video)):
+            name = files.media_name  # a new name would delete files that are open: not now
+        claim_media_name(files, name)
     intro_s = 0.0 if intro is None else len(intro) / take.sample_rate
     audio = take.audio if intro is None else np.concatenate([intro, take.audio])
     # All atomic: the speech check exports again over a recording that later runs reuse, so a

@@ -10,6 +10,7 @@ The dataclass fields, with their metadata, are the settings registry for jobs: h
 ranges come from here for the CLI now and the UI later.
 """
 
+import contextlib
 import json
 import re
 import shutil
@@ -352,6 +353,12 @@ def _build(cls, data, where: str):
         raise JobError(f"{where}: unknown setting(s) {', '.join(sorted(unknown))}")
     kwargs = {}
     for k, v in data.items():
+        if k in ("include", "exclude", "sources", "variants", "drafts"):
+            if isinstance(v, dict) or (isinstance(v, str) and k in ("include", "exclude",
+                                                                    "sources")):  # fmt: skip
+                v = [v]  # one entry, written without the list ("include: testify")
+            elif v is not None and not isinstance(v, list):
+                raise JobError(f"{where}.{k}: '{v}' should be a list")
         if k == "llm":
             v = _build(LLMSettings, v, f"{where}.llm")
         elif k in ("include", "exclude"):
@@ -403,10 +410,24 @@ def _typed(f, v, where: str):
     return int(v) if kind is int else v
 
 
+def _names_a_file(text: str) -> bool:
+    """A source given as plain text that is a file's path: it ends like a kind the app reads,
+    or it looks like a path to some other kind (so the run can say it can't read that). Text
+    with a period in it ("Testimony of Dr. Smith about the fire") is text."""
+    from steno_dictation.generate.sources import FILE_TYPES
+
+    if "\n" in text:
+        return False
+    if Path(text).suffix.lower() in FILE_TYPES:
+        return True
+    pathlike = not re.search(r"\s", text) or re.match(r"(?:[A-Za-z]:)?[\\/]|[.~]", text)
+    return bool(pathlike and re.search(r"\.\w{1,5}$", text))
+
+
 def _source_spec(data, where: str) -> SourceSpec:
     if isinstance(data, str):  # shorthand: a URL, a file path, or text
         data = {"url": data} if re.match(r"^https?://", data) else (
-            {"file": data} if Path(data).suffix and "\n" not in data else {"text": data}
+            {"file": data} if _names_a_file(data) else {"text": data}
         )  # fmt: skip
     spec = _build(SourceSpec, data, where)
     if sum(x is not None for x in (spec.text, spec.file, spec.url)) != 1:
@@ -436,6 +457,9 @@ def check_no_credentials(text: str, where: str = "job"):
 def parse_job(text: str, where: str = "job") -> Job:
     data = check_no_credentials(text, where)
     job = _build(Job, data, where)
+    if not _job_name_ok(job.name):
+        raise JobError(f"{where}.name: '{job.name}' can't name the job's folder. Leave out "
+                       '< > : " / \\ | ? * and a period or space at the end.')  # fmt: skip
     from steno_dictation.vocab.check import check_format
 
     for kind in ("include", "exclude"):
@@ -471,7 +495,7 @@ def parse_job(text: str, where: str = "job") -> Job:
     if job.drafts and not job.idea.strip() and not job.sources:
         raise JobError(f"{where}: drafts need the job's 'idea' or 'sources'")
     index = job.draft_index()
-    if len(index) != sum(d.count for d in job.drafts):
+    if len({n.casefold() for n in index}) != sum(d.count for d in job.drafts):  # as folders do
         raise JobError(f"{where}: two drafts have the same name")
     job.variants = [y for i, v in enumerate(job.variants)
                     for x in _expand_variant(job, v, index, f"{where}.variants[{i}]")
@@ -501,6 +525,16 @@ def _folder_name_ok(name: str) -> bool:
     couldn't be saved, "direct/redirect" made a nested folder, "Trial 1." became "Trial 1")."""
     ok = re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9 _.-]*[A-Za-z0-9_-])?", name)
     return bool(ok) and name.split(".")[0].strip().upper() not in _WINDOWS_DEVICES
+
+
+def _job_name_ok(name: str) -> bool:
+    """A job's name names its folder under ``jobs``: any language, but nothing that Windows
+    can't save or that leads to another folder. (The app's window makes names safe itself.)"""
+    if not name.strip(" .") or name != name.strip() or name.endswith("."):
+        return False
+    if re.search(r'[<>:"/\\|?*\x00-\x1f]', name):
+        return False
+    return name.split(".")[0].strip().upper() not in _WINDOWS_DEVICES
 
 
 def _expand_variant(job: Job, v: Variant, index: dict, where: str) -> list[Variant]:
@@ -584,7 +618,7 @@ def cast_voices(script, engine: str, overrides: dict[str, str],
     other attorneys the next free voice of their gender, and the witness a voice of the
     witness's gender (from ``cast``, the script's cast). Overrides are used as given;
     ``pipeline.cast.gender_problems`` reports any that don't match."""
-    from steno_dictation.pipeline import voices_for
+    from steno_dictation.pipeline import ALIASES, voices_for
     from steno_dictation.pipeline.cast import speaker_genders, voice_gender
     from steno_dictation.tts import get_provider
 
@@ -602,6 +636,11 @@ def cast_voices(script, engine: str, overrides: dict[str, str],
             out[s] = free[0] if free else v
     else:
         out, used = {}, set(overrides.values())
+        # hand-picked voices of the people in this script: nobody else gets one by default
+        picked = {}
+        for s in script.speakers:
+            if s in overrides:
+                picked.setdefault(overrides[s], ALIASES.get(s, s))
         examiners = [t.speaker for t in script.turns if t.role == "Q"]
         order = sorted(script.speakers, key=lambda s: (s not in examiners, s))
         for s in order:
@@ -610,11 +649,13 @@ def cast_voices(script, engine: str, overrides: dict[str, str],
                 continue
             want = genders.get(s)
             role_voice = _CLONE_ROLE_VOICES.get(s)
-            if role_voice and want in (None, voice_gender(engine, role_voice)):
+            me = ALIASES.get(s, s)
+            free = picked.get(role_voice, me) == me
+            if role_voice and free and want in (None, voice_gender(engine, role_voice)):
                 out[s] = role_voice
             else:
                 if s in ("A", "THE WITNESS"):
-                    pool = _WITNESSES[want]
+                    pool = _WITNESSES.get(want) or _WITNESSES["female"] + _WITNESSES["male"]
                 else:
                     pool = _FEMALE_SPARES if want == "female" else _MALE_SPARES
                 out[s] = next((v for v in pool if v not in used), pool[0])
@@ -659,7 +700,7 @@ def _draft_summary(ddir: Path) -> str | None:
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     names = ", ".join(c["name"] for c in meta.get("cast", []) if c.get("name"))
     script = ddir / layout.SCRIPT
-    text = script.read_text(encoding="utf-8") if script.exists() else ""
+    text = read_script(script) if script.exists() else ""
     stamps = list(dict.fromkeys(m.group() for m in _DATE_OR_TIME.finditer(text)))[:6]
     return (f"{meta.get('caption', '')}" + (f"; people: {names}" if names else "")
             + (f"; dates/times: {', '.join(stamps)}" if stamps else ""))  # fmt: skip
@@ -686,7 +727,7 @@ def _write_draft_index(job: Job, drafts_dir: Path) -> None:
             continue
         meta = json.loads((ddir / layout.SCRIPT_META).read_text(encoding="utf-8")) if (
             ddir / layout.SCRIPT_META).exists() else {}  # fmt: skip
-        lines = (ddir / layout.SCRIPT).read_text(encoding="utf-8").splitlines()
+        lines = read_script(ddir / layout.SCRIPT).splitlines()
         opening = " / ".join(ln for ln in lines if ln.strip() and not ln.startswith("BY "))[:300]
         out += [
             f"## {name}: {meta.get('caption', '')}",
@@ -729,6 +770,14 @@ def word_conflicts(job: Job) -> str:
     return conflict_message(pairs) if pairs else ""
 
 
+def read_script(path: Path) -> str:
+    """A script file's text, whichever program saved it: people's own files and hand-edited
+    drafts can be Windows-1252 or UTF-16 (older Windows programs, Notepad's "Unicode")."""
+    from steno_dictation.grading.files import decode_text
+
+    return decode_text(Path(path).read_bytes()).replace("\r\n", "\n").replace("\r", "\n")
+
+
 def script_source(job: Job, v: Variant, out_dir: Path) -> Path:
     """The script file a variant reads: its draft, its script file, or the script written for
     it in its recording folder. The actual-words half of an NCRA/actual pair (``method: both``)
@@ -754,7 +803,7 @@ def recording_text(job: Job, v: Variant, out_dir: Path) -> str:
     from steno_dictation.generate.script_gen import trim_script_text
     from steno_dictation.wordcount import CountMethod
 
-    text = script_source(job, v, out_dir).read_text(encoding="utf-8-sig")
+    text = read_script(script_source(job, v, out_dir))
     if v.draft and v.minutes:
         text = trim_script_text(text, v.category, v.minutes * v.wpm, CountMethod(job.method))
     return text
@@ -785,6 +834,60 @@ def made_from(job: Job, category: str, words: float, speakers: int, temperature:
     head = ("# What this script was written from: the job's inputs when it was written.\n"
             "# The exact prompts and replies are in writer-log.json.\n")  # fmt: skip
     return head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+
+
+# What decides whether a recording's own script still fits the job. The writer and the seed
+# don't: another writer picked for the next script is no reason to throw this one away.
+_SCRIPT_INPUTS = ("idea", "guidance", "include", "exclude", "sources", "source_mode",
+                  "keep_names", "kind", "words", "speakers", "temperature",
+                  "instructions")  # fmt: skip
+
+
+def own_script_fits(job: Job, v: Variant, out_dir: Path) -> bool:
+    """Was the script this recording wrote for itself made from the job as it is now? True if
+    nothing says otherwise (no ``made-from.yaml``, or one from before a setting existed), so a
+    finished recording is never replaced on a guess."""
+    path = script_source(job, v, out_dir).parent / layout.MADE_FROM
+    try:
+        was = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return True
+    if not isinstance(was, dict):
+        return True
+    now = yaml.safe_load(made_from(job, v.category, v.length() * v.wpm, v.speakers,
+                                   v.temperature, 0))  # fmt: skip
+    return all(was[k] == now[k] for k in _SCRIPT_INPUTS if k in was)
+
+
+class _OldScript:
+    """The script a rewrite replaces, kept in ``earlier-scripts/<stamp>/<name>/`` (it may have
+    been edited by hand). It leaves its place first, so a run stopped midway doesn't take it
+    for the new one; ``restore`` puts it back when the rewrite fails."""
+
+    def __init__(self, folder: Path, out_dir: Path, stamp: str):
+        self.script, self.kept = folder / layout.SCRIPT, None
+        if not self.script.is_file():
+            return
+        root = Path(out_dir) / layout.EARLIER / stamp
+        self.kept, n = root / folder.name, 2
+        while self.kept.exists():
+            self.kept, n = root / f"{folder.name}-{n}", n + 1
+        self.kept.mkdir(parents=True)
+        for src in (self.script, folder / layout.MADE_FROM, folder / layout.WRITER_LOG):
+            if src.is_file():
+                shutil.copy2(src, self.kept / src.name)
+        if layout.script_meta(self.script).is_file():
+            shutil.copy2(layout.script_meta(self.script), self.kept / layout.SCRIPT_META)
+        self.script.unlink()
+
+    def restore(self) -> None:
+        if self.kept is None or self.script.exists():
+            return
+        # its other files are still in place: a rewrite saves nothing until it has a script
+        (self.kept / layout.SCRIPT).replace(self.script)
+        shutil.rmtree(self.kept, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            self.kept.parent.rmdir()  # only if nothing else was moved there
 
 
 def script_cast(job: Job, v: Variant, out_dir: Path) -> list[dict] | None:
@@ -891,6 +994,7 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
              rerecord: bool, rental) -> Path:  # fmt: skip
     from steno_dictation.errors import explain
     from steno_dictation.generate import ScriptGenerator, ScriptRequest
+    from steno_dictation.generate.script_gen import SHORT_SCRIPT_FRACTION
     from steno_dictation.llm import get_llm
     from steno_dictation.pipeline.export import (
         export_take,
@@ -986,6 +1090,7 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
             sent = "idea, guidance, keywords" + (" and source text" if docs else "")
             log(f"note: scripts are written by {llm.name} ({llm.model}); the {sent} are sent to"
                 " that provider")  # fmt: skip
+        stamp = time.strftime("%Y%m%d-%H%M%S")
         gen = ScriptGenerator(llm, log=log, progress=lambda f: emit(
             "progress", phase="llm", fraction=round(f, 3)))  # fmt: skip
         _set_retries(job, llm, gen)
@@ -1000,12 +1105,16 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
                                     job.keep_names, temperature=temp, others=others,
                                     brief=job.briefs.get(category, ""))  # fmt: skip
                 log(f"[{label}] writing script ({words:.0f} words, temperature {temp:g})")
-                # when rewriting, drop the old one first: if this run is stopped midway, the
+                # when rewriting, move the old one out first: if this run is stopped midway, the
                 # draft counts as missing (rewritten next time), never as an old/new mix
                 script = vdir / layout.SCRIPT
-                script.unlink(missing_ok=True)
+                old = _OldScript(vdir, out_dir, stamp)
                 gen.calls, gen.seconds = [], 0.0  # per-script log and timing
-                res = gen.generate(req)
+                try:
+                    res = gen.generate(req)
+                except BaseException:
+                    old.restore()
+                    raise
                 if i == 0 and hasattr(llm, "memory_problem"):  # once: the model is loaded now
                     if problem := llm.memory_problem():
                         warn(problem)
@@ -1026,6 +1135,10 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
                 emit("script", label=label, path=str(script))
                 rules_met = "word rules met" if res.keywords.ok else "word rules not all met"
                 log(f"[{label}] {res.words:.0f} words; {rules_met}")
+                if res.words < SHORT_SCRIPT_FRACTION * words:
+                    warn(f"The script ‘{label}’ came out short: {res.words:.0f} of {words:.0f} "
+                         "words, so its recording will be shorter than you asked. Write it "
+                         "again, or pick a stronger writer in step 2, Write script.")  # fmt: skip
         finally:
             llm.unload()
     if index:
@@ -1072,7 +1185,7 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
         if not v.script and source != files.script:
             # a draft's (or an NCRA twin's) script: a copy, trimmed if `minutes` asks, goes in
             # the take's folder with its caption and provenance
-            if not files.script.is_file() or files.script.read_text(encoding="utf-8") != text:
+            if not files.script.is_file() or read_script(files.script) != text:
                 atomic_write_text(files.script, text)
                 emit("script", label=v.label(), path=str(files.script))
             meta = layout.script_meta(source)

@@ -47,8 +47,8 @@ address bar.)
 4. Open the app. The first time it uses the key, it moves it into Windows Credential Manager
    and takes it out of the file, so it doesn't sit there as plain text.
 
-The file is outside the app's folder and outside your jobs, so it's never in a job you share,
-and uninstalling the app leaves it alone.
+The file is outside the app's folder and outside your jobs, so it's never in a job you share.
+Uninstalling the app asks whether to delete your saved keys too.
 
 ## What it costs
 

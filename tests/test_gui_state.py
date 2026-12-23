@@ -201,22 +201,122 @@ def test_planned_scripts_lists_drafts_and_takes_that_write_their_own(state):
     assert path == layout.recording_dir(out, name) / layout.SCRIPT and "actual" not in name
 
 
-def test_only_earlier_drafts_are_archived_before_a_run(state):
+def test_only_earlier_scripts_are_archived_before_a_run(state):
     state.job["drafts"] = [{"name": "qa", "category": "qa", "count": 2}]
     state.job["variants"] = [{"category": "qa", "wpm": 200}]
-    (_, d1), (_, d2), (_, own) = state.planned_scripts()
+    (_, d1), (_, d2), (label, own) = state.planned_scripts()
     old = time.time() - 3600
     for p in (d1, d2, own):
         p.parent.mkdir(parents=True)
         p.write_text("Q. Hi?\nA. Hi.\n", encoding="utf-8")
         os.utime(p, (old, old))
     d2.write_text("Q. Written today?\n", encoding="utf-8")  # this session's
+    take = layout.Take(own.parent)
+    take.details.mkdir()
+    take.meta.write_text('{"topic": "Fire"}', encoding="utf-8")
+    take.wav.write_bytes(b"audio")
+    (own.parent / layout.MADE_FROM).write_text("idea: a fire\n", encoding="utf-8")
     heard = Counter(state.scripts_changed)
     moved = state.archive_earlier_drafts()
-    assert [m.name for m in moved] == [d1.parent.name] and len(heard) == 1
+    assert [m.name for m in moved] == [d1.parent.name, label] and len(heard) == 1
     assert not d1.exists() and d2.exists()
-    assert own.exists()  # a recording's own script stays with its recording
+    # "(a new script)" really writes one (it reused the old one, 2026-12-23); the audio stays
+    assert not own.exists() and take.wav.exists() and take.meta.exists()
+    assert {f.name for f in moved[1].iterdir()} == {layout.SCRIPT, layout.SCRIPT_META,
+                                                    layout.MADE_FROM}  # fmt: skip
     assert state.archive_earlier_drafts() == [] and len(heard) == 1  # nothing moved: no news
+
+
+def test_a_recordings_own_script_is_only_replaced_when_the_job_changed(state):
+    """Adding a recording to a finished job mustn't write and record the finished ones again."""
+    from steno_dictation.jobs import made_from, parse_job
+
+    state.job.update(idea="a fire", drafts=[], variants=[{"category": "qa", "wpm": 200}])
+    ((_, own),) = state.planned_scripts()
+    own.parent.mkdir(parents=True)
+    own.write_text("Q. Hi?\nA. Hi.\n", encoding="utf-8")
+    job = parse_job(state.job_yaml())
+    v = job.variants[0]
+    (own.parent / layout.MADE_FROM).write_text(made_from(
+        job, v.category, v.length() * v.wpm, v.speakers, v.temperature, 7),
+        encoding="utf-8")  # fmt: skip
+    os.utime(own, (1, 1))
+    state.job["variants"].append({"category": "literary", "wpm": 180})
+    assert state.script_status(own) == "session" and state.archive_earlier_drafts() == []
+    state.job["idea"] = "a flood"
+    assert state.script_status(own) == "earlier"
+    assert len(state.archive_earlier_drafts()) == 1 and not own.exists()
+
+
+def test_a_recordings_own_earlier_script_is_kept_when_opened_and_counts_as_to_write(
+        state, monkeypatch):  # fmt: skip
+    import steno_dictation.service.preflight as pf
+
+    state.job["drafts"], state.job["variants"] = [], [{"category": "qa", "wpm": 200}]
+    ((_, own),) = state.planned_scripts()
+    own.parent.mkdir(parents=True)
+    own.write_text("Q. Hi?\nA. Hi.\n", encoding="utf-8")
+    (own.parent / layout.MADE_FROM).write_text("idea: something else\n", encoding="utf-8")
+    os.utime(own, (1, 1))
+    asked = []
+    monkeypatch.setattr(pf, "check", lambda *a, **k: asked.append(k["will_write"]))
+    state.preflight(False)
+    state.open_script(own)
+    state.preflight(False)
+    assert asked == [True, False] and state.archive_earlier_drafts() == [] and own.exists()
+
+
+@pytest.mark.parametrize("yaml_text, key, value, left_out", [
+    ("idea: 5", "idea", "5", []),
+    ("guidance: [a]", "guidance", None, ["guidance"]),
+    ("llm: ollama", "llm", None, ["llm"]),
+    ("briefs: abc", "briefs", None, ["briefs"]),
+    ("briefs: {qa: 5, literary: calm}", "briefs", {"literary": "calm"}, ["briefs: qa"]),
+    ("drafts: [qa, null]", "drafts", [], ["drafts, number 1", "drafts, number 2"]),
+    ("variants: [qa, {wpm: 200}]", "variants", [{"wpm": 200}], ["variants, number 1"]),
+    ("variants: 3", "variants", None, ["variants"]),
+    ("include: [5, fire]", "include", ["5", "fire"], []),
+    ("include: [{term: fire, min: lots}]", "include", [{"term": "fire"}],
+     ["include, number 1: min"]),
+    ("sources: [5, a fire]", "sources", ["a fire"], ["sources, number 1"]),
+    ("drafts: [{name: qa, temperatures: 0.5, count: many}]", "drafts", [{"name": "qa"}],
+     ["drafts, number 1: temperatures", "drafts, number 1: count"]),
+    ("variants: [{wpm: 9000}]", "variants", [{"wpm": 9000}], []),  # the job's check names it
+])  # fmt: skip
+def test_a_job_file_with_the_wrong_kind_of_value_opens_without_it(
+        state, tmp_path, yaml_text, key, value, left_out):  # fmt: skip
+    path = tmp_path / "edited.yaml"
+    path.write_text(f"name: edited\n{yaml_text}\n", encoding="utf-8")
+    state.open(path)
+    assert state.get(key) == value and state.left_out == left_out and not state.dirty
+
+
+def test_opening_a_damaged_job_file_fills_every_page(qtbot, tmp_path, qapp):
+    import sys
+
+    from gui_helpers import make_window
+
+    win = make_window(qtbot, tmp_path)
+    path = tmp_path / "edited.yaml"
+    path.write_text("name: edited\nidea: 5\nllm: ollama\nbriefs: abc\ndrafts: [qa, null]\n"
+                    "variants: [qa]\ninclude: [5, {term: fire, min: lots}]\nsources: [5]\n",
+                    encoding="utf-8")  # fmt: skip
+    with qtbot.captureExceptions() as raised:
+        win.state.open(path)
+        qapp.processEvents()
+    assert raised == [], sys.stderr
+    assert win.state.get("idea") == "5"
+
+
+def test_nothing_is_saved_while_the_jobs_folder_moves(state):
+    state.hold_saves(True)
+    assert state.locked
+    for act in (state.save, state.check_can_save, lambda: state.start_run(False)):
+        with pytest.raises(OSError, match="being moved"):
+            act()
+    state.hold_saves(False)  # it failed or was cancelled
+    state.check_can_save()
+    assert not state.locked and state.save().exists()
 
 
 def test_opening_a_job_file_makes_it_this_jobs_file(state, tmp_path):

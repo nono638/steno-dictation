@@ -1218,3 +1218,29 @@ def test_speaker_labels_in_upper_and_lower_case():
     # a capital left out is a capital error where capitals count, never a speaker error
     assert kinds(key, "mr. harris: Objection.\nBY MR. HARRIS:\nQ. Where?") == ["capital"]
     assert errors(key, "mr. harris: Objection.\nBY MR. HARRIS:\nQ. Where?", WORDS) == 0
+
+
+@pytest.mark.parametrize("rules", [Rules(), WORDS])
+@pytest.mark.parametrize(
+    ("key", "attempt", "n"),
+    [
+        ("We left at seven a.m. today.", "We left at 7:00 a.m. today.", 0),
+        ("We left at 7 p.m. today.", "We left at 7:00 p.m. today.", 0),
+        ("We left at 12:00 p.m. today.", "We left at twelve p.m. today.", 0),
+        ("We left at seven a.m. today.", "We left at 8:00 a.m. today.", 1),
+        ("We left at seven a.m. today.", "We left at 7:30 a.m. today.", 1),
+        ("He had seven dogs.", "He had 7:00 dogs.", 1),  # not a time
+    ],
+)
+def test_a_whole_hour_with_am_or_pm_is_written_either_way(key, attempt, n, rules):
+    assert errors(key, attempt, rules) == n
+
+
+@pytest.mark.parametrize("damaged", ["null", "[]", '"text"', '{"recording": 5}'])
+def test_a_damaged_saved_grade_is_skipped(tmp_path, damaged):
+    from steno_dictation.grading import history
+
+    folder = tmp_path / "2026-12-01 090000 broken"
+    folder.mkdir()
+    (folder / history.GRADE_FILE).write_text(damaged, encoding="utf-8")
+    assert history.attempts(tmp_path) == []

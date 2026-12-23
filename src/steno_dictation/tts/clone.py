@@ -49,10 +49,17 @@ QWEN_MIN_FREE_GB = 4.8  # less than this, even one line runs out of memory
 
 
 def qwen_batch(free_gb: float | None) -> int:
-    """Lines at a time that fit; ``None`` (no reading, or no NVIDIA card) doesn't limit it."""
+    """Lines at a time that fit; ``None`` (no reading) doesn't limit it."""
     if free_gb is None:
         return QWEN_BATCH_BY_FREE_GB[0][1]
     return next(size for need, size in QWEN_BATCH_BY_FREE_GB if free_gb >= need)
+
+
+def qwen_batch_on_processor(free_ram_gb: float) -> int:
+    """The same without an NVIDIA card, from the computer's free memory. On the processor the
+    model runs in 32-bit numbers, twice the size of the card's 16-bit ones, so each row needs
+    twice as much (worked out, not measured; the worker halves if it's still too many)."""
+    return qwen_batch(free_ram_gb / 2)
 
 
 COURT_CAST = {"Q": "prosecutor", "A": "witness", "THE COURT": "judge"}
@@ -132,16 +139,21 @@ class Qwen3TTSProvider(CloneProvider):
             from steno_dictation.service.system import free_vram_gb
 
             free = free_vram_gb()
-            self._fits = qwen_batch(free)
-            log.info("%s: %s, so up to %d line(s) at a time", self.engine,
-                     "no reading of free graphics memory" if free is None
-                     else f"{free:.1f} GB of graphics memory free", self._fits)  # fmt: skip
+            if free is None:  # no NVIDIA card (or no reading of it): the processor
+                import psutil
+
+                free, kind = psutil.virtual_memory().available / 1024**3, "computer"
+                self._fits = qwen_batch_on_processor(free)
+            else:
+                kind, self._fits = "graphics", qwen_batch(free)
+            log.info("%s: %.1f GB of %s memory free, so up to %d line(s) at a time",
+                     self.engine, free, kind, self._fits)  # fmt: skip
         sent = min(self.batch, self._fits)
         reply = call_retrying(self._worker, "synth", self.restarts, items=items,
                               seed=self.seed, batch=sent)  # fmt: skip
         used = reply.get("batch", sent) if reply else sent
         if used < sent:
-            log.warning("%s: ran out of graphics memory; retried at %d line(s) at a time",
+            log.warning("%s: ran out of memory; retried at %d line(s) at a time",
                         self.engine, used)  # fmt: skip
 
     def unload(self) -> None:

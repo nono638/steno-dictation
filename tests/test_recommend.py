@@ -1,6 +1,9 @@
 """Engine and script-writer recommendations from the hardware probe (faked: no GPU or Ollama
 needed)."""
 
+import re
+from pathlib import Path
+
 import pytest
 
 import steno_dictation.service.recommend as rec
@@ -61,7 +64,7 @@ def test_without_a_gpu_or_kokoro_qwen3tts_is_still_the_one(monkeypatch):
     installed(monkeypatch, "qwen3tts")  # a release: no Kokoro (GPL espeak-ng)
     choices = by_id(rec.engine_choices(hw(0)))
     assert choices["qwen3tts"].recommended
-    assert choices["qwen3tts"].note.startswith("the one to use. Needs an NVIDIA graphics card")
+    assert choices["qwen3tts"].note.startswith("the one to use. Very slow without an NVIDIA")
     assert choices["kokoro"].note == "not included in this version"
     assert choices["chatterbox"].note == "not included in this version"
 
@@ -108,6 +111,24 @@ def test_the_suggested_gemma_tier_fits_the_gpu(vram, model):
     # the table tested on RunPod 2026-11-21 (docs/installer-plan.md); vram as NVML counts it
     name, size, _ = rec.suggested_ollama_model(hw(vram))
     assert name == model and name != "gemma4:31b"  # the dense model is never auto-suggested
+
+
+@pytest.mark.parametrize("page", ["docs/install.md", "src/steno_dictation/gui/help/ollama.md"])
+def test_the_writer_tables_people_read_match_what_the_app_picks(page):
+    """People type a name from these into ``ollama pull``: a table left behind sent owners of
+    16 GB cards to a much weaker writer (2026-12-23)."""
+    text = (Path(__file__).resolve().parents[1] / page).read_text(encoding="utf-8")
+    sizes = {name: gb for name, gb, _ in rec.GEMMA_TIERS}
+    rows = re.findall(r"^\| ([^|]+) \| (gemma4:[^ |]+) \| about (\d+) GB", text, re.M)
+    assert {name for _, name, _ in rows} >= set(sizes) - {"gemma4:31b"}
+    for memory, name, gb in rows:
+        assert int(gb) == round(sizes[name]), name
+        for vram in re.findall(r"\d+(?= GB| to)", memory):
+            if name == "gemma4:31b":  # never suggested, but it must fit
+                assert rec.writer_fits(name, sizes[name], int(vram) - 0.01)
+            else:
+                assert rec.suggested_ollama_model(hw(int(vram) - 0.01))[0] == name, memory
+    assert "7 to 18 GB" not in text and "4 to 18 GB" in text
 
 
 def model(name, gb, params="26B", quant="Q4_K_M"):

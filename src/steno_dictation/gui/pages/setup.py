@@ -112,10 +112,10 @@ Work down the list:
 
 - **Graphics card**: your card, its driver, and its memory. With less memory, recordings
   take longer to make, but they still play at the speed you choose. Keep the driver up to date.
-- **Disk space**: the downloads below need room, about 30 GB in all.
+- **Disk space**: the downloads below need room, about 40 GB in all (80 GB with pictures).
 - **Ollama** is a free program that runs the script writer on this computer. Install it
   from ollama.com, then press **Check again**.
-- **The script writer** is the AI that writes your scripts (Gemma 4, a 7 to 20 GB download,
+- **The script writer** is the AI that writes your scripts (Gemma 4, a 4 to 18 GB download,
   depending on your graphics card). Or use Claude or ChatGPT instead (Settings → Cloud
   writers; needs an API key, and your topic is sent to that company).
 - **The voice engine** is the program that reads scripts aloud (Qwen3-TTS, about 5 GB). Its
@@ -139,7 +139,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
                  "recordings just take longer to make."),
                 ("disk", "Disk space", "",
                  "Free room on the drive where recordings are saved. The downloads on this page "
-                 "need about 30 GB (about 70 GB with pictures)."),
+                 "need about 40 GB (about 80 GB with pictures)."),
                 ("ollama", "Ollama (runs the script writer)", "ollama",
                  "A free program from ollama.com. The script writer runs inside it, on this "
                  "computer, so your topics stay private. Not needed if you use a cloud writer."),
@@ -262,8 +262,9 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         else:
             r["gpu"].set(
                 None,
-                "No NVIDIA graphics card found, so this computer can't make recordings. "
-                "Grading, Track progress, and writing scripts with Claude or ChatGPT still work. "
+                "No NVIDIA graphics card found, so recordings are made on the processor: that can "
+                "take hours, and may still fail. Grading, Track progress, and writing scripts "
+                "with Claude or ChatGPT work as usual. "
                 "If it has an NVIDIA card, install its driver. Or rent one from RunPod: see "
                 "Rent a GPU.",
                 "Rent a GPU…",
