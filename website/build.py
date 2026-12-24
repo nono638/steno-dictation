@@ -354,7 +354,8 @@ def download(cfg: Config) -> str:
     size = f", {cfg.size_mb} MB" if cfg.size_mb else ""
     return (
         f'<div class="download"><a class="button" href="{cfg.installer}">Download for '
-        f"Windows</a><p>Version {cfg.version}{size}. Free, with no account.</p></div>"
+        f"Windows</a><p>Version {cfg.version}{size}. Free and "
+        f'<a href="{cfg.github}">open source</a>, with no account.</p></div>'
     )
 
 
