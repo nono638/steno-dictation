@@ -1,18 +1,17 @@
-/* The green is the eye-ease tint of steno pads; the sheet is a transcript page; blue, red, and
+/* The green is the eye-ease tint of steno pads; blue, red, and
    green are the app's own (gui/theme.py). System fonts only: nothing is loaded from elsewhere. */
 :root {
-  --page: #ffffff; --pad: #dcebdc; --sheet: #ffffff; --ink: #17211c; --ink2: #4b5750;
-  --line: #cfd9d1; --rule: #d8685f; --blue: #2459cc; --button: #2459cc; --on-button: #ffffff;
-  --mark: #ffe36b; --mark-ink: #17211c; --quiet: #f1f6f1; --code: #edf2ee;
+  --page: #ffffff; --pad: #dcebdc; --ink: #17211c; --ink2: #4b5750;
+  --line: #cfd9d1; --blue: #2459cc; --button: #2459cc; --on-button: #ffffff;
+  --quiet: #f1f6f1; --code: #edf2ee;
   --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   --display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  --type: "Courier Prime", "Courier New", Courier, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #131a16; --pad: #1c2b22; --sheet: #16201a; --ink: #e6ece7; --ink2: #a9b6ad;
-    --line: #33423a; --rule: #a8544d; --blue: #8fb1ff; --button: #8fb1ff; --on-button: #0f1a33;
-    --mark: #e9c93f; --mark-ink: #17211c; --quiet: #1a241e; --code: #202c25;
+    --page: #131a16; --pad: #1c2b22; --ink: #e6ece7; --ink2: #a9b6ad;
+    --line: #33423a; --blue: #8fb1ff; --button: #8fb1ff; --on-button: #0f1a33;
+    --quiet: #1a241e; --code: #202c25;
   }
 }
 * { box-sizing: border-box; }
@@ -47,8 +46,8 @@ footer p { max-width: 44rem; margin: .5rem 0; }
 .home section { padding: 0 max(1.25rem, calc((100% - 74rem) / 2)); margin-top: 5rem; }
 .home h2 { font-size: 1.75rem; margin: 0 0 1rem; letter-spacing: -.01em; }
 .home section.hero { margin-top: 0; padding-top: 2.5rem; padding-bottom: 4rem;
-  background: var(--pad); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 34rem);
-  gap: 2.5rem 4rem; align-items: start; }
+  background: var(--pad); display: grid; grid-template-columns: minmax(0, 27rem) minmax(0, 1fr);
+  gap: 2.5rem 3.5rem; align-items: start; }
 .hero h1 { font-size: clamp(2.1rem, 1.3rem + 3vw, 3.4rem); line-height: 1.08; margin: 0 0 1.25rem;
   letter-spacing: -.025em; font-weight: 700; }
 .lede { font-size: 1.1875rem; margin: 0 0 1.75rem; max-width: 34rem; }
@@ -62,34 +61,9 @@ footer p { max-width: 44rem; margin: .5rem 0; }
   text-decoration: none; }
 .button:hover { text-decoration: underline; }
 
-.sheet { position: relative; overflow: hidden; background: var(--sheet); border: 1px solid var(--line);
-  --row: 1.75rem; }
-.testimony { font: 1.0625rem/var(--row) var(--type); margin-left: 3.25rem; padding: var(--row) 1.25rem
-  var(--row) 1.1rem; border-left: 4px double var(--rule); }
-.testimony p { margin: 0; padding-left: 2.2em; text-indent: -2.2em; }
-.testimony b { display: inline-block; width: calc(2.2em - 1ch); text-indent: 0; }
-.testimony .done { background: var(--mark); color: var(--mark-ink);
-  box-shadow: .33em 0 var(--mark), -.33em 0 var(--mark); position: relative; }
-.testimony .now { text-decoration: underline; text-decoration-thickness: 3px; }
-.numbers { position: absolute; inset: var(--row) auto 0 0; width: 2.6rem; margin: 0; padding: 0;
-  list-style: none; text-align: right; font: .9375rem/var(--row) var(--type); color: var(--ink2); }
-.pace { position: relative; border-top: 1px solid var(--line); background: var(--quiet);
-  padding: 1rem 1.25rem; display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1.25rem; }
-.pace[hidden] { display: none; }
-.pace fieldset { border: 0; margin: 0; padding: 0; display: flex; }
-.pace legend { font-size: .875rem; padding: 0 0 .35rem; }
-.pace label { position: relative; margin-left: -1px; }
-.pace input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0;
-  cursor: pointer; }
-.pace label span { display: block; padding: .45rem .8rem; border: 1px solid var(--ink2);
-  font-variant-numeric: tabular-nums; }
-.pace input:checked + span { background: var(--ink); color: var(--page); }
-.pace input:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
-.pace button { font: inherit; font-weight: 600; padding: .45rem 1rem; background: none;
-  color: var(--ink); border: 1px solid var(--ink2); border-radius: 6px; cursor: pointer;
-  min-width: 9.5rem; }
-.pace button:hover { background: var(--mark); color: var(--mark-ink); }
-.pace output { flex-basis: 100%; font-size: .9375rem; color: var(--ink2); min-height: 1.6em; }
+.app { margin: 0; }
+.app picture img { width: 100%; border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 1rem 2.5rem rgb(0 0 0 / .22); }
 
 .steps ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
 .steps li { display: grid; grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); gap: 1.5rem 4rem;
@@ -157,10 +131,8 @@ th, td { text-align: left; vertical-align: top; padding: .55rem 1rem .55rem 0; m
   .home section { margin-top: 3.5rem; }
   .steps picture img, .ways picture img { width: 100%; height: 20rem; object-fit: cover; object-position: 0 0; }
   .who, .needed dl div { grid-template-columns: minmax(0, 1fr); }
-  .testimony { margin-left: 2.4rem; padding-right: .75rem; padding-left: .7rem; font-size: 1rem; }
-  .numbers { width: 1.9rem; font-size: .8125rem; }
 }
 @media print {
-  .top nav, .menu, .toc, .pace, .skip { display: none; }
+  .top nav, .menu, .toc, .skip { display: none; }
   .docs { display: block; }
 }

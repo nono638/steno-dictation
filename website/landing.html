@@ -10,17 +10,9 @@ transcript against the answer key.</p>
 {{if runpod}}If you don’t have one, you may be able to rent one. {{end}}See the
 <a href="#ways">ways to make recordings</a>.</p>
 </div>
-<div class="sheet">
-<ol class="numbers" aria-hidden="true">{{numbers}}</ol>
-<div class="testimony" id="testimony">
-{{transcript}}
-</div>
-<form class="pace" id="pace" hidden>
-<fieldset><legend>Words a minute</legend>{{speeds}}</fieldset>
-<button type="button" id="run">Show the pace</button>
-<output id="said">The words light up at the speed you pick, counting 1.4 syllables as a word.</output>
-</form>
-</div>
+<figure class="app">
+{{shot app "The app’s window: the steps from picking a topic to tracking progress down the side, and a finished script beside them"}}
+</figure>
 </section>
 
 <section class="steps" aria-labelledby="how">
@@ -49,9 +41,10 @@ want one, and the answer key.</p></div>
 <li>
 <div><h3>Write it, then grade it</h3>
 <p>Open the transcript from your CAT software, or paste it. Every wrong, dropped, added, or
-misplaced word is marked, following the grading guides states use for certification exams.
-95% passes, unless you change it.</p></div>
-{{shot grade "A graded transcript: 97.9 percent, passed, with each error underlined in red and the right word in green"}}
+misplaced word is marked. You get three grades at once: as strict as a certification exam, most
+lenient, and one in between. Tick or untick a rule, and the score changes as you watch. Spacing and
+indentation never count.</p></div>
+{{shot grade "A graded transcript with three grades, 97.9, 98.3, and 98.7 percent, the rules as checkboxes, and each error marked in red with the right word in green"}}
 </li>
 <li>
 <div><h3>See whether it’s working</h3>

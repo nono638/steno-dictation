@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from steno_dictation.gui.inputs import ComboBox, DoubleSpinBox, SpinBox
+
 
 def rich_tip(text: str) -> str:
     """Hover text as rich text, so Qt wraps long explanations instead of one wide line."""
@@ -44,7 +46,7 @@ def number(value, default, kind=float):
         return default
 
 
-class CleanDoubleSpinBox(QDoubleSpinBox):
+class CleanDoubleSpinBox(DoubleSpinBox):
     """Shows 225 and 5.5, not 225.00 and 5.50."""
 
     def textFromValue(self, value: float) -> str:  # noqa: N802 (Qt naming)
@@ -84,7 +86,7 @@ class FieldEditor(QObject):
         choices = choices if choices is not None else self.meta.get("choices")
         tip = self.meta.get("help", "")
         if choices is not None:
-            w = QComboBox(editable=bool(self.meta.get("editable_choices")))
+            w = ComboBox(editable=bool(self.meta.get("editable_choices")))
             if self.optional:
                 w.addItem(none_label, None)
             for c in choices:
@@ -94,7 +96,7 @@ class FieldEditor(QObject):
             w = QCheckBox()
             w.toggled.connect(lambda _: self.changed.emit(self.value()))
         elif self.tp in (int, float) and "lo" in self.meta:
-            w = QSpinBox() if self.tp is int else CleanDoubleSpinBox(decimals=2)
+            w = SpinBox() if self.tp is int else CleanDoubleSpinBox(decimals=2)
             lo, hi = self.meta["lo"], self.meta["hi"]
             step = 1 if self.tp is int else (5 if hi - lo >= 100 else 0.5 if hi - lo >= 20
                                              else 0.1)  # fmt: skip

@@ -42,6 +42,9 @@ def isolated(tmp_path, monkeypatch):
     import steno_dictation.service.preflight as pf
 
     monkeypatch.setattr(pf, "check", lambda *a, **k: pf.Preflight())  # runs here are fake
+    from steno_dictation.service import updates
+
+    monkeypatch.setattr(updates, "check", lambda: updates.Update("1.0", "1.0", ""))  # no GitHub
     # Modal dialogs would block an offscreen test forever: answer Discard (or Yes).
     from PySide6.QtWidgets import QMessageBox
 

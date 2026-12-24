@@ -150,15 +150,14 @@ def test_a_long_log_keeps_its_end_and_an_unreadable_one_is_skipped(tmp_path, mon
 
 @pytest.mark.parametrize("installed, says", [(False, "(source checkout)"), (True, "(installed)")])
 def test_the_report_says_which_kind_of_copy_it_came_from(monkeypatch, installed, says):
-    import importlib.metadata
     import platform
 
+    import steno_dictation
     import steno_dictation.service.report as report
 
     monkeypatch.setattr(report, "INSTALLED", installed)
     first, _, rest = report.computer().partition("\n")
-    version = importlib.metadata.version("steno-dictation")
-    assert first == f"Steno Dictation Generator {version} {says}"
+    assert first == f"Steno Dictation Generator {steno_dictation.__version__} {says}"
     assert f"Python: {platform.python_version()}\n" in rest
 
 
@@ -178,16 +177,13 @@ def test_the_report_says_why_no_graphics_card_was_found(monkeypatch):
     assert "No graphics card found: no NVIDIA GPU found" in text and "Graphics card 0" not in text
 
 
-def test_a_report_is_still_made_when_the_hardware_and_version_cant_be_read(monkeypatch):
-    import importlib.metadata
-
+def test_a_report_is_still_made_when_the_hardware_cant_be_read(monkeypatch):
     import steno_dictation.service.report as report
 
     _fake_hardware(monkeypatch, fail=RuntimeError("NVML exploded"))
-    monkeypatch.setattr(importlib.metadata, "version", lambda name: 1 / 0)
     text = report.computer()
     assert "couldn't describe the hardware: RuntimeError: NVML exploded" in text
-    assert text.startswith("Steno Dictation Generator ? (")
+    assert text.startswith("Steno Dictation Generator ")
 
 
 def test_settings_only_keeps_numbers_and_choices_and_hides_the_persons_words():

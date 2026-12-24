@@ -9,6 +9,7 @@ The chart is one series (accuracy, the accent color, 2 px line with 8 px points)
 reference line for the pass mark, with a legend because there are two lines; hover a point for
 its details; the table below is the same data as text."""
 
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCharts import (
@@ -24,7 +25,6 @@ from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QFont, QPa
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
     QHeaderView,
@@ -33,29 +33,43 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QToolTip,
+    QWidget,
 )
 
-from steno_dictation.grading import KINDS, history
+from steno_dictation.grading import KINDS, PRESET_NAMES, PRESETS, history
 from steno_dictation.grading.grade import percent
+from steno_dictation.gui.background import run_in_background
 from steno_dictation.gui.forms import rich_tip
 from steno_dictation.gui.grading_widgets import EditResult, ManageTags
+from steno_dictation.gui.inputs import ComboBox
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.pages.base import Page, register
 from steno_dictation.gui.problems import show_problem
-from steno_dictation.gui.theme import THEME
-from steno_dictation.gui.widgets import Banner, Card, FolderLink, button, hbox, label, tool_button
+from steno_dictation.gui.theme import SPACE, THEME
+from steno_dictation.gui.widgets import (
+    Banner,
+    Card,
+    FlowLayout,
+    FolderLink,
+    button,
+    hbox,
+    label,
+    tool_button,
+)
 from steno_dictation.layout import practice_dir
 
 ALL = ""
 UNTAGGED = "\x00untagged"
-COLUMNS = ("When", "Accuracy", "Result", "Tags", "Feeling", "Recording", "Speed", "Type",
-           "Errors", "Note")  # fmt: skip
-RESULT, RECORDING, NOTE = 2, 5, 9
+COLUMNS = ("When", "Accuracy", "Result", "Graded as", "Tags", "Feeling", "Recording", "Speed",
+           "Type", "Errors", "Note")  # fmt: skip
+RESULT, RECORDING, NOTE = 2, 6, 10
 COLUMN_TIPS = (
     "When you saved the grade.",
     "The words dictated minus your errors, as a percentage of the words dictated.",
     "Pass: at or above the pass mark it was graded with (95% unless you changed it). Not yet: "
     "below it. Discarded: kept, but left out of the chart and the numbers.",
+    "The grade you picked when you saved it. Score, above the chart, can show every result "
+    "graded one way.",
     "Your own labels, e.g. Serious or Not serious. Change them with Tag or Edit.",
     "How you said you felt, from 1 (rough) to 10 (great), if you answered. Settings turns "
     "the question on.",
@@ -67,9 +81,10 @@ COLUMN_TIPS = (
 )
 
 
-def summary(rows: list[history.Attempt]) -> str:
+def summary(rows: list[history.Attempt], mixed: bool = True) -> str:
     """ "8 attempts · best 97.2% · last 3 average 95.8% (first 3: 92.1%) · most common: dropped
-    words" """
+    words". ``mixed``: say so if the results were graded different ways (they're shown as
+    saved)."""
     if not rows:
         return ""
     acc = [a.accuracy for a in rows]
@@ -78,6 +93,11 @@ def summary(rows: list[history.Attempt]) -> str:
     if n:
         first, last = sum(acc[:n]) / n, sum(acc[-n:]) / n
         bits.append(f"last {n} average {last:.1f}% (first {n}: {first:.1f}%)")
+    ways = {a.preset for a in rows}
+    if mixed and len(ways) > 1:
+        bits.append("graded different ways (" + ", ".join(
+            name for w, name in PRESET_NAMES.items() if w in ways)
+            + "): pick one under Score to compare like with like")  # fmt: skip
     kinds: dict[str, int] = {}
     for a in rows:
         for k, v in a.by_kind.items():
@@ -100,6 +120,10 @@ class ProgressPage(Page):
 **Speed**, **Type**, and **Tag** narrow the chart to one type of practice, e.g. *200 WPM* Q&A
 tagged *Serious*, so you compare like with like. The dashed line is the pass mark.
 
+**Score** picks the grade shown: *As saved*, or every result graded the same way
+(*Certification exam*, *Balanced*, or *Most lenient*), so a strict grade and a lenient one never
+look like a change in your writing.
+
 **Tags** are yours: *Serious* (you really tried) and *Not serious* (a quick check) to start;
 **Manage tags** adds, renames, and deletes them. Select results and press **Tag** to tag
 several at once.
@@ -119,15 +143,25 @@ on this computer, in the *practice* folder (link above)."""
         self._all: list[history.Attempt] = []
         self._rows: list[history.Attempt] = []  # the table's rows, oldest first
         self._chart_rows: list[history.Attempt] = []  # the same without discarded ones
-        self.speed = QComboBox()
-        self.kind = QComboBox()
-        self.tag = QComboBox()
+        self.speed = ComboBox()
+        self.kind = ComboBox()
+        self.tag = ComboBox()
         for box in (self.speed, self.kind, self.tag):
             box.currentIndexChanged.connect(self._filter)
         for box, what in ((self.speed, "one speed"), (self.kind, "one type of dictation"),
                           (self.tag, "one of your tags")):  # fmt: skip
             box.setToolTip(rich_tip(f"Show only results for {what}, in the chart and in the "
                                     "table, so you compare like with like."))  # fmt: skip
+        self.score_as = ComboBox()
+        self.score_as.addItem("As saved", ALL)
+        for key in PRESETS:
+            self.score_as.addItem(PRESET_NAMES[key], key)
+        self.score_as.setToolTip(rich_tip(
+            "Which grade the chart, the averages, and the table show. As saved: the one you "
+            "picked for each result. Or see every result graded the same way."))  # fmt: skip
+        self.score_as.currentIndexChanged.connect(self._filter)
+        self._scores: dict[Path, dict] = {}  # results saved before the three grades were kept
+        self._working = False
         self.show_discarded = QCheckBox("Show discarded")
         self.show_discarded.setToolTip(rich_tip(
             "Also list the results you discarded (in gray). They stay out of the chart and "
@@ -146,9 +180,13 @@ on this computer, in the *practice* folder (link above)."""
         chart_card = Card("Accuracy over time", action=refresh)
         self.where = FolderLink("Saved in")
         chart_card.body.addWidget(self.where)
-        chart_card.body.addLayout(hbox(label("Speed:", wrap=False), self.speed,
-                                       label("Type:", wrap=False), self.kind,
-                                       label("Tag:", wrap=False), self.tag, None))  # fmt: skip
+        pickers = []
+        for name, box in (("Score:", self.score_as), ("Speed:", self.speed),
+                          ("Type:", self.kind), ("Tag:", self.tag)):  # fmt: skip
+            pair = QWidget()
+            pair.setLayout(hbox(label(name, wrap=False), box))
+            pickers.append(pair)
+        chart_card.body.addWidget(_flow(*pickers))
         chart_card.body.addWidget(self.empty)
         self.stats.setToolTip(rich_tip(
             "For the results shown: how many, your best, and the average of your latest few "
@@ -208,15 +246,15 @@ on this computer, in the *practice* folder (link above)."""
                           "Opens Help: what counts as an error and what the pass mark "
                           "means.")  # fmt: skip
         manage.clicked.connect(self._manage_tags)
-        export = button("Export…", "ghost", "ph.export", "Save these results as a spreadsheet "
-                        "(CSV) to open in Excel or send to a teacher. Scores, tags, and notes; not "
-                        "your transcripts.")  # fmt: skip
-        export.clicked.connect(self._export)
+        self.export_btn = button("Export…", "ghost", "ph.export", "Save these results as a "
+                        "spreadsheet (CSV) to open in Excel or send to a teacher. Every way of "
+                        "grading each one, tags, and notes; not your transcripts.")  # fmt: skip
+        self.export_btn.clicked.connect(self._export)
         attempts = Card("Results")
-        attempts.body.addLayout(hbox(self.show_discarded, None, learn, manage, export))
+        attempts.body.addWidget(_flow(self.show_discarded, learn, manage, self.export_btn))
         attempts.body.addWidget(self.table)
-        attempts.body.addLayout(hbox(self.edit_btn, self.tag_btn, self.discard_btn,
-                                     self.delete_btn, None, self.open_btn))  # fmt: skip
+        attempts.body.addWidget(_flow(self.edit_btn, self.tag_btn, self.discard_btn,
+                                      self.delete_btn, self.open_btn))  # fmt: skip
         self.content.addWidget(chart_card)
         self.content.addWidget(attempts)
         THEME.changed.connect(self._draw)
@@ -253,7 +291,8 @@ on this computer, in the *practice* folder (link above)."""
                 and (not tag or (not a.tags if tag == UNTAGGED else tag in a.tags)))  # fmt: skip
 
     def _filter(self, *_) -> None:
-        found = [a for a in self._all if self._matches(a)]
+        self._work_out_scores()
+        found = [self._scored(a) for a in self._all if self._matches(a)]
         self._chart_rows = [a for a in found if not a.discarded]
         self._rows = found if self.show_discarded.isChecked() else self._chart_rows
         hidden = len(found) - len(self._chart_rows)
@@ -266,13 +305,45 @@ on this computer, in the *practice* folder (link above)."""
         else:
             note = ""
         self.empty.set_text(note)
-        stats = summary(self._chart_rows)
+        stats = summary(self._chart_rows, mixed=not self.score_as.currentData())
+        lost = sum(not self._scores_for(a) for a in self._chart_rows)
+        if self.score_as.currentData() and lost:
+            stats += f" · {lost} can't be graded again, shown as saved"
+        if self._working:
+            stats = "Working out this grade for older results…"
         if hidden:
             stats += f"{' · ' if stats else ''}{hidden} discarded, not counted"
         self.stats.setText(stats)
         self.chart_view.setVisible(bool(self._chart_rows))
         self._fill_table()
         self._draw()
+
+    def _scored(self, a: history.Attempt) -> history.Attempt:
+        """``a`` with the grade picked under Score (its saved one if that can't be known)."""
+        key = self.score_as.currentData()
+        scores = self._scores_for(a).get(key) if key else None
+        # the kinds of errors were counted with the saved rules, so they don't go with it
+        return replace(a, errors=scores["errors"], accuracy=scores["accuracy"],
+                       passed=scores["passed"], by_kind={}) if scores else a  # fmt: skip
+
+    def _scores_for(self, a: history.Attempt) -> dict:
+        return a.scores or self._scores.get(a.folder, {})
+
+    def _work_out_scores(self) -> None:
+        """Results saved before 2026-12-24 have only one grade: grade them the other ways, off
+        the GUI thread (a tenth of a second each)."""
+        old = [a for a in self._all if not a.scores and a.folder not in self._scores]
+        if not self.score_as.currentData() or not old or self._working:
+            return
+        self._working = True
+        run_in_background(lambda: {a.folder: history.scores_of(a) for a in old},
+                          self._scores_ready)  # fmt: skip
+
+    def _scores_ready(self, scores, error) -> None:
+        self._working = False
+        # (after an error: shown as saved, and not tried again until the app starts again)
+        self._scores.update(scores or {a.folder: {} for a in self._all if not a.scores})
+        self._filter()
 
     def _fill_table(self) -> None:
         rows = list(reversed(self._rows))  # newest first
@@ -281,6 +352,7 @@ on this computer, in the *practice* folder (link above)."""
         for r, a in enumerate(rows):
             result = "Discarded" if a.discarded else "Pass" if a.passed else "Not yet"
             cells = (f"{a.when:%b %d, %Y %I:%M %p}", f"{percent(a.accuracy)}%", result,
+                     PRESET_NAMES.get(a.preset, a.preset),
                      ", ".join(a.tags), str(a.feeling or ""), a.recording.title,
                      a.recording.speed or "—", a.recording.kind or "—", str(a.errors),
                      a.note.replace("\n", " "))  # fmt: skip
@@ -328,7 +400,9 @@ on this computer, in the *practice* folder (link above)."""
             points.append(pt)
         pass_mark = rows[-1].pass_percent
         mark = QLineSeries()
-        mark.setName(f"Pass mark ({pass_mark:g}%)")
+        same = all(a.pass_percent == pass_mark for a in rows)
+        mark.setName(f"Pass mark ({pass_mark:g}%)" if same else
+                     f"Latest pass mark ({pass_mark:g}%)")  # fmt: skip
         pen = QPen(QColor(p.muted), 1.5)
         pen.setStyle(Qt.PenStyle.DashLine)
         mark.setPen(pen)
@@ -399,7 +473,8 @@ on this computer, in the *practice* folder (link above)."""
         picked = self.selected()
         if len(picked) != 1:
             return
-        if EditResult(picked[0], self).exec() == QDialog.DialogCode.Accepted:
+        saved = next(a for a in self._all if a.folder == picked[0].folder)  # with its own score
+        if EditResult(saved, self).exec() == QDialog.DialogCode.Accepted:
             self.refresh()
 
     def _fill_tag_menu(self) -> None:
@@ -459,12 +534,16 @@ on this computer, in the *practice* folder (link above)."""
             "chart, use Discard instead.)")  # fmt: skip
         if answer != QMessageBox.StandardButton.Yes:
             return
+        failed = None
         for a in picked:
             try:
                 history.delete(a.folder)
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as e:
+                if a.folder.exists():  # (already gone is what was asked for)
+                    failed = e
         self.refresh()
+        if failed is not None:
+            show_problem(self, "Couldn't delete every result", failed)
 
     def _refresh_keeping_selection(self) -> None:
         keep = {a.folder for a in self.selected()}
@@ -493,20 +572,43 @@ on this computer, in the *practice* folder (link above)."""
                                               str(Path.home() / "Steno results.csv"),
                                               "Spreadsheet (*.csv)")  # fmt: skip
         if path:
-            try:
-                self.export_to(Path(path))
-            except OSError as e:  # e.g. the file is open in Excel
-                show_problem(self, "Couldn't export the results", e)
+            self.export_to(Path(path))
 
     def export_to(self, path: Path) -> None:
-        """The table's results (with the filters, discarded ones only if shown) as CSV."""
-        history.export_csv(self._rows, path)
+        """The table's results (with the filters, discarded ones only if shown) as CSV, off the
+        GUI thread: older results are graded every way first."""
+        folders = {a.folder for a in self._rows}
+        rows = [a for a in self._all if a.folder in folders]  # as saved, whatever's shown
+        self.export_btn.setEnabled(False)
+        self.export_btn.setText("Exporting…")
+        run_in_background(lambda: history.export_csv(rows, path), self._exported)
+
+    def _exported(self, _result, error) -> None:
+        self.export_btn.setEnabled(True)
+        self.export_btn.setText("Export…")
+        if error is not None:  # e.g. the file is open in Excel
+            show_problem(self, "Couldn't export the results", error)
+
+    def save_settings(self) -> dict:
+        return {"score_as": self.score_as.currentData()}
+
+    def restore_settings(self, data: dict) -> None:
+        self.score_as.setCurrentIndex(max(0, self.score_as.findData(data.get("score_as") or ALL)))
 
     def shown(self) -> None:
         self.refresh()
 
     def done(self) -> bool:
         return bool(self._all)
+
+
+def _flow(*widgets) -> QWidget:
+    """The widgets in a row, on a second line in a small window."""
+    row = QWidget()
+    lay = FlowLayout(row, spacing=2 * SPACE)
+    for w in widgets:
+        lay.addWidget(w)
+    return row
 
 
 def _speed_order(speed: str) -> tuple:

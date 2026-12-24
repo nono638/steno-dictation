@@ -1,6 +1,7 @@
 """Progress, tags and editing a result, and Grade: what the student sees of their saved
 grades (from test_gui_pages.py, 2026-12-17). Fixtures: gui_helpers."""
 
+import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ from gui_helpers import (  # noqa: E402, F401
     _draft,
     _fake_recording,
     _opened_urls,
+    _problem_titles,
     _progress,
     _save,
     _saved_attempts,
@@ -30,7 +32,7 @@ def test_progress_summary_counts_compares_first_and_last_and_names_the_common_er
     from steno_dictation.gui.pages.progress import summary
 
     def row(acc, **kinds):
-        return SimpleNamespace(accuracy=acc, by_kind=kinds)
+        return SimpleNamespace(accuracy=acc, by_kind=kinds, preset="exam")
 
     assert summary([]) == ""
     assert summary([row(97.0)]) == "1 attempt · best 97.0%"
@@ -50,13 +52,13 @@ def test_progress_filters_by_speed_and_kind_and_orders_speeds_by_number(qtbot, t
     speeds = [page.speed.itemText(i) for i in range(page.speed.count())]
     assert speeds == ["All speeds", "90 WPM", "180 WPM", "225 WPM"]  # 90 before 180
     page.speed.setCurrentIndex(page.speed.findData("180 WPM"))
-    assert [r[6] for r in _table(page)] == ["180 WPM", "180 WPM"]
+    assert [r[7] for r in _table(page)] == ["180 WPM", "180 WPM"]
     page.kind.setCurrentIndex(page.kind.findData("Literary"))  # the middle kind of three
-    assert [(r[6], r[7]) for r in _table(page)] == [("180 WPM", "Literary")]
+    assert [(r[7], r[8]) for r in _table(page)] == [("180 WPM", "Literary")]
     page.speed.setCurrentIndex(0)
-    assert [r[6] for r in _table(page)] == ["180 WPM", "90 WPM"]  # newest first
+    assert [r[7] for r in _table(page)] == ["180 WPM", "90 WPM"]  # newest first
     page.speed.setCurrentIndex(page.speed.findData("90 WPM"))
-    assert [r[6] for r in _table(page)] == ["90 WPM"]
+    assert [r[7] for r in _table(page)] == ["90 WPM"]
     page.kind.setCurrentIndex(page.kind.findData("Q&A"))
     assert page.table.rowCount() == 0
     assert page.empty.text.text() == "No results with this speed, type, and tag."
@@ -90,7 +92,7 @@ def test_progress_table_says_what_is_not_known_and_shows_long_text_on_hover(qtbo
     _save(day, text="I saw.", wpm=0, category="", note="tired\nafter work")  # 3 errors: fails
     page = _progress(qtbot, tmp_path)
     (cells,) = _table(page)
-    assert cells[RESULT] == "Not yet" and cells[6:8] == ["—", "—"]
+    assert cells[RESULT] == "Not yet" and cells[7:9] == ["—", "—"]
     assert cells[NOTE] == "tired after work"
     assert page.table.item(0, NOTE).toolTip() == "tired\nafter work"
     assert page.table.item(0, RECORDING).toolTip() == cells[RECORDING]
@@ -268,6 +270,7 @@ def test_grade_picking_a_recording_opens_no_file_dialog_and_saves_once(qtbot, tm
     asked = []
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: asked.append(a) or ("", ""))
     page._fill_recordings()
+    page.recording.setCurrentIndex(0)
     page.recording.activated.emit(0)
     assert not asked and page.recording.currentData() == str(folder) and page.rec_info.text()
     assert not page.done()
@@ -323,3 +326,116 @@ def test_two_tags_can_swap_names(qtbot, tmp_path):
     dlg.accept()
     assert [a.tags for a in history.attempts()] == [("Not serious",), ("Serious",)]
     assert history.tag_names() == ["Not serious", "Serious"]
+
+
+# --- how the results are graded (2026-12-24) --------------------------------------------------
+KEY = "I saw the red car near Main Street."
+
+
+def _graded_as(preset: str, day: int, analysis=True):
+    from steno_dictation.grading import PRESETS, analyze, history
+
+    a = analyze(KEY, KEY.lower(), words=20)  # two capitals wrong
+    return history.save(a.grade(PRESETS[preset]), KEY.lower(), history.Recording("r", words=20),
+                        when=datetime(2026, 10, day, 9, 0),
+                        analysis=a if analysis else None)  # fmt: skip
+
+
+def test_progress_shows_every_result_graded_the_same_way(qtbot, tmp_path):
+    exam, words = _graded_as("exam", 1), _graded_as("words", 2)
+    assert exam.accuracy < words.accuracy == 100
+    win = make_window(qtbot, tmp_path)
+    prog = win.pages["progress"]
+    win.navigate("progress")
+    assert [prog.table.item(r, 3).text() for r in (0, 1)] == [
+        "Most lenient", "Certification exam"]  # fmt: skip
+    assert "graded different ways" in prog.stats.text()
+    prog.score_as.setCurrentIndex(prog.score_as.findData("exam"))
+    assert {a.accuracy for a in prog._chart_rows} == {exam.accuracy}
+    assert prog.table.item(0, 1).text() == prog.table.item(1, 1).text()
+    assert "graded different ways" not in prog.stats.text()
+    prog.score_as.setCurrentIndex(prog.score_as.findData("words"))
+    assert {a.accuracy for a in prog._chart_rows} == {100}
+    saved = prog.save_settings()
+    prog.score_as.setCurrentIndex(0)
+    prog.restore_settings(saved)
+    assert prog.score_as.currentData() == "words"
+
+
+def _forget_scores(attempt) -> None:
+    """As saved before 2026-12-24: only the grade it was saved with."""
+    f = attempt.folder / "grade.json"
+    data = json.loads(f.read_text(encoding="utf-8"))
+    for name in ("scores", "all_grades", "grades"):
+        data.pop(name, None)
+    f.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_progress_works_out_the_other_grades_of_an_old_result(qtbot, tmp_path, monkeypatch):
+    from steno_dictation.grading import history
+
+    old, lost = _graded_as("words", 1), _graded_as("words", 2)
+    for a in (old, lost):
+        _forget_scores(a)
+    assert not any(a.scores for a in history.attempts())
+    scores_of = history.scores_of  # one of them has a file that can't be read
+    monkeypatch.setattr(history, "scores_of",
+                        lambda a: {} if a.folder == lost.folder else scores_of(a))  # fmt: skip
+    win = make_window(qtbot, tmp_path)
+    prog = win.pages["progress"]
+    win.navigate("progress")
+    prog.score_as.setCurrentIndex(prog.score_as.findData("exam"))
+    qtbot.waitUntil(lambda: not prog._working, timeout=20000)
+    assert prog._chart_rows[0].accuracy < 100 == prog._chart_rows[1].accuracy
+    assert "1 can't be graded again, shown as saved" in prog.stats.text()
+
+
+def test_progress_says_when_results_cant_be_deleted_or_exported(qtbot, tmp_path, monkeypatch):
+    from steno_dictation.grading import history
+
+    _saved_attempts(3)
+    win = make_window(qtbot, tmp_path)
+    prog = win.pages["progress"]
+    win.navigate("progress")
+
+    def locked(*a, **k):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(history, "delete", locked)
+    prog.table.selectRow(0)
+    prog.delete_selected()
+    assert _problem_titles(win) == ["Couldn't delete every result"] and prog.table.rowCount() == 3
+    monkeypatch.setattr(history, "export_csv", locked)
+    prog.export_to(tmp_path / "open in Excel.csv")
+    qtbot.waitUntil(prog.export_btn.isEnabled, timeout=20000)
+    assert _problem_titles(win) == ["Couldn't export the results"]
+    monkeypatch.setattr(win.state, "check_can_save", locked)
+    prog.table.selectRow(0)
+    prog.delete_selected()
+    assert _problem_titles(win) == ["Couldn't delete the results"]
+
+
+def test_an_edit_that_cant_be_saved_keeps_the_dialog_open(qtbot, tmp_path, monkeypatch):
+    from steno_dictation.grading import history
+    from steno_dictation.gui.grading_widgets import EditResult, ManageTags
+    from steno_dictation.gui.problems import ProblemDialog
+
+    rows = _saved_attempts(3)
+    win = make_window(qtbot, tmp_path)
+    prog = win.pages["progress"]
+    win.navigate("progress")
+
+    def held(*a, **k):
+        raise OSError("moving")
+
+    monkeypatch.setattr(win.state, "check_can_save", held)
+    for dlg in (EditResult(rows[0], prog), ManageTags(prog)):
+        dlg.show()
+        if isinstance(dlg, EditResult):
+            dlg.note.setPlainText("kept")
+        dlg.accept()
+        assert dlg.isVisible()
+        (problem,) = [d for d in dlg.findChildren(ProblemDialog) if d.isVisible()]
+        problem.close()
+        dlg.reject()
+    assert not any(a.note for a in history.attempts())

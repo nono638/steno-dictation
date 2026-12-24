@@ -15,16 +15,14 @@
 # Unsigned installers make Windows SmartScreen warn ("Windows protected your PC").
 # Versions: scripts\bump-version.ps1 (minor by default) changes pyproject.toml and CHANGELOG.md.
 param(
-    [string]$Version = "",
     [string]$Iscc = "",
     [string]$SignCommand = ""
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-if (-not $Version) {  # one place for the version: pyproject.toml
-    $m = Select-String -Path (Join-Path $Root "pyproject.toml") -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
-    $Version = $m.Matches[0].Groups[1].Value
-}
+# One place for the version: pyproject.toml, which the app inside the installer reads too
+$m = Select-String -Path (Join-Path $Root "pyproject.toml") -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+$Version = $m.Matches[0].Groups[1].Value
 $Stage = Join-Path $PSScriptRoot "stage"
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force $Stage | Out-Null

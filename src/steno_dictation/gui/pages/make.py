@@ -1,9 +1,10 @@
 """Step 5, Generate audio/video: what each recording comes with (introductions, MP3, video),
 exactly what will happen, and the button that makes them (split from the Audio page 2026-11-01)."""
 
-from PySide6.QtWidgets import QCheckBox, QComboBox
+from PySide6.QtWidgets import QCheckBox
 
 from steno_dictation.gui.forms import FieldForm, rich_tip
+from steno_dictation.gui.inputs import ComboBox
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.pages.audio import describe_take
 from steno_dictation.gui.pages.base import Page, register
@@ -84,7 +85,7 @@ Expert*."""
         self.again.setProperty("role", "caption")
         self.note = label("", "caption")
         self.where = FolderLink("Saved in")
-        self.compute = QComboBox()
+        self.compute = ComboBox()
         self.compute.addItem("On this computer", "local")
         self.compute.addItem("On a rented GPU (RunPod)", "runpod")
         self.compute.setToolTip(

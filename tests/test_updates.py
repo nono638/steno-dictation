@@ -1,11 +1,13 @@
 """Help → Check for updates: only the latest-release request, with GitHub faked."""
 
 import importlib.metadata
+import tomllib
 
 import httpx
 import pytest
 
-from steno_dictation.service import updates
+import steno_dictation
+from steno_dictation.service import report, updates
 
 
 def _github(monkeypatch, response: httpx.Response):
@@ -52,14 +54,31 @@ def test_no_release_yet_means_nothing_newer(monkeypatch):
     assert (u.current, u.latest, u.newer) == ("0.14.0", "0.14.0", False)
 
 
-def test_current_version_falls_back_to_zero(monkeypatch):
-    assert updates.current_version() == importlib.metadata.version("steno-dictation")
+def test_every_place_shows_the_version_in_pyproject(monkeypatch):
+    """Not the installed package's metadata: that stayed at 0.13.0 in the main checkout when
+    0.14.0 was raised in a worktree, so About and the update check were wrong (2026-12-24)."""
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "0.0.1")
+    text = (steno_dictation._paths.APP_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    expected = tomllib.loads(text)["project"]["version"]
+    assert steno_dictation._read_version() == expected
+    assert steno_dictation.__version__ == updates.current_version() == report._version() == expected
+
+
+@pytest.mark.parametrize("pyproject", [
+    None, "not toml [", '[project]\nname = "steno-worker"\nversion = "9.9.9"\n',
+    '[project]\nname = "steno-dictation"\n',
+])  # fmt: skip
+def test_the_version_without_a_usable_pyproject(tmp_path, monkeypatch, pyproject):
+    if pyproject is not None:
+        (tmp_path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    monkeypatch.setattr(importlib.metadata, "version", lambda name: "1.2.3")
+    assert steno_dictation._read_version(tmp_path) == "1.2.3"
 
     def missing(name):
         raise importlib.metadata.PackageNotFoundError(name)
 
     monkeypatch.setattr(importlib.metadata, "version", missing)
-    assert updates.current_version() == "0"
+    assert steno_dictation._read_version(tmp_path) == "0"
 
 
 @pytest.mark.parametrize("current, latest, newer", [
@@ -78,3 +97,15 @@ def test_current_version_falls_back_to_zero(monkeypatch):
 ])  # fmt: skip
 def test_versions_compare_numerically(current, latest, newer):
     assert updates.Update(current, latest, "u").newer is newer
+
+
+DAY = 24 * 3600
+
+
+@pytest.mark.parametrize(("last", "due"), [
+    (None, True), ("yesterday", True), (True, True),  # never, or a damaged settings file
+    (100 * DAY, False), (97 * DAY, False), (96.5 * DAY, True), (10 * DAY, True),
+    (101 * DAY, True),  # the clock was ahead: never wait for that day to come
+])  # fmt: skip
+def test_an_automatic_check_is_due_about_twice_a_week(last, due):
+    assert updates.due(last, now=100 * DAY) is due

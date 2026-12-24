@@ -332,7 +332,8 @@ def test_export_csv(tmp_path):
     out = tmp_path / "results.csv"
     history.export_csv(rows, out)
     data = list(csv.DictReader(out.open(encoding="utf-8-sig")))
-    assert len(data) == 2 and data[0]["tags"] == "Serious" and data[0]["errors"] == "1"
+    assert len(data) == 2 and data[0]["Tags"] == "Serious"
+    assert data[0]["Errors with the rules the student chose"] == "1"
     assert list(data[0]) == list(history.CSV_COLUMNS)
 
 
@@ -618,17 +619,17 @@ def test_score_arithmetic_pass_mark_and_error_counts():
 # --- added from the 2026-11 mutation triage: behavior the tests above didn't pin ------------
 def test_rules_describe_every_setting_and_survive_a_round_trip():
     assert EXAM.describe() == (
-        "Like a certification exam: periods and question marks, capitals, contractions must "
-        "match, numbers either way, Q/A and speakers"
+        "Certification exam: periods and question marks, capitals, contractions must match, "
+        "numbers either way, Q/A and speakers, joined or split words count"
     )
     assert WORDS.describe() == (
-        "Words only: no punctuation, no capitals, contractions either way, numbers either way, "
-        "no Q/A or speakers"
+        "Most lenient: no punctuation, no capitals, contractions either way, numbers either way, "
+        "no Q/A or speakers, joined or split words either way"
     )
     strict = Rules(punctuation="all", numbers=True, pass_percent=97.5)
     assert strict.describe() == (
-        "Custom: periods, question marks, and commas, capitals, contractions must match, "
-        "numbers must match, Q/A and speakers"
+        "My rules: periods, question marks, and commas, capitals, contractions must match, "
+        "numbers must match, Q/A and speakers, joined or split words count"
     )
     assert Rules.from_dict(strict.to_dict()) == strict and strict.preset == "custom"
     assert Rules.from_dict(None) == EXAM and Rules.from_dict({"bogus": 1}) == EXAM
@@ -729,7 +730,7 @@ def test_saved_attempts_keep_their_numbers_and_unique_folders(tmp_path):
         "2026-11-01 090000 Fire (3)",
     ]
     a = history.attempts(tmp_path)[0]
-    assert a.by_kind == {"wrong": 1} and a.pass_percent == 90.0 and a.preset == "custom"
+    assert a.by_kind == {"wrong": 1} and a.pass_percent == 90.0 and a.preset == "exam"
     assert history.update(a.folder, feeling=0).feeling == 1  # how they felt: 1 to 10
     assert history.update(a.folder, feeling="10").feeling == 10
     b = history.update(a.folder, method="actual", wpm=200, category="qa")
@@ -780,8 +781,9 @@ def test_export_csv_yes_no_columns(tmp_path):
     out = tmp_path / "results.csv"
     history.export_csv(history.attempts(tmp_path), out)
     rows = list(csv.DictReader(out.open(encoding="utf-8-sig")))
-    got = [(r["passed"], r["feeling"], r["discarded"]) for r in rows]
-    assert got == [("no", "7", "yes"), ("yes", "", "")]
+    got = [(r["Passed with the rules the student chose"], r["How the student felt (1 to 10)"],
+            r["Discarded by the student (left out of their progress)"]) for r in rows]  # fmt: skip
+    assert got == [("no", "7", "yes"), ("yes", "", "no")]
 
 
 def test_delete_refuses_anything_but_a_saved_attempt(tmp_path):
@@ -1215,8 +1217,8 @@ def test_speaker_labels_in_upper_and_lower_case():
     assert errors(key, "Mr. Harris: Objection.\nBy Mr. Harris:\nQ. Where?", WORDS) == 0
     toks = tokenize(clean("Mr. Harris: Objection.\nDr. O'Neil: Yes.")[0])
     assert [t.text for t in toks if t.designation] == ["Mr. Harris", "Dr. O'Neil"]
-    # a capital left out is a capital error where capitals count, never a speaker error
-    assert kinds(key, "mr. harris: Objection.\nBY MR. HARRIS:\nQ. Where?") == ["capital"]
+    # how a speaker's name is capitalized is layout, not an error (2026-12-24)
+    assert errors(key, "mr. harris: Objection.\nBY MR. HARRIS:\nQ. Where?") == 0
     assert errors(key, "mr. harris: Objection.\nBY MR. HARRIS:\nQ. Where?", WORDS) == 0
 
 

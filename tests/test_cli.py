@@ -495,6 +495,21 @@ def test_grade_flags_set_the_rules_the_report_shows(tmp_path, capsys):
     assert main(["grade", str(key), str(t), *flags]) == 0
     out = capsys.readouterr().out
     assert "contractions either way, numbers must match, no Q/A or speakers" in out
+    assert "joined or split words count" in out
+    assert main(["grade", str(key), str(t), "--splits-either-way"]) == 0
+    assert "joined or split words either way" in capsys.readouterr().out
+
+
+def test_grade_shows_the_score_by_all_three_presets(tmp_path, capsys):
+    key, t = _key(tmp_path), tmp_path / "mine.txt"
+    t.write_text(KEY.lower().replace("q.", "Q.").replace("a.", "A."), encoding="utf-8")
+    assert main(["grade", str(key), str(t), "--preset", "balanced"]) == 0
+    out = capsys.readouterr().out
+    assert "\nBalanced: " in out
+    lines = {ln.split(":")[0].strip(): ln for ln in out.splitlines() if ln.startswith("  ")}
+    assert "not passed yet" in lines["Certification exam"]
+    assert "100.0%  0 errors, passed" in lines["Balanced"]
+    assert "100.0%  0 errors, passed" in lines["Most lenient"]
 
 
 def test_voices_shows_each_engines_pace_and_unreviewed_voices(capsys):

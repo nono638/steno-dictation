@@ -7,6 +7,7 @@ from datetime import datetime
 from html import escape
 
 from steno_dictation.grading.grade import KINDS, Grade, Mark, percent
+from steno_dictation.grading.rules import PRESET_NAMES
 
 LIGHT = {"text": "#1f2328", "bg": "#ffffff", "error": "#c62828", "fix": "#1b7f3b",
          "muted": "#6e7781", "border": "#d0d7de", "pass": "#1b7f3b", "fail": "#c62828"}  # fmt: skip
@@ -18,6 +19,16 @@ def score_line(g: Grade) -> str:
     words = f"{g.words:,.0f} {'words' if g.words_basis == 'key' else 'words dictated'}"
     return (f"{percent(g.accuracy)}%, {verdict}: {g.errors} error{'s' * (g.errors != 1)} "
             f"({g.allowed} allowed at {g.rules.pass_percent:g}%) in {words}")  # fmt: skip
+
+
+def scores_text(scores: dict) -> str:
+    """The three named grades (``history.Attempt.scores``), one line each."""
+    lines = ["The same transcript by each set of rules:"]
+    for name, s in scores.items():
+        lines.append(f"  {PRESET_NAMES[name] + ':':20} {percent(s['accuracy']):>5}%  "
+                     f"{s['errors']} error{'s' * (s['errors'] != 1)}, "
+                     f"{'passed' if s['passed'] else 'not passed yet'}")  # fmt: skip
+    return "\n".join(lines)
 
 
 def _describe(m: Mark) -> str:

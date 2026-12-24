@@ -15,10 +15,11 @@ import time
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QComboBox, QFrame, QGridLayout, QProgressBar
+from PySide6.QtWidgets import QFrame, QGridLayout, QProgressBar
 
 from steno_dictation._paths import LOG_DIR
 from steno_dictation.gui.forms import rich_tip
+from steno_dictation.gui.inputs import ComboBox
 from steno_dictation.gui.learn import HelpDot, LearnMore
 from steno_dictation.gui.pages.base import Page, register
 from steno_dictation.gui.theme import SPACE, THEME
@@ -160,7 +161,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         for k in ("gpu_libs", "gpu", "disk", "ollama", "writer", "voices", "voice_model"):
             need.body.addWidget(self.rows[k])
         # the writer's size: the one that suits this card first (2026-11-21)
-        self.writer_pick = QComboBox()
+        self.writer_pick = ComboBox()
         self.writer_pick.setToolTip(rich_tip(
             "Which Gemma 4 to download. Bigger writes better scripts but needs more graphics "
             "memory; the recommended one runs fast on this computer."))  # fmt: skip

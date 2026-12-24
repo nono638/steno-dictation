@@ -52,6 +52,7 @@ Q. Did you write that in your report?
 A. No, I did not.
 """
 # The same testimony as a student might write it: a few ordinary errors
+PAGE = {"app": "review"}  # pictures not named after the page they show
 SLIPS = (("eleven years", "ten years"), ("six fifteen, after", "six fifteen after"),
          ("burn pattern on", "burn pattern in"), ("near the floor,", "the floor,"),
          ("did not return", "didn't return"),
@@ -180,18 +181,25 @@ def main(only: list[str]) -> None:
         assert right in written, right
         written = written.replace(right, wrong, 1)
 
+    def whole(page):
+        win.resize(1060, 800)  # small, so its text can be read at the front page's size
+        settle(app)
+        return win
+
     def cards(page) -> list:
         return [w for w in page.findChildren(widgets.Card) if w.isVisible()]
 
     def graded(page):
-        page._fill_recordings()
-        page.recording.setCurrentIndex(2)  # the 225 WPM one
-        page._show_selected()
+        win.resize(size[0], 1400)  # the grades, the rules, and the marks in one picture
+        page.recording.setCurrentIndex(
+            page.recording.findText("225wpm", Qt.MatchFlag.MatchStartsWith)
+        )
+        page.recording.activated.emit(page.recording.currentIndex())
         page.transcript.setPlainText(written)
         page.grade_btn.click()
         settle(app)
-        bar = page.findChild(QScrollArea).verticalScrollBar()
-        bar.setValue(bar.maximum())
+        page._scroll_to_result()
+        settle(app)
         return page.result
 
     def renting(page):
@@ -206,6 +214,7 @@ def main(only: list[str]) -> None:
     crop = {}  # "height": show only this much of the part, from its top
     # page -> the part of it to show (prepared first); the sidebar stays out of the pictures
     shots = {
+        "app": whole,
         "idea": lambda p: cards(p)[0],
         "review": lambda p: p.viewer.parentWidget(),
         "results": lambda p: cards(p)[0],
@@ -222,13 +231,13 @@ def main(only: list[str]) -> None:
         for name, part in shots.items():
             crop.clear()
             win.resize(*size)
-            win.navigate(name)
+            win.navigate(PAGE.get(name, name))
             settle(app)
-            widget = part(win.pages[name])
+            widget = part(win.pages[PAGE.get(name, name)])
             settle(app)
             image = win.grab().toImage()
             scale = image.devicePixelRatio()
-            at, pad = widget.mapTo(win, QPoint(0, 0)), 12
+            at, pad = widget.mapTo(win, QPoint(0, 0)), 0 if widget is win else 12
             height = crop.get("height", widget.height() + pad)
             box = (at.x() - pad, at.y() - pad, widget.width() + 2 * pad, height + pad)
             file = Path(os.environ["STENO_OUTPUT_DIR"]).parent / "shot.png"

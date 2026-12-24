@@ -3,7 +3,6 @@ same as the app."""
 
 import hashlib
 import importlib.util
-import json
 import re
 import shutil
 from pathlib import Path
@@ -223,13 +222,12 @@ def test_it_never_empties_a_folder_that_isnt_a_site(site, tmp_path):
     assert (tmp_path / "notes.txt").exists()
 
 
-def test_the_pace_demo_counts_syllables_like_the_app(site):
-    from steno_dictation.wordcount import count_words
-
-    data = json.loads((ROOT / "website" / "hero.json").read_text(encoding="utf-8"))
-    for _, line in data["lines"]:
-        ours = sum(site.syllables(w, data["syllables"]) for w in line.split())
-        assert ours == count_words(line).syllables, line
+def test_the_front_page_opens_with_a_picture_of_the_app(site, tmp_path):
+    page = _built(site, tmp_path / "s")["index"]
+    hero = re.search(r'<section class="hero">.*?</section>', page, re.DOTALL)[0]
+    assert "static/shots/app-light.webp" in hero and "static/shots/app-dark.webp" in hero
+    assert "lazy" not in hero  # it's on screen at once
+    assert "<script" not in page
 
 
 EXPORT = ROOT / "scripts" / "export_public.py"

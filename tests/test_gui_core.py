@@ -1159,3 +1159,85 @@ def test_a_failure_in_background_work_reaches_the_log(qtbot, caplog):
     qtbot.waitUntil(lambda: bool(got), timeout=5000)
     assert isinstance(got[0], OSError)
     assert "check_for_updates failed: OSError: no route to host" in caplog.text
+
+
+def _checks(monkeypatch, *outcomes) -> list:
+    """GitHub's answers to the update checks, in turn; returns the checks made."""
+    import steno_dictation.gui.background as background
+
+    queue, made = list(outcomes), []
+
+    def run(fn, done):
+        made.append(fn)
+        done(*queue.pop(0))
+
+    monkeypatch.setattr(background, "run_in_background", run)
+    return made
+
+
+def test_a_new_version_shows_in_the_menu_bar_until_it_is_installed(qtbot, tmp_path, monkeypatch):
+    from steno_dictation.service import updates
+
+    monkeypatch.setattr(updates, "current_version", lambda: "1.0.0")
+    win = make_window(qtbot, tmp_path)
+    assert win.update_btn.isHidden()
+    page = "https://example.com/dl"
+    made = _checks(monkeypatch, (updates.Update("1.0.0", "v1.1.0", page), None))
+    win.auto_check_updates()
+    win.auto_check_updates()  # an hour later: not due
+    assert made == [updates.check]
+    assert not win.update_btn.isHidden()
+    assert win.update_btn.text() == "Update available: 1.1.0"
+    urls = _opened(monkeypatch)
+    win.update_btn.click()  # (the question is answered Yes)
+    assert [u.toString() for u in urls] == [page]
+
+    win.save_layout()  # the next start shows it without asking GitHub
+    again = make_window(qtbot, tmp_path, restore=True)
+    assert not again.update_btn.isHidden()
+    monkeypatch.setattr(updates, "current_version", lambda: "1.1.0")
+    updated = make_window(qtbot, tmp_path, restore=True)
+    assert updated.update_btn.isHidden()
+
+
+def test_a_failed_automatic_check_is_silent_and_tried_again(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from steno_dictation.service import updates
+
+    win = make_window(qtbot, tmp_path)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a: pytest.fail("a dialog opened"))
+    made = _checks(monkeypatch, (None, OSError("offline")), (updates.Update("1", "1", ""), None))
+    for _ in range(3):
+        win.auto_check_updates()
+    assert len(made) == 2 and win.update_btn.isHidden()
+
+
+def test_settings_turn_the_automatic_check_and_its_notice_off(qtbot, tmp_path, monkeypatch):
+    from steno_dictation.service import updates
+
+    monkeypatch.setattr(updates, "current_version", lambda: "1.0.0")
+    win = make_window(qtbot, tmp_path)
+    win._remember_update(updates.Update("1.0.0", "1.1.0", "https://example.com/dl"))
+    assert not win.update_btn.isHidden()
+    box = win.pages["settings"].check_updates
+    assert box.isChecked()
+    box.click()
+    assert win.update_btn.isHidden()
+    win.state.settings["updates_checked"] = None  # due
+    made = _checks(monkeypatch)
+    win.auto_check_updates()
+    assert made == []
+    box.click()
+    assert not win.update_btn.isHidden()
+
+
+def test_the_window_checks_by_itself_soon_after_it_starts(qtbot, tmp_path, monkeypatch):
+    import steno_dictation.gui.app as app_mod
+    from steno_dictation.service import updates
+
+    monkeypatch.setattr(app_mod, "UPDATE_CHECK_DELAY_MS", 0)
+    monkeypatch.setattr(updates, "current_version", lambda: "1.0.0")
+    monkeypatch.setattr(updates, "check", lambda: updates.Update("1.0.0", "1.1.0", "https://x.y"))
+    win = make_window(qtbot, tmp_path, restore=True)
+    qtbot.waitUntil(lambda: not win.update_btn.isHidden())

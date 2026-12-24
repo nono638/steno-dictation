@@ -6,27 +6,32 @@ Each attempt is a folder in ``layout.practice_dir()``::
     practice/2026-11-01 143005 200wpm Q&A 4-voice Blood Spatter Expert/
       transcript.txt   the transcript exactly as submitted
       grade.json       the score, every error, the rules, and the recording it was graded
-                       against (copied, so the history survives deleting the job)
+                       against (copied, so the history survives deleting the job); also the
+                       score under every other set of rules, so the spreadsheet doesn't change
+                       when a later version of the app grades differently
       graded.html      the marked-up transcript, to print or send to a teacher
 
 The progress chart reads the ``grade.json`` files; deleting a folder deletes that attempt.
 What the student adds or corrects (requested 2026-11-01: tags, how they felt, a note,
 discarded, a wrong speed or kind) is kept in ``grade.json`` under "user" and "recording", so
-the score and the errors stay as graded. The tags to choose from (made and managed by the
-user) are in ``practice/tags.json``. Nothing here leaves the computer.
+the score and the errors stay as graded (``replace_grade`` picks other rules). The tags to
+choose from (made and managed by the user) are in ``practice/tags.json``. Nothing here leaves
+the computer.
 """
 
 import csv
 import json
 import logging
 import shutil
-from dataclasses import asdict, dataclass, field
+import uuid
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
 from steno_dictation import naming
-from steno_dictation.fileio import atomic_write_text
-from steno_dictation.grading.grade import Grade, percent
+from steno_dictation.fileio import _replace, atomic_path, atomic_write_text
+from steno_dictation.grading.grade import Analysis, Grade, analyze, percent, shown_accuracy
+from steno_dictation.grading.rules import PRESET_NAMES, PRESETS, Rules, all_rules, column_name
 from steno_dictation.layout import Take, category_of, practice_dir, read_json
 
 log = logging.getLogger("steno.grading")
@@ -118,6 +123,9 @@ class Attempt:
     feeling: int | None = None  # how the student felt, 1-10 (asked only if they turn it on)
     note: str = ""
     discarded: bool = False  # kept, but left out of the chart and the numbers
+    # the three named grades: {"exam": {"errors", "accuracy", "passed"}, "balanced": ...,
+    # "words": ...}; empty if saved before 2026-12-24 (``scores_of`` works them out)
+    scores: dict = field(default_factory=dict)
 
     @property
     def graded_view(self) -> Path:
@@ -130,9 +138,11 @@ class Attempt:
 
 def save(grade: Grade, transcript: str, recording: Recording, html: str = "",
          when: datetime | None = None, root: Path | None = None, tags=(),
-         feeling: int | None = None, note: str = "") -> Attempt:  # fmt: skip
+         feeling: int | None = None, note: str = "",
+         analysis: Analysis | None = None) -> Attempt:  # fmt: skip
     """Keep a graded attempt. ``transcript`` is the text as submitted; ``html`` the graded
-    view (``view.html_page``)."""
+    view (``view.html_page``); ``analysis`` what ``grade`` came from (worked out again if not
+    given). All of it is saved or, if anything fails, none of it."""
     when = when or datetime.now()
     root = Path(root) if root else practice_dir()
     name = naming.safe_filename(f"{when:%Y-%m-%d %H%M%S} {recording.title}")
@@ -141,15 +151,86 @@ def save(grade: Grade, transcript: str, recording: Recording, html: str = "",
     while folder.exists():
         folder = root / f"{name} ({n})"
         n += 1
-    folder.mkdir(parents=True)
-    atomic_write_text(folder / TRANSCRIPT, transcript)
+    transcript = transcript.replace("\r\n", "\n")  # (writing puts Windows line ends back)
+    analysis = analysis or _analyze(grade, transcript)
     data = {"when": when.isoformat(timespec="seconds"), "recording": asdict(recording),
-            "preset": grade.rules.preset, **grade.to_dict(),
-            "user": _user(tags, feeling, note, False)}  # fmt: skip
-    atomic_write_text(folder / GRADE_FILE, json.dumps(data, indent=2, ensure_ascii=False))
-    if html:
-        atomic_write_text(folder / GRADED_VIEW, html)
+            **_graded(grade, analysis), "user": _user(tags, feeling, note, False)}  # fmt: skip
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    unfinished = root / f"{_UNFINISHED}{uuid.uuid4().hex[:8]}"
+    unfinished.mkdir(parents=True)
+    try:
+        atomic_write_text(unfinished / TRANSCRIPT, transcript)
+        atomic_write_text(unfinished / GRADE_FILE, text)
+        if html:
+            atomic_write_text(unfinished / GRADED_VIEW, html)
+        _replace(unfinished, folder)  # (a rename: nothing is there yet)
+    except BaseException:
+        shutil.rmtree(unfinished, ignore_errors=True)
+        raise
     return _attempt(folder, data)
+
+
+_UNFINISHED = ".saving-"  # a folder being saved; one left by a crash is never listed
+
+
+def _analyze(grade: Grade, transcript: str | None) -> Analysis:
+    """What ``grade`` was counted from: its key, and the transcript as submitted (the cleaned
+    copy in the grade if that's all there is)."""
+    raw = transcript is not None
+    return analyze(grade.key, transcript if raw else grade.attempt,
+                   grade.words if grade.words_basis == "recording" else None,
+                   key_is_clean=True, attempt_is_clean=not raw)  # fmt: skip
+
+
+def _graded(grade: Grade, analysis: Analysis) -> dict:
+    """The part of grade.json that comes from grading."""
+    return {
+        "preset": grade.rules.preset,
+        **grade.to_dict(),
+        "mismatched": analysis.mismatched,
+        "scores": preset_scores(analysis, grade.rules.pass_percent),
+        "all_grades": {
+            r.id: [analysis.errors(r), shown_accuracy(analysis.accuracy(r))] for r in all_rules()
+        },
+    }
+
+
+def preset_scores(analysis: Analysis, pass_percent: float) -> dict:
+    out = {}
+    for name, rules in PRESETS.items():
+        g = analysis.grade(replace(rules, pass_percent=pass_percent))
+        out[name] = {"errors": g.errors, "accuracy": shown_accuracy(g.accuracy),
+                     "passed": g.passed}  # fmt: skip
+    return out
+
+
+def replace_grade(folder: Path, grade: Grade, html: str = "") -> Attempt:
+    """Make ``grade`` (the same transcript by other rules) the saved one. The transcript, the
+    date, the recording, and what the student added stay."""
+    folder = Path(folder)
+    d = json.loads((folder / GRADE_FILE).read_text(encoding="utf-8"))
+    d.update(_graded(grade, _analyze(grade, _raw_transcript(folder))))
+    text = json.dumps(d, indent=2, ensure_ascii=False)
+    view = folder / GRADED_VIEW
+    before = view.read_bytes() if view.is_file() else None
+    if html:
+        atomic_write_text(view, html)
+    try:
+        atomic_write_text(folder / GRADE_FILE, text)
+    except BaseException:
+        if html and before is not None:
+            view.write_bytes(before)  # the page still shows the grade that's saved
+        elif html:
+            view.unlink(missing_ok=True)
+        raise
+    return _attempt(folder, d)
+
+
+def _raw_transcript(folder: Path) -> str | None:
+    try:
+        return (folder / TRANSCRIPT).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _user(tags, feeling, note, discarded) -> dict:
@@ -176,7 +257,7 @@ def _attempt(folder: Path, d: dict) -> Attempt:
                    d.get("preset", "custom"), d.get("by_kind") or {},
                    float((d.get("rules") or {}).get("pass_percent", 95.0)),
                    tuple(u.get("tags") or ()), _feeling(u.get("feeling")), u.get("note") or "",
-                   bool(u.get("discarded")))  # fmt: skip
+                   bool(u.get("discarded")), d.get("scores") or {})  # fmt: skip
 
 
 def attempts(root: Path | None = None) -> list[Attempt]:
@@ -187,7 +268,7 @@ def attempts(root: Path | None = None) -> list[Attempt]:
     out = []
     for folder in root.iterdir():
         f = folder / GRADE_FILE
-        if not f.is_file():
+        if folder.name.startswith(_UNFINISHED) or not f.is_file():
             continue
         try:
             out.append(_attempt(folder, json.loads(f.read_text(encoding="utf-8"))))
@@ -197,6 +278,15 @@ def attempts(root: Path | None = None) -> list[Attempt]:
 
 
 _UNSET = object()
+
+
+def reread(attempt: Attempt) -> Attempt:
+    """The saved attempt as it is now; the same one if its file can't be read."""
+    try:
+        return _attempt(attempt.folder, json.loads(
+            (attempt.folder / "grade.json").read_text(encoding="utf-8")))  # fmt: skip
+    except (OSError, ValueError, KeyError, TypeError):
+        return attempt
 
 
 def update(folder: Path, *, tags=_UNSET, feeling=_UNSET, note=_UNSET, discarded=_UNSET,
@@ -276,24 +366,131 @@ def remove_tag(name: str, root: Path | None = None) -> int:
 
 
 # --- export ----------------------------------------------------------------------------------
-CSV_COLUMNS = ("when", "recording", "job", "speed_wpm", "counted_as", "kind", "minutes",
-               "accuracy_percent", "errors", "words", "passed", "tags", "feeling", "note",
-               "discarded", "folder")  # fmt: skip
+CSV_COLUMNS = (
+    "Date and time",
+    "Recording",
+    "Job (the project the recording belongs to)",
+    "Dictation speed (words per minute)",
+    "How the speed counts words",
+    "Type of dictation",
+    "Length (minutes)",
+    "Tags",
+    "How the student felt (1 to 10)",
+    "Student's note",
+    "Discarded by the student (left out of their progress)",
+    "Folder of the saved attempt",
+    "Warning",
+    "Words the accuracy is out of",
+    "Where that word count comes from",
+    "Pass mark (accuracy % needed)",
+    "Rules the student chose",
+    "Accuracy % with the rules the student chose",
+    "Errors with the rules the student chose",
+    "Passed with the rules the student chose",
+    *(f"{PRESET_NAMES[p]} grade: {what}" for p in PRESETS for what in
+      ("accuracy %", "errors", "passed")),
+    *(column_name(r) for r in all_rules()),
+)  # fmt: skip
+_WRONG_RECORDING = (
+    "More than half the words differ from the answer key: it may have been graded against "
+    "a different recording."
+)
+
+
+@dataclass(frozen=True)
+class _Full:
+    scores: dict
+    grades: list[tuple[Rules, int, float]]  # in ``all_rules`` order
+    mismatched: bool
+    words_basis: str
+    rules: Rules
+
+
+def _full(a: Attempt) -> _Full:
+    """Every grade of an attempt: as saved, or (saved by an older version) graded now from
+    the saved transcript and key. Reads only."""
+    d = json.loads((a.folder / GRADE_FILE).read_text(encoding="utf-8"))
+    rules = Rules.from_dict(d.get("rules"))
+    saved, scores = d.get("all_grades") or {}, d.get("scores") or {}
+    if not (all(r.id in saved for r in all_rules()) and all(p in scores for p in PRESETS)):
+        grade = Grade.from_dict(d)
+        fresh = _graded(grade, _analyze(grade, _raw_transcript(a.folder)))
+        saved, scores = fresh["all_grades"], fresh["scores"]
+        d["mismatched"] = fresh["mismatched"]
+    return _Full(scores, [(r, *saved[r.id]) for r in all_rules()], bool(d.get("mismatched")),
+                 d.get("words_basis", "key"), rules)  # fmt: skip
+
+
+def scores_of(attempt: Attempt) -> dict:
+    """The three named grades (see ``Attempt.scores``), worked out now for an attempt saved
+    before they were kept; {} if its files can't be read."""
+    if attempt.scores:
+        return attempt.scores
+    full = _try_full(attempt)
+    return full.scores if full else {}
+
+
+def all_grades_of(attempt: Attempt) -> list[tuple[Rules, int, float]]:
+    """(rules, errors, accuracy) for every combination of rules, strictest first; [] if the
+    attempt's files can't be read."""
+    full = _try_full(attempt)
+    return full.grades if full else []
+
+
+def _try_full(a: Attempt) -> _Full | None:
+    try:
+        return _full(a)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        log.warning("can't read every grade of %s: %s", a.folder.name, type(e).__name__)
+        return None
+
+
+def _basis_text(a: Attempt, basis: str) -> str:
+    if basis != "recording":
+        return "words in the answer key"
+    if a.recording.method == "actual":
+        return "the recording's own count of actual words"
+    return "the recording's own count of NCRA words (1.4 syllables = 1 word)"
+
+
+def _cell(value):
+    """Text that a spreadsheet would run as a formula ("=...", "+...") is kept as text."""
+    text = isinstance(value, str) and value.lstrip()[:1] in ("=", "+", "-", "@")
+    return f"'{value}" if text else value
+
+
+def _yes(value: bool) -> str:
+    return "yes" if value else "no"
+
+
+def _csv_row(a: Attempt) -> list:
+    r, full = a.recording, _try_full(a)
+    basis = _basis_text(a, full.words_basis) if full else ""
+    warning = _WRONG_RECORDING if full and full.mismatched else ""
+    if not full:
+        warning = "The saved files couldn't be read, so the other grades are missing."
+    row = [a.when.isoformat(sep=" ", timespec="minutes"), r.title, r.job,
+           f"{r.wpm:g}" if r.wpm else "",
+           "actual words" if r.method == "actual" else "NCRA words (1.4 syllables = 1 word)",
+           r.kind, f"{r.minutes:g}" if r.minutes else "", "; ".join(a.tags), a.feeling or "",
+           a.note, _yes(a.discarded), a.folder.name, warning, f"{a.words:g}", basis,
+           f"{a.pass_percent:g}", full.rules.describe() if full else "", percent(a.accuracy),
+           a.errors, _yes(a.passed)]  # fmt: skip
+    for p in PRESETS:
+        s = full.scores[p] if full else None
+        row += [percent(s["accuracy"]), s["errors"], _yes(s["passed"])] if s else ["", "", ""]
+    row += [percent(acc) for _, _, acc in full.grades] if full else [""] * len(all_rules())
+    return [_cell(v) for v in row]
 
 
 def export_csv(rows: list[Attempt], path: Path) -> None:
-    """The attempts as a spreadsheet (one row each), for Excel or a teacher."""
-    with open(path, "w", newline="", encoding="utf-8-sig") as fh:  # BOM: Excel reads UTF-8
-        w = csv.writer(fh)
-        w.writerow(CSV_COLUMNS)
-        for a in rows:
-            r = a.recording
-            w.writerow([a.when.isoformat(sep=" ", timespec="minutes"), r.title, r.job,
-                        f"{r.wpm:g}" if r.wpm else "", r.method, r.kind,
-                        f"{r.minutes:g}" if r.minutes else "", percent(a.accuracy), a.errors,
-                        f"{a.words:g}", "yes" if a.passed else "no", "; ".join(a.tags),
-                        a.feeling or "", a.note, "yes" if a.discarded else "",
-                        str(a.folder)])  # fmt: skip
+    """The attempts as a spreadsheet for Excel or a teacher: one row each, with the grade the
+    student chose, the three named grades, and the accuracy under every combination of rules."""
+    with atomic_path(path) as tmp:  # an export that fails leaves the last one as it was
+        with open(tmp, "w", newline="", encoding="utf-8-sig") as fh:  # BOM: Excel reads UTF-8
+            w = csv.writer(fh)
+            w.writerow(CSV_COLUMNS)
+            w.writerows(_csv_row(a) for a in rows)
 
 
 def load(folder: Path) -> Grade:

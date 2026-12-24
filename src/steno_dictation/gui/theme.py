@@ -174,9 +174,19 @@ QPushButton[variant="toggle"] {{ background: transparent; color: {p.text2};
 QPushButton[variant="toggle"]:hover {{ background: {p.raised}; color: {p.text}; }}
 QPushButton[variant="toggle"]:checked {{ background: {p.accent_soft}; color: {p.accent};
     border-color: {p.accent}; font-weight: 600; }}
+QPushButton[variant="tile"] {{ background: {p.surface}; border: 1px solid {p.border_strong};
+    border-radius: {r}px; padding: 0; text-align: left; }}
+QPushButton[variant="tile"]:hover {{ background: {p.raised}; }}
+QPushButton[variant="tile"]:checked {{ background: {p.accent_soft};
+    border: 2px solid {p.accent}; }}
+QPushButton[variant="tile"]:focus {{ border-color: {p.accent}; }}
+QPushButton[variant="tile"] QLabel {{ background: transparent; }}
 QPushButton[variant="link"] {{ background: transparent; border: none; color: {p.accent};
     padding: 0; min-height: 0; text-align: left; }}
 QPushButton[variant="link"]:hover {{ text-decoration: underline; }}
+QPushButton[variant="update"] {{ background: {p.accent_soft}; border: none; color: {p.accent};
+    font-weight: 600; padding: 2px {3 * s}px; min-height: 0; margin-right: {2 * s}px; }}
+QPushButton[variant="update"]:hover {{ background: {p.raised}; }}
 QPushButton#chip, QFrame#chip {{ background: {p.accent_soft}; border: none;
     border-radius: {3 * s}px; }}
 QFrame#chip[tone="danger"] {{ background: {p.danger_soft}; }}

@@ -4,6 +4,58 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 0.15.0 (2026-12-24)
+
+### Added
+- **The app tells you when there's a new version.** About twice a week, while it's open, it asks
+  GitHub for the newest version number, and shows an "Update available" button at the right end
+  of the menu bar if yours is older. Clicking it offers the download page. Nothing is installed by
+  itself, and Settings → Updates turns the check off.
+- **Grade transcript finds the recording.** Paste a transcript and it's matched to the recording
+  it was written from, even with half its words wrong. If that isn't the one that was picked, a
+  message says so, with a button to go back. The result always says what it was checked against.
+- **Three grades at once**: Certification exam, Balanced, and Most lenient. Click one to see its
+  errors marked. Ticking or unticking a rule changes the score and the marks at once, as a fourth
+  grade, My rules.
+- A new rule: whether words joined or split (*everyday* for *every day*) count.
+- Save this grade instead: change which grade a saved result keeps.
+- Track progress: **Score** shows every result graded the same way, and a Graded as column says
+  which grade you saved.
+- `steno grade`: `--preset balanced` and `--splits-either-way`; it prints all three grades.
+- Drop a transcript's file on the box to open it. Play recordings has **Copy answer key**.
+
+### Changed
+- "Like a certification exam" is now Certification exam, and "Words only" is Most lenient (it no
+  longer counts joined or split words).
+- How a transcript is laid out never counts: line breaks, spacing, and how speaker names are
+  written.
+- The exported spreadsheet has readable headings, the three grades, and the accuracy under every
+  combination of rules (192). It no longer shows your Windows user name.
+
+### Fixed
+- **A transcript could be graded against another job's recording** (a new recording's transcript
+  got 3%): the list kept a recording the app had picked before the new one was made. Only this
+  job's recordings are picked for you now, the newest first.
+- The mouse wheel no longer changes a drop-down list or a number when you scroll a page.
+- Changing the transcript, the recording, or a rule after grading left the old score on screen.
+- Dropping a file on the transcript box put its address in as text.
+- A blank transcript could score above 0%.
+- A looser rule could give a lower score than a stricter one. All rules now come from one
+  comparison, so unticking a rule never adds errors.
+- Some mistakes cost too much: a line left out or written twice, a wrong number written another
+  way, and stopping in mid-sentence.
+- Page numbers, page headings, and automatic list numbers from a CAT or word processor file no
+  longer count as added words.
+- Spaces inside initials (*J. P.* for *J.P.*) counted as wrong words, and so did the examiner's
+  name written on the question's line (*Q. (BY MR. HARRIS) Where…*).
+- Going back to your own answer key file after the app switched recordings did nothing.
+- Picking a tag on Grade transcript could undo tags set in Track progress.
+- Help → About, the update check, and problem reports could show an older version number than the
+  app's own when it runs from its source folder.
+- A pass mark other than 95% saved the result as "Custom".
+- Track progress says when a result couldn't be deleted or changed, and a large export no longer
+  freezes the window.
+
 ## 0.14.0 (2026-12-23)
 
 ### Added

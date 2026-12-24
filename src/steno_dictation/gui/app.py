@@ -11,10 +11,11 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QtMsgType, qInstallMessageHandler
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -40,6 +41,7 @@ from steno_dictation.gui.widgets import FolderLink, button, divider, label, tool
 LAYOUT_VERSION = 2
 JOB_FILTER = "Job files (*.yaml *.yml);;All files (*)"
 APP_TITLE = "Steno Dictation Generator"
+UPDATE_CHECK_DELAY_MS = 5_000  # let the window finish starting first
 
 
 def settings_path() -> Path:
@@ -224,6 +226,13 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self.tidy_job_folders)  # after the window shows
         QTimer.singleShot(0, self.prune_scripts)
         QTimer.singleShot(0, self.check_rented)
+        self._show_update()  # found on an earlier day
+        self.state.settings_changed.connect(self._show_update)
+        self._update_timer = QTimer(self, interval=3_600_000)  # the app may stay open for days
+        self._update_timer.timeout.connect(self.auto_check_updates)
+        if restore:  # without the saved settings, when it last checked isn't known
+            self._update_timer.start()
+            QTimer.singleShot(UPDATE_CHECK_DELAY_MS, self.auto_check_updates)
 
     # --- building --------------------------------------------------------------------------
     def _nav_button(self, cls) -> QPushButton:
@@ -327,6 +336,12 @@ class MainWindow(QMainWindow):
         if updates.REPO:  # once the public repository exists
             self._action(h, "Check for &updates…", self.check_updates)
         self._action(h, "&About", self.about)
+
+        # At the menu bar's right end, only while a newer version is known
+        self.update_btn = button("", "update", "ph.arrow-circle-up")
+        self.update_btn.clicked.connect(self._offer_update)
+        self.update_btn.hide()
+        bar.setCornerWidget(self.update_btn, Qt.Corner.TopRightCorner)
 
     def _undo_state(self, *_) -> None:
         self.act_undo.setEnabled(self.state.can_undo())
@@ -684,18 +699,76 @@ class MainWindow(QMainWindow):
 
         run_in_background(updates.check, self._updates_checked)
 
-    def _updates_checked(self, result, error) -> None:
+    def auto_check_updates(self) -> None:
+        """About twice a week, without a word unless there's a newer version. If GitHub can't be
+        reached, the next hourly look tries again."""
+        from steno_dictation.gui.background import run_in_background
+        from steno_dictation.service import updates
+
+        s = self.state.settings
+        if (updates.REPO and s.get("check_updates", True)
+                and updates.due(s.get("updates_checked"), time.time())):  # fmt: skip
+            run_in_background(updates.check, self._auto_checked)
+
+    def _auto_checked(self, result, error) -> None:
+        if error is None:
+            self._remember_update(result)
+
+    def _remember_update(self, result) -> None:
+        """Kept in the settings, so the notice is there at the next start without asking again."""
+        s = self.state.settings
+        s["updates_checked"] = time.time()
+        s["update_found"] = {"latest": result.latest, "url": result.url} if result.newer else None
+        self._show_update()
+
+    def _known_update(self):
+        """The newer version found earlier, or None (none, or it's installed by now)."""
+        from steno_dictation.service import updates
+
+        found = self.state.settings.get("update_found")
+        if not isinstance(found, dict) or not found.get("latest") or not found.get("url"):
+            return None
+        update = updates.Update(updates.current_version(), str(found["latest"]),
+                                str(found["url"]))  # fmt: skip
+        return update if update.newer else None
+
+    def _show_update(self) -> None:
+        update = self._known_update()
+        if update is not None:
+            self.update_btn.setText(f"Update available: {update.latest.lstrip('vV')}")
+            self.update_btn.setToolTip(f"You have version {update.current}. Click to get the new "
+                                       "one.")  # fmt: skip
+        self.update_btn.setVisible(
+            update is not None and bool(self.state.settings.get("check_updates", True))
+        )
+        self.update_btn.adjustSize()
+        bar = self.menuBar()  # it only makes room for its corner when it's laid out again
+        QApplication.sendEvent(bar, QResizeEvent(bar.size(), bar.size()))
+
+    def _offer_update(self) -> None:
+        update = self._known_update()
+        if update is not None:
+            self._ask_to_update(update)
+
+    def _ask_to_update(self, update) -> None:
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
+        if QMessageBox.question(self, "Update available", (
+                f"Version {update.latest.lstrip('vV')} is available (you have {update.current}). "
+                "Open the download page?\n\nTo update, download the installer there, close this "
+                "app, and run it. Your jobs, recordings, and settings stay.")
+        ) == QMessageBox.StandardButton.Yes:  # fmt: skip
+            QDesktopServices.openUrl(QUrl(update.url))
+
+    def _updates_checked(self, result, error) -> None:
+        if error is None:
+            self._remember_update(result)
         if error is not None:
             QMessageBox.information(self, "Check for updates", "Couldn't reach GitHub to check "
                                     "for updates. Check the internet connection.")  # fmt: skip
         elif result.newer:
-            if QMessageBox.question(self, "Update available", f"Version {result.latest} is "
-                                    f"available (you have {result.current}). Open the download "
-                                    "page?") == QMessageBox.StandardButton.Yes:  # fmt: skip
-                QDesktopServices.openUrl(QUrl(result.url))
+            self._ask_to_update(result)
         else:
             QMessageBox.information(
                 self, "Check for updates", f"You have the newest version ({result.current})."

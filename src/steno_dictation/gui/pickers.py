@@ -5,9 +5,10 @@ computer's hardware, Ollama models, and API keys (★ = recommended here)."""
 
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QStandardItemModel
-from PySide6.QtWidgets import QComboBox, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
 from steno_dictation.gui.forms import rich_tip
+from steno_dictation.gui.inputs import ComboBox
 from steno_dictation.gui.widgets import Banner, button, hbox, label
 
 STAR = "★ "
@@ -27,7 +28,7 @@ class VoicePicker(QObject):
     def __init__(self, state, parent=None):
         super().__init__(parent)
         self.state = state
-        self.combo = QComboBox()
+        self.combo = ComboBox()
         self.combo.setToolTip(
             rich_tip(
                 "The voice engine is the program that reads scripts aloud. Each engine has its "
@@ -110,7 +111,7 @@ class WriterPicker(QObject):
     def __init__(self, state, parent=None):
         super().__init__(parent)
         self.state = state
-        self.combo = QComboBox()
+        self.combo = ComboBox()
         self.combo.setToolTip(rich_tip(self.TIP))
         self.combo.currentIndexChanged.connect(self._picked)
         self.note = label("", "caption")
@@ -219,7 +220,7 @@ class WriterInstructions(QWidget):
     def __init__(self, state, parent=None):
         super().__init__(parent)
         self.state = state
-        self.kind = QComboBox()
+        self.kind = ComboBox()
         for key, text in self.KINDS:
             self.kind.addItem(text, key)
         self.kind.setToolTip(rich_tip("Each type of script has its own instructions."))

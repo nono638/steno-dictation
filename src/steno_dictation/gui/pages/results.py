@@ -4,23 +4,35 @@ job's recordings, or every job's (2026-11-01), with a search box. The page id st
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QComboBox,
     QHeaderView,
     QLineEdit,
     QSlider,
     QTableWidget,
     QTableWidgetItem,
+    QWidget,
 )
 
+from steno_dictation.grading.files import read_transcript
 from steno_dictation.gui.forms import rich_tip
+from steno_dictation.gui.inputs import ComboBox
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.pages.base import Page, register
-from steno_dictation.gui.theme import THEME
-from steno_dictation.gui.widgets import Banner, Card, FolderLink, button, hbox, label, tool_button
+from steno_dictation.gui.problems import show_problem
+from steno_dictation.gui.theme import SPACE, THEME
+from steno_dictation.gui.widgets import (
+    Banner,
+    Card,
+    FlowLayout,
+    FolderLink,
+    button,
+    hbox,
+    label,
+    tool_button,
+)
 from steno_dictation.layout import SUMMARY, Take, media_dir
 from steno_dictation.service.results import TakeResult, list_all_takes, list_takes
 
@@ -177,7 +189,7 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         self._takes: list[TakeResult] = []
         self.empty = Banner("No recordings yet. Make them in step 5, Generate audio/video (or "
                             "with Quick start).", "info")  # fmt: skip
-        self.scope = QComboBox()
+        self.scope = ComboBox()
         self.scope.addItem("This job", "job")
         self.scope.addItem("All jobs", "all")
         self.scope.setToolTip("Show this job's recordings, or every recording you've made.")
@@ -228,6 +240,10 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         self.time = label("0:00 / 0:00", "caption", wrap=False)
         self.video_btn = button("Video", "ghost", "ph.film-strip")
         self.key_btn = button("Answer key", "ghost", "ph.file-text")
+        self.copy_btn = button("Copy answer key", "ghost", "ph.copy",
+                               tip="Copy the exact words dictated, to paste into another "
+                                   "program.")  # fmt: skip
+        self.copy_btn.clicked.connect(self._copy_key)
         self.report_btn = button("Pace report", "ghost", "ph.article",
                                  tip="The full check of this recording: the speed of every 30 "
                                      "seconds, the pauses, and words to listen for.")  # fmt: skip
@@ -249,9 +265,12 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         player.body.addWidget(self.now)
         player.body.addWidget(self.pace)
         player.body.addLayout(hbox(self.play_btn, self.slider, self.time))
-        player.body.addLayout(hbox(self.video_btn, self.key_btn, self.report_btn,
-                                   self.folder_btn, self.youtube_btn, None,
-                                   self.grade_btn))  # fmt: skip
+        files = QWidget()
+        flow = FlowLayout(files, spacing=SPACE)  # a second line in a small window
+        for b in (self.video_btn, self.key_btn, self.copy_btn, self.report_btn, self.folder_btn,
+                  self.youtube_btn, self.grade_btn):  # fmt: skip
+            flow.addWidget(b)
+        player.body.addWidget(files)
         summary = button("Open the job summary", "link",
                          tip="One page listing everything this job made: each script and "
                              "recording with its speed and checks.")  # fmt: skip
@@ -345,7 +364,7 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
 
     def _selected(self) -> None:
         t = self._current()
-        for b in (self.play_btn, self.key_btn, self.report_btn, self.folder_btn,
+        for b in (self.play_btn, self.key_btn, self.copy_btn, self.report_btn, self.folder_btn,
                   self.grade_btn, self.youtube_btn):  # fmt: skip
             b.setEnabled(t is not None)
         self.video_btn.setEnabled(t is not None and t.video is not None)
@@ -428,6 +447,22 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             from steno_dictation.gui.youtube_dialog import YouTubeDialog
 
             YouTubeDialog(Take(t.folder), self).exec()
+
+    def _copy_key(self) -> None:
+        t = self._current()
+        if t is None:
+            return
+        try:
+            text = read_transcript(Take(t.folder).answer_key)
+        except Exception as e:  # noqa: BLE001 - shown to the user, explained
+            show_problem(self, "Couldn't read the answer key", e)
+            return
+        QGuiApplication.clipboard().setText(text)
+        self.copy_btn.setText("Copied")
+        QTimer.singleShot(1500, self._copied_shown)
+
+    def _copied_shown(self) -> None:
+        self.copy_btn.setText("Copy answer key")
 
     def _open(self, fn) -> None:
         t = self._current()

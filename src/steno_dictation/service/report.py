@@ -123,12 +123,9 @@ def computer() -> str:
 
 
 def _version() -> str:
-    try:
-        from importlib.metadata import version
+    from steno_dictation import __version__
 
-        return version("steno-dictation")
-    except Exception:  # noqa: BLE001
-        return "?"
+    return __version__
 
 
 def _newest(logs: list[Path]) -> list[Path]:

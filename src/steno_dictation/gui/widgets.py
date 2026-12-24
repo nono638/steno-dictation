@@ -58,7 +58,8 @@ def button(text: str, variant: str | None = None, icon: str | None = None,
     if variant:
         b.setProperty("variant", variant)
     if icon:
-        role = "on_accent" if variant in ("primary", "danger", "hero") else "text2"
+        role = ("on_accent" if variant in ("primary", "danger", "hero") else
+                "accent" if variant == "update" else "text2")  # fmt: skip
         THEME.bind_icon(b, icon, role)
     if tip:
         b.setToolTip(tip)

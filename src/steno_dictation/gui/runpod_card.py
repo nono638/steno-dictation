@@ -15,19 +15,18 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QFormLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from steno_dictation.gui.background import run_in_background
 from steno_dictation.gui.forms import rich_tip
+from steno_dictation.gui.inputs import ComboBox, SpinBox
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.widgets import Card, MoreOptions, button, hbox, label
 from steno_dictation.service import runpod
@@ -245,7 +244,7 @@ class RentedGpuCard(Card):
         box.setSpacing(8)
         form = QFormLayout()
         form.setHorizontalSpacing(12)
-        self.gpu = QComboBox()
+        self.gpu = ComboBox()
         for key, g in runpod.GPU_CHOICES.items():
             self.gpu.addItem(g["label"], key)
             self.gpu.setItemData(self.gpu.count() - 1, g["tip"], Qt.ItemDataRole.ToolTipRole)
@@ -254,7 +253,7 @@ class RentedGpuCard(Card):
             "finish sooner and cost more per hour. If none of the chosen kind is free, the app "
             f"uses the next kind up. Prices are RunPod's in {runpod.PRICES_AS_OF}; they change."
         ))  # fmt: skip
-        self.limit = QComboBox()
+        self.limit = ComboBox()
         for d in runpod.MONTHLY_LIMITS:
             self.limit.addItem(f"${d} a month" if d else "No limit", d)
         self.limit.setToolTip(rich_tip(
@@ -276,20 +275,20 @@ class RentedGpuCard(Card):
         ex = QFormLayout(self.expert)
         ex.setContentsMargins(0, 0, 0, 0)
         ex.setHorizontalSpacing(12)
-        self.idle = QSpinBox(minimum=runpod.LIMITS["idle_s"][0],
+        self.idle = SpinBox(minimum=runpod.LIMITS["idle_s"][0],
                              maximum=runpod.LIMITS["idle_s"][1], suffix=" seconds")  # fmt: skip
         self.idle.setToolTip(rich_tip(
             "How long the rented GPU waits for more work before it turns itself off. It's "
             "billed while it waits. Short is cheaper; longer saves a slow start when you make "
             "recordings one after another."
         ))  # fmt: skip
-        self.max_gpus = QSpinBox(minimum=runpod.LIMITS["max_gpus"][0],
+        self.max_gpus = SpinBox(minimum=runpod.LIMITS["max_gpus"][0],
                                  maximum=runpod.LIMITS["max_gpus"][1])  # fmt: skip
         self.max_gpus.setToolTip(rich_tip(
             "The most rented GPUs working at once. One is plenty: the app makes one recording "
             "at a time. More can only cost more."
         ))  # fmt: skip
-        self.job_minutes = QSpinBox(minimum=runpod.LIMITS["job_minutes"][0],
+        self.job_minutes = SpinBox(minimum=runpod.LIMITS["job_minutes"][0],
                                     maximum=runpod.LIMITS["job_minutes"][1],
                                     suffix=" minutes")  # fmt: skip
         self.job_minutes.setToolTip(rich_tip(

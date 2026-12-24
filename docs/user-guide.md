@@ -7,8 +7,9 @@ here, so you can read them without the app:
   Quick start, the steps, and where your files are
 - [For teachers and students](../src/steno_dictation/gui/help/teachers.md): speeds, NCRA
   words vs. actual words, answer keys, practice sets
-- [Grading your transcript](../src/steno_dictation/gui/help/grading.md): what counts as
-  an error, the options, the score, and the Track progress chart
+- [Grading your transcript](../src/steno_dictation/gui/help/grading.md): how the app
+  finds the recording, the three grades, what counts as an error, the score, and the Track
+  progress chart
 - [Troubleshooting](../src/steno_dictation/gui/help/troubleshooting.md): the usual reasons a
   run doesn't finish, the graphics card, and what the app retries by itself
 - [Using Ollama](../src/steno_dictation/gui/help/ollama.md): the free script writer on your

@@ -11,20 +11,51 @@ change the pass mark. The details follow.
 
 1. Take the dictation with your writer and translate it in your CAT software.
 2. Save the transcript (text, RTF, Word, or PDF) or copy it.
-3. In **Grade transcript**, pick the recording (or press **Grade my transcript** in Play
-   recordings), paste
-   the transcript or press **Open a file…**, choose how to grade, and press **Grade**.
-4. Press **Save to my progress** to keep the result for the chart in Track progress.
+3. In **Grade transcript**, paste the transcript, press **Open a file…**, or drop the file on
+   the box. The app finds the recording it was written from.
+4. Press **Grade**. The result shows three grades side by side; click one to see its errors
+   marked in your transcript.
+5. Press **Save to my progress** to keep the grade you picked for the chart in Track progress.
+   The line above the button says which one that is.
+
+You can change the transcript, the recording, or a rule after grading: the result updates by
+itself.
 
 Your transcript is graded exactly as you wrote it. Nothing corrects it, and it never leaves
 your computer.
 
+## Which recording it's checked against
+
+When you paste a transcript, the app compares it with the answer key of every recording you've
+made and picks the one it matches. If that isn't the one that was picked, a yellow message names
+both, and **Go back to the other recording** undoes it. If you pick a recording yourself after
+pasting, the app keeps your choice and only tells you when another one fits better.
+
+The result always says **Checked against** and the recording's name. A very low score almost
+always means the wrong recording; the app then says so in red.
+
+A short piece of a transcript (fewer than about 20 words), or one with most words wrong, may not
+be recognized. Pick the recording in step 1 then. For a dictation that wasn't made in the app,
+choose **Another answer key file…** at the bottom of the list.
+
+## The three grades
+
+| | Certification exam | Balanced | Most lenient |
+|---|---|---|---|
+| Wrong, dropped, added, and misplaced words | counts | counts | counts |
+| Periods and question marks | counts | counts | |
+| Q, A, and speaker names | counts | counts | |
+| Capital letters | counts | | |
+| Contractions (*do not* for *don't*) | counts | | |
+| Words joined or split (*everyday* for *every day*) | counts | | |
+
+The exam grade is never higher than Balanced, and Balanced is never higher than Most lenient.
+The app remembers the one you used last.
+
 ## What counts as an error
 
-Under **3. How to grade** there are two ready-made ways.
-
-**Like a certification exam** (the usual one) follows the grading guidelines that states
-adapted from NCRA's and NVRA's:
+**Certification exam** follows the grading guidelines that states adapted from NCRA's and
+NVRA's:
 
 | One error each | Not an error |
 |---|---|
@@ -40,19 +71,21 @@ adapted from NCRA's and NVRA's:
 | A missing Q, A, or speaker name (THE COURT:) | |
 | A word joined or split (*everyday* for *every day*) | |
 
-**Words only** checks just the words: capitals, punctuation, Q and A, and contractions
-don't count.
-
-Under **Choose what counts** you can change each rule:
-- **Capital letters must match.** Turn it off to ignore capitalization. A transcript in all
-  capitals is never graded on capitals.
+Under **What counts as an error**, in the result, there's a box for each rule. Tick one and it
+counts; the score and the marks change at once. Rules of your own show as a fourth grade, **My
+rules**, next to the other three.
+- **Capitals.** A transcript in all capitals is never graded on capitals.
+- **Contractions.** Not ticked, *can't*, *cannot*, and *can not* (or *don't* and *do not*) are
+  all right.
+- **Numbers.** Ticked, *5* for *five* is an error.
+- **Q, A, and speaker names.**
+- **Joined or split words.** Ticked, *everyday* for *every day* is an error.
+- **Miss for Ms. or Mrs., OK for okay.** Exams accept these for each other.
 - **Punctuation**: ignore it, grade periods and question marks, or also grade missing commas.
   The answer key's commas were written by the script writer, so grading commas is strict.
-- **Contractions must match.** Turn it off and *can't*, *cannot*, and *can not* (or *don't*
-  and *do not*) are all right.
-- **Numbers must match.** Turn it on and *5* for *five* is an error.
-- **Grade Q, A, and speaker names.**
-- **The pass mark**, 95% unless you change it.
+- **Pass mark**, 95% unless you change it. It's the same for every grade.
+
+Wrong, missing, added, and misplaced words always count. Spaces and line breaks never do.
 
 ## How the score is worked out
 
@@ -80,6 +113,11 @@ your rules. The numbers count the errors, and the list underneath explains each 
   differences. A passage you reworded counts as wrong, added, and dropped words, the way a
   human grader would mark it, but the exact count can differ by one or two from a person's.
 
+## Changing the grade you saved
+
+After saving, click another grade (or change a rule) and press **Save this grade instead**. It
+replaces the grade of that result; it doesn't add a second one.
+
 ## Tags
 
 Tag a result to sort it later. Two tags are there to start: **Serious** (you really tried)
@@ -103,12 +141,17 @@ and a table of results. Pick a **Speed** (for example *200 WPM*), a **Type** (Q&
 charge, literary), and a **Tag** (or *No tag*) to compare like with like. Hover a point for
 its details.
 
+**Score** picks which grade is shown. *As saved* is the one you picked each time. If you didn't
+always pick the same one, choose *Certification exam*, *Balanced*, or *Most lenient*: every
+result is then shown graded that way, so the line shows your writing and not a change of rules.
+
 Each result keeps:
 
 | | |
 |---|---|
 | When | the date and time you saved it |
 | Accuracy, errors, result | the score, as graded (to change these, grade again) |
+| Graded as | the grade you picked when you saved it |
 | Recording | the recording's name, its speed (and whether NCRA or actual words), its type |
 | Tags, feeling, note | yours to add and change |
 | Your transcript | exactly what you pasted or opened, and a printable marked-up copy |
@@ -121,7 +164,8 @@ What you can do with them:
 - **Delete**: remove results for good, with their transcripts. It asks "Are you sure you want
   to delete?" first, and can't be undone.
 - **Export**: save the results in the table as a spreadsheet (CSV) to open in Excel or send to
-  a teacher.
+  a teacher. It has the grade you saved, the three grades, and the accuracy under every
+  combination of rules.
 - **Open marked-up copy**: your transcript with every error marked, to print or share. In
   Grade transcript, **Printable copy** opens the same thing once a result is saved.
 
@@ -132,9 +176,9 @@ folder per result with your transcript, the score and your tags
 
 ## For the curious
 
-- **Where the rules come from.** There is no single national rulebook. The exam preset
+- **Where the rules come from.** There is no single national rulebook. The exam grade
   follows what state guides say, which they adapted from NCRA's and NVRA's guidelines: what
-  is one error, and what isn't an error at all. Where guides differ, **Choose what counts**
+  is one error, and what isn't an error at all. Where guides differ, **What counts as an error**
   lets you set the rule your school or state uses.
 - **How the grader compares.** It first finds the long stretches where your words and the
   key's match, in order. Between those, it works out the smallest set of wrong, dropped,

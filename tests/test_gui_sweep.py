@@ -14,7 +14,8 @@ from gui_helpers import (  # noqa: E402, F401
 
 
 def test_a_grade_is_saved_under_the_recording_it_was_made_against(qtbot, tmp_path):
-    """Grade A, pick B in the list, Save: the result is A's, not B's."""
+    """Grade A, pick B in the list, Save: the grade shown is worked out again against B, and
+    that is what's saved (2026-12-24; before, A's stayed on screen beside B's name)."""
     from steno_dictation.grading import history
 
     a = _fake_recording(tmp_path, name="alpha")
@@ -23,13 +24,16 @@ def test_a_grade_is_saved_under_the_recording_it_was_made_against(qtbot, tmp_pat
     page = win.pages["grade"]
     win.navigate("grade")
     page.recording.setCurrentIndex(page.recording.findData(str(a)))
+    page.recording.activated.emit(page.recording.currentIndex())
     page.transcript.setPlainText("Q. Where were you on the night of the fire?\nA. I was home.\n")
     page.run_grade()
+    assert page._graded.folder == str(a)
     page.recording.setCurrentIndex(page.recording.findData(str(b)))
+    page.recording.activated.emit(page.recording.currentIndex())
     page.save_result()
     (saved,) = history.attempts()
-    assert saved.recording.folder == str(a) and saved.recording.title == (
-        history.Recording.from_take(a).title)  # fmt: skip
+    assert saved.recording.folder == str(b) and saved.recording.title == (
+        history.Recording.from_take(b).title)  # fmt: skip
 
 
 def test_grade_starts_on_the_newest_recording_not_the_last_by_name(qtbot, tmp_path):

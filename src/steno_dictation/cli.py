@@ -157,7 +157,7 @@ def cmd_grade(args) -> int:
     from datetime import datetime
 
     from steno_dictation.errors import UserError
-    from steno_dictation.grading import PRESETS, grade, history, view
+    from steno_dictation.grading import PRESETS, analyze, history, view
     from steno_dictation.grading.files import TRANSCRIPT_TYPES, decode_text, read_transcript
 
     src = Path(args.key)
@@ -186,14 +186,18 @@ def cmd_grade(args) -> int:
         "contractions": False if args.contractions_either_way else None,
         "numbers": True if args.numbers_must_match else None,
         "speakers": False if args.no_speakers else None,
+        "splits": False if args.splits_either_way else None,
         "pass_percent": args.pass_percent,
     }.items() if v is not None}  # fmt: skip
     rules = replace(PRESETS[args.preset], **changes)
-    g = grade(key, transcript, rules, words=rec.words)
+    analysis = analyze(key, transcript, words=rec.words)
+    g = analysis.grade(rules)
     print(view.text(g, rec.title))
+    print(view.scores_text(history.preset_scores(analysis, rules.pass_percent)))
     if args.save:
         now = datetime.now()
-        attempt = history.save(g, transcript, rec, view.html_page(g, rec.title, now), now)
+        attempt = history.save(g, transcript, rec, view.html_page(g, rec.title, now), now,
+                               analysis=analysis)  # fmt: skip
         print(f"saved: {attempt.folder}")
     return 0 if g.passed else 2
 
@@ -580,9 +584,10 @@ def main(argv: list[str] | None = None) -> int:
     gr.add_argument("transcript", help="the student's transcript (.txt .rtf .docx .pdf)")
     gr.add_argument(
         "--preset",
-        choices=("exam", "words"),
+        choices=("exam", "balanced", "words"),
         default="exam",
-        help="exam: like a certification exam (default); words: words only",
+        help="exam: like a certification exam (default); balanced: words, speakers, periods, "
+        "and question marks; words: only the words (most lenient)",
     )
     gr.add_argument("--no-capitals", action="store_true", help="don't grade capitalization")
     gr.add_argument("--punctuation", choices=("none", "sentence", "all"),
@@ -591,6 +596,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="\"do not\" for \"don't\" is fine")  # fmt: skip
     gr.add_argument("--numbers-must-match", action="store_true",
                     help="\"5\" for \"five\" is an error")  # fmt: skip
+    gr.add_argument("--splits-either-way", action="store_true",
+                    help="\"everyday\" for \"every day\" is fine")  # fmt: skip
     gr.add_argument("--no-speakers", action="store_true", help="don't grade Q/A and speakers")
     gr.add_argument("--pass-percent", type=float, help="passing accuracy (default 95)")
     gr.add_argument("--save", action="store_true", help="keep it in the progress history")

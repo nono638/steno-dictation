@@ -30,7 +30,7 @@ def read_transcript(path: Path) -> str:
     if suffix == ".rtf":
         from striprtf.striprtf import rtf_to_text
 
-        text = rtf_to_text(_without_hidden(_rtf_source(path.read_bytes())))
+        text = rtf_to_text(_without_bullets(_without_hidden(_rtf_source(path.read_bytes()))))
         return text.replace("|", "\t")  # striprtf ends each table cell with "|"
     if suffix == ".docx":
         text = _docx_text(path)
@@ -38,7 +38,8 @@ def read_transcript(path: Path) -> str:
         import pdfplumber
 
         with pdfplumber.open(path) as pdf:
-            text = "\n".join(p.extract_text() or "" for p in pdf.pages)
+            # form feeds between pages, so page numbers and running heads can be told apart
+            text = "\f".join(p.extract_text() or "" for p in pdf.pages)
     if not text.strip():
         raise UserError(f"{path.name} has no text in it (it may be a scanned picture). Save the "
                         "transcript from your CAT software as text or RTF instead.")  # fmt: skip
@@ -147,6 +148,17 @@ def _without_hidden(src: str) -> str:
                 out.append(src[i:j])
             i = j
     return "".join(out)
+
+
+_BULLET = re.compile(
+    r"\{\\(?:listtext|pntext)(?![a-zA-Z])(?:[^{}\\]|\\.|\{(?:[^{}\\]|\\.)*\})*\}", re.S
+)
+
+
+def _without_bullets(src: str) -> str:
+    """RTF without the bullets and numbers of automatic lists: the word processor put them
+    there, the student didn't write them."""
+    return _BULLET.sub("", src)
 
 
 def _utf16(raw: bytes) -> str:

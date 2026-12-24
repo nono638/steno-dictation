@@ -5,15 +5,14 @@ it sets can be changed later in the numbered steps."""
 import yaml
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QFormLayout,
     QMessageBox,
     QPlainTextEdit,
-    QSpinBox,
 )
 
 from steno_dictation import layout
 from steno_dictation.gui.forms import rich_tip
+from steno_dictation.gui.inputs import ComboBox, SpinBox
 from steno_dictation.gui.inspire import IdeasDialog, browse_button, surprise_button
 from steno_dictation.gui.learn import HelpDot
 from steno_dictation.gui.pages.base import Page, register
@@ -63,23 +62,23 @@ Grade your transcript in step 7."""
                 "the story from it."
             )
         )
-        self.kind = QComboBox()
+        self.kind = ComboBox()
         for key, text in KINDS:
             self.kind.addItem(text, key)
         self.kind.setToolTip(
             rich_tip("The type of dictation. Choosing one sets its usual test speed below.")
         )
-        self.wpm = QSpinBox(minimum=60, maximum=350, singleStep=5, value=225, suffix=" WPM")
+        self.wpm = SpinBox(minimum=60, maximum=350, singleStep=5, value=225, suffix=" WPM")
         speed_tip = (
             "Words per minute, counted the NCRA way (1.4 syllables = 1 word) over the whole "
             "recording, pauses included. Every 30 seconds is held to it."
         )
         self.wpm.setToolTip(rich_tip(speed_tip))
-        self.minutes = QSpinBox(minimum=1, maximum=30, value=5, suffix=" minutes")
+        self.minutes = SpinBox(minimum=1, maximum=30, value=5, suffix=" minutes")
         self.minutes.setToolTip(
             rich_tip("How long the recording runs. 5 minutes is the usual test length.")
         )
-        self.voices = QSpinBox(minimum=2, maximum=4, value=3, suffix=" voices")
+        self.voices = SpinBox(minimum=2, maximum=4, value=3, suffix=" voices")
         self.voices.setToolTip(
             rich_tip(
                 "Q&A only. 2 = attorney and witness, 3 = plus the judge, 4 = plus the other "

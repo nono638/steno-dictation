@@ -1066,11 +1066,10 @@ def test_grade_a_transcript_and_see_progress(qtbot, tmp_path):
 def test_grading_rules_presets(qtbot, tmp_path):
     win = make_window(qtbot, tmp_path)
     page = win.pages["grade"]
-    assert page.preset.currentData() == "exam"
+    assert page._tile == "exam"
     page.capitals.setChecked(False)
-    assert page.preset.currentData() == "custom"
-    page.preset.setCurrentIndex(page.preset.findData("words"))
-    page._preset_picked()
+    assert page._tile == "custom"
+    page.select_tile("words")
     assert not page.speakers.isChecked() and page.punctuation.currentData() == "none"
     assert page.save_settings()["rules"]["punctuation"] == "none"
 
@@ -1177,10 +1176,11 @@ def test_edit_a_result(qtbot, tmp_path):
     )
     win.navigate("progress")
     prog = win.pages["progress"]
-    assert prog.table.item(0, 4).text() == "7"
-    assert prog.table.item(0, 9).text() == "after a long day"
+    assert prog.table.item(0, 5).text() == "7"
+    assert prog.table.item(0, 10).text() == "after a long day"
     out = tmp_path / "r.csv"
     prog.export_to(out)
+    qtbot.waitUntil(prog.export_btn.isEnabled, timeout=20000)
     assert "after a long day" in out.read_text(encoding="utf-8-sig")
 
 
@@ -1896,6 +1896,7 @@ def test_progress_exports_the_results_unless_cancelled(qtbot, tmp_path, monkeypa
     export.click()  # cancelled
     assert not out.exists()
     export.click()
+    qtbot.waitUntil(export.isEnabled, timeout=20000)
     lines = out.read_text(encoding="utf-8-sig").splitlines()
     assert len(lines) == 4 and "200wpm Q&A Fire Drill" in lines[1]
 
@@ -2442,7 +2443,16 @@ def test_help_report_a_problem_asks_where_to_save_it(qtbot, tmp_path, monkeypatc
     assert picked == ["Save a problem report"] and opened == []
 
 
-def test_help_about_says_the_scripts_arent_fact_checked(qtbot, tmp_path, monkeypatch):
+def project_version() -> str:
+    import tomllib
+
+    from steno_dictation import _paths
+
+    text = (_paths.APP_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    return tomllib.loads(text)["project"]["version"]
+
+
+def test_help_about_says_the_version_and_scripts_arent_fact_checked(qtbot, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
     win = make_window(qtbot, tmp_path)
@@ -2450,6 +2460,7 @@ def test_help_about_says_the_scripts_arent_fact_checked(qtbot, tmp_path, monkeyp
     monkeypatch.setattr(QMessageBox, "about", lambda parent, title, text: about.append(text))
     _help_menu_action(win, "&About").trigger()
     assert "not fact-checked" in about[0]
+    assert f"</b> {project_version()}<br>" in about[0]  # pyproject.toml's, never an older one
 
 
 def test_an_unexpected_error_is_said_plainly_and_the_app_goes_on(qtbot, tmp_path):

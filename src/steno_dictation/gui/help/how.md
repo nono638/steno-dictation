@@ -75,6 +75,11 @@ recordings, and transcripts stay here.
 - **A web page you give as source material.** The app fetches the page itself.
 - **Help → Check for updates.**
 
+**Online by itself**: about twice a week, while it's open, the app asks GitHub (the site it's
+downloaded from) for the newest version number. If yours is older, a button appears at the
+right end of the menu bar; click it to open the download page. Nothing about you or your work
+is sent, and nothing is installed by itself. To turn this off, go to **Settings → Updates**.
+
 ## Why it works best with an NVIDIA graphics card
 
 The voice engine is a large AI model. A graphics card does that kind of arithmetic many

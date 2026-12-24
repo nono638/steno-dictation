@@ -3,7 +3,6 @@ Quick start, and the Browse ideas window. The ideas are ``generate/inspirations.
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QLineEdit,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
 from steno_dictation.generate import inspirations
 from steno_dictation.generate.inspirations import TONE_LABELS, Inspiration
 from steno_dictation.gui.forms import rich_tip
+from steno_dictation.gui.inputs import ComboBox
 from steno_dictation.gui.widgets import button, hbox, label
 
 KIND_LABELS = {"qa": "Q&A testimony", "jury_charge": "Jury charge", "literary": "Literary"}
@@ -65,13 +65,13 @@ class IdeasDialog(QDialog):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search: llama, patent, maritime, will…")
         self.search.setClearButtonEnabled(True)
-        self.tone = QComboBox()
+        self.tone = ComboBox()
         self.tone.addItem("All ideas", None)
         for key, text in TONE_LABELS.items():
             self.tone.addItem(text, key)
         self.tone.setToolTip(rich_tip("Fun: unusual, funny cases. Classic: typical exam "
                                       "material."))  # fmt: skip
-        self.kind = QComboBox()
+        self.kind = ComboBox()
         self.kind.addItem("Any type", None)
         for key, text in KIND_LABELS.items():
             self.kind.addItem(text, key)

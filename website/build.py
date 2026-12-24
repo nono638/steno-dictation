@@ -16,7 +16,6 @@ import argparse
 import functools
 import hashlib
 import html
-import json
 import posixpath
 import re
 import shutil
@@ -35,8 +34,7 @@ OUT = ROOT / "build" / "website"
 NAME = "Steno Dictation Generator"
 HELP = "src/steno_dictation/gui/help/"
 INSTALLER = "Steno-Dictation-Generator-Setup-{}.exe"  # steno-dictation.iss: OutputBaseFilename
-SPEEDS = (140, 180, 200, 225)
-CSP = ("default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; "
+CSP = ("default-src 'none'; img-src 'self'; style-src 'self'; "
        "base-uri 'self'; form-action 'none'")  # fmt: skip
 
 
@@ -283,7 +281,6 @@ def layout(cfg: Config, slug: str, title: str, about: str, body: str, kind: str)
     if slug == "404":  # served for any missing address, however deep
         base = f'<base href="/{cfg.address.split("/", 3)[3] if cfg.address else ""}">\n'
     report = f'<a href="{cfg.github}/issues">Report a problem</a>. ' if cfg.github else ""
-    script = '<script src="static/demo.js" defer></script>\n' if slug == "index" else ""
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -298,7 +295,7 @@ def layout(cfg: Config, slug: str, title: str, about: str, body: str, kind: str)
 <meta property="og:type" content="website">
 {social}<link rel="icon" href="static/favicon.ico">
 <link rel="stylesheet" href="static/style.css">
-{script}</head>
+</head>
 <body class="{kind}">
 <a class="skip" href="#main">Skip to the page</a>
 <header class="top">
@@ -373,29 +370,13 @@ def checksum(cfg: Config) -> str:
     )
 
 
-def transcript() -> str:
-    """The front page's transcript. Each word carries its syllables, for the pace demo."""
-    data = json.loads((HERE / "hero.json").read_text(encoding="utf-8"))
-    out = []
-    for speaker, line in data["lines"]:
-        words = " ".join(
-            f'<span data-s="{syllables(w, data["syllables"])}">{html.escape(w)}</span>'
-            for w in line.split()
-        )
-        out.append(f'<p class="{speaker.lower()}"><b>{speaker}.</b> {words}</p>')
-    return "\n".join(out)
-
-
-def syllables(word: str, table: dict[str, int]) -> int:
-    return table.get(word.strip(".,?").lower(), 1)
-
-
 def shot(name: str, alt: str) -> str:
     """A screenshot that follows light and dark."""
+    lazy = "" if name == "app" else ' loading="lazy"'  # the first thing on the page
     width, height = webp_size(HERE / "static" / "shots" / f"{name}-light.webp")
     return (f'<picture><source srcset="static/shots/{name}-dark.webp" '
             f'media="(prefers-color-scheme: dark)"><img src="static/shots/{name}-light.webp" '
-            f'alt="{html.escape(alt)}" width="{width}" height="{height}" loading="lazy">'
+            f'alt="{html.escape(alt)}" width="{width}" height="{height}"{lazy}>'
             "</picture>")  # fmt: skip
 
 
@@ -416,11 +397,6 @@ def landing(cfg: Config) -> str:
     parts = {
         "download": download(cfg),
         "checksum": checksum(cfg),
-        "transcript": transcript(),
-        "numbers": "".join(f"<li>{n}</li>" for n in range(1, 41)),
-        "speeds": "".join(
-            f'<label><input type="radio" name="wpm" value="{s}"{" checked" * (s == 225)}>'
-            f"<span>{s}</span></label>" for s in SPEEDS),
         "source": (f' The source code is <a href="{cfg.github}">on GitHub</a>.'
                    if cfg.github else ""),
         "ways": "Three" if cfg.runpod else "Two",

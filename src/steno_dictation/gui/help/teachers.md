@@ -37,8 +37,8 @@ speech check notes where it doesn't hear 3 or more words in a row. Play recordin
 words are missing. Speaker
 introductions at the start aren't in the answer key and aren't timed.
 
-Transcribe the recording, then grade it in step 7, **Grade transcript**: it marks every error the way a
-certification exam counts them and gives your accuracy. **Track progress** (step 8) charts your
+Transcribe the recording, then grade it in step 7, **Grade transcript**: it marks every error and
+gives your accuracy three ways: as on a certification exam, balanced, and most lenient. **Track progress** (step 8) charts your
 saved scores over time. See *Grading your transcript*.
 
 ## Making practice sets

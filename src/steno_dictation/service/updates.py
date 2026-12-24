@@ -1,13 +1,15 @@
-"""Help → Check for updates (2026-11-01): compares this version with the newest GitHub release.
+"""Compares this version with the newest GitHub release: Help → Check for updates (2026-11-01),
+and by itself about twice a week while the app is open (2026-12-24; Settings → Updates turns
+that off). It only tells the user: nothing is downloaded or installed.
 
 ``REPO`` is set once the public repository exists ("owner/name"); until then the menu item is
-hidden. Only checks when asked (nothing runs in the background), and sends nothing but the
-request for the latest release.
+hidden and nothing is checked. Sends nothing but the request for the latest release.
 """
 
 from dataclasses import dataclass
 
 REPO = "nono638/steno-dictation"
+CHECK_EVERY_S = 3.5 * 24 * 3600  # about twice a week
 
 
 @dataclass(frozen=True)
@@ -36,13 +38,19 @@ def _key(version: str) -> tuple:
     return tuple(parts), final
 
 
-def current_version() -> str:
-    try:
-        from importlib.metadata import version
+def due(last: object, now: float) -> bool:
+    """Whether to check again by itself. ``last``: when GitHub last answered (seconds since
+    1970), from the settings file: missing, damaged, or in the future (the clock was wrong)
+    counts as never."""
+    if isinstance(last, bool) or not isinstance(last, int | float):
+        return True
+    return not 0 <= now - last < CHECK_EVERY_S
 
-        return version("steno-dictation")
-    except Exception:  # noqa: BLE001 - running from an unusual layout
-        return "0"
+
+def current_version() -> str:
+    from steno_dictation import __version__
+
+    return __version__
 
 
 def check(repo: str = REPO, timeout: float = 10.0) -> Update:

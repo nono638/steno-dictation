@@ -1,5 +1,5 @@
 """Settings, in the order people care about them: how the app looks and sounds, grading,
-videos, where files go and what's cleaned up, commercial use, a pointer to Rent a GPU
+videos, where files go and what's cleaned up, updates, commercial use, a pointer to Rent a GPU
 (RunPod, ``gui/pages/rent_gpu.py``); then, under an "Advanced"
 heading, cloud script writers (API keys), what the app found on this computer, and the job
 file. App-level choices live in ``state.settings`` and are saved with the window layout."""
@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QRadioButton,
-    QSpinBox,
     QVBoxLayout,
 )
 
 from steno_dictation.gui.forms import rich_tip
+from steno_dictation.gui.inputs import SpinBox
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.pages.base import Page, register
 from steno_dictation.gui.theme import THEME
@@ -92,6 +92,9 @@ only then deletes the old folder. The app then starts again to use the new folde
 
 **Earlier scripts** are the scripts of past sessions. They stay on disk until this setting
 deletes them (checked each time the app starts). Recordings are never deleted.
+
+**Updates**: about twice a week the app looks on GitHub for a newer version, and shows a
+button at the right end of the menu bar if there is one. Nothing is installed by itself.
 
 **Commercial use**: tick it if you sell the recordings or use them in paid teaching. The app
 then offers only voice engines that may be used that way.
@@ -169,7 +172,7 @@ for those steps."""
 
         self.prune = QCheckBox("Delete scripts from earlier sessions after")
         self.prune.toggled.connect(self._prune_changed)
-        self.keep_days = QSpinBox(minimum=1, maximum=3650, value=DEFAULT_KEEP_DAYS)
+        self.keep_days = SpinBox(minimum=1, maximum=3650, value=DEFAULT_KEEP_DAYS)
         self.keep_days.setSuffix(" days")
         self.keep_days.setFixedWidth(110)
         self.keep_days.valueChanged.connect(self._prune_changed)
@@ -258,6 +261,19 @@ for those steps."""
         grading = Card("Grading", "The grading rules themselves are in step 7, Grade transcript.")
         grading.body.addWidget(self.ask_feeling)
 
+        self.check_updates = QCheckBox("Tell me when there's a new version")
+        self.check_updates.setToolTip(
+            rich_tip(
+                "About twice a week, while the app is open, it asks GitHub (the site the app is "
+                "downloaded from) for the newest version number. If yours is older, a button "
+                "appears at the right end of the menu bar. Nothing about you or your work is "
+                "sent, and nothing is downloaded or installed by itself."
+            )
+        )
+        self.check_updates.toggled.connect(self._check_updates)
+        updates = Card("Updates", "To check right now: Help → Check for updates.")
+        updates.body.addWidget(self.check_updates)
+
         view_job = button("View the job file", "ghost", "ph.file-text",
                           "Show this job's choices as text, and whether anything is missing. "
                           "You can't change them here.")  # fmt: skip
@@ -297,7 +313,7 @@ for those steps."""
         rented = Card("Rented cloud GPUs (RunPod)", "Renting a GPU from RunPod has its own "
                       "page: Rent a GPU, at the top of the sidebar.")  # fmt: skip
         rented.body.addLayout(hbox(self.open_rented, self.rented_status, None))
-        for w in (theme, sound, grading, pictures, where, earlier, lic, rented,
+        for w in (theme, sound, grading, pictures, where, earlier, updates, lic, rented,
                   self.advanced, advanced_note, retry, keys, computer, job):  # fmt: skip
             self.content.addWidget(w)
         state.system.updated.connect(self._show_system)
@@ -704,6 +720,10 @@ for those steps."""
     def _ask_feeling(self, on: bool) -> None:
         self.state.settings["ask_feeling"] = on
 
+    def _check_updates(self, on: bool) -> None:
+        self.state.settings["check_updates"] = on
+        self.state.settings_changed.emit()  # the menu bar's notice
+
     def _test_chime(self) -> None:
         win = self.window()
         if hasattr(win, "chimes"):
@@ -740,6 +760,9 @@ for those steps."""
         self.ask_feeling.blockSignals(True)
         self.ask_feeling.setChecked(bool(self.state.settings.get("ask_feeling", False)))
         self.ask_feeling.blockSignals(False)
+        self.check_updates.blockSignals(True)
+        self.check_updates.setChecked(bool(self.state.settings.get("check_updates", True)))
+        self.check_updates.blockSignals(False)
         from steno_dictation.service.scripts import DEFAULT_KEEP_DAYS
 
         for w in (self.prune, self.keep_days):
