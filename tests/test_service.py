@@ -714,12 +714,12 @@ class _FakeOllama:
         self.post_fails = post_fails  # the first N unload requests fail
         self.posts = []
 
-    def post(self, url, json, timeout):
+    def post(self, url, json, timeout, trust_env):
         self.posts.append((url, json))
         if len(self.posts) <= self.post_fails:
             raise OSError("connection reset")
 
-    def get(self, url, timeout):
+    def get(self, url, timeout, trust_env):
         if self.ps_fails:
             raise OSError("connection refused")
         loaded = self.loaded_checks.pop(0) if self.loaded_checks else True

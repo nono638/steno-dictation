@@ -99,6 +99,22 @@ def test_without_a_stored_key_nothing_is_sent(fake, monkeypatch):
     assert e.value.kind == "key" and fake.calls == []
 
 
+@pytest.mark.parametrize(
+    "key", ["rpa_ABCDEFGH\u2026WXYZ", "rpa_ABCDEFGH\nWXYZ", "rpa_AB WXYZ", "  "]
+)
+def test_a_key_that_cant_be_sent_is_a_key_problem_and_is_never_repeated(fake, key):
+    with pytest.raises(runpod.RunPodError) as e:
+        runpod.check_account(key)
+    assert e.value.kind == "key" and "whole key again" in str(e.value) and fake.calls == []
+    assert "WXYZ" not in str(e.value) and "ABCD" not in str(e.value)
+
+
+def test_a_line_break_after_the_key_is_dropped(fake, monkeypatch):
+    monkeypatch.setenv("RUNPOD_API_KEY", f" {KEY}\n")
+    runpod.check_account()
+    assert fake.keys == {f"Bearer {KEY}"}
+
+
 def test_an_answer_that_isnt_json_is_runpod_being_busy(fake):
     """A proxy's error page, say."""
     fake.faults = [["GET", "/v2/serverless", "html", 1]]
@@ -221,9 +237,11 @@ def test_a_key_that_isnt_a_runpod_key_is_refused_before_sending(qtbot, tmp_path,
     monkeypatch.setattr(runpod, "check_account", lambda key=None: sent.append(key))
     dlg = ConnectDialog()
     qtbot.addWidget(dlg)
-    dlg.entry.setText("sk-ant-not-runpod-key-123456")
-    dlg._check()
-    assert "starts with rpa_" in dlg.note.text() and sent == [] and not dlg.saved
+    for wrong in ("sk-ant-not-runpod-key-123456", "rpa_ABCDEFGH\u2026WXYZ"):  # copied shortened
+        dlg.note.clear()
+        dlg.entry.setText(wrong)
+        dlg._check()
+        assert "starts with rpa_" in dlg.note.text() and sent == [] and not dlg.saved
 
 
 def test_help_has_the_runpod_topic(qtbot, tmp_path):

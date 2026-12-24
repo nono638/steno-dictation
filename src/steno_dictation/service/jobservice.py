@@ -7,7 +7,7 @@ afterwards can't change work in progress. While it runs, the only control is ``s
 kills the whole process tree at once (TTS engine workers included), waits until every process
 in it is gone (so their VRAM is free), and, if the run was writing scripts, asks Ollama to
 unload its model, since Ollama is a separate server we don't own; and it cancels what the run
-left on a rented GPU (``rental.cancel_leftovers``; also when a run fails).
+left on a rented GPU (``rental.cancel_leftovers``; also when a run fails or is done).
 
 Listeners get ``RunEvent``s in order, on the service's dispatcher thread; a front end must hand
 them to its own thread (the GUI does this with a queued Qt signal).
@@ -402,14 +402,14 @@ class JobService:
                     _unload_ollama(llm)
                 except Exception:
                     logger.exception("run %d: couldn't unload the script writer", run_id)
-            if state is not RunState.DONE:
-                # ...nor can it cancel its work on a rented GPU, which costs money until it ends.
-                # Also while still STOPPING: the next run sends work to the same place.
-                left = _cancel_rented()
-                if left:
-                    with self._lock:
-                        self._info = replace(self._info, warnings=(*self._info.warnings, left))
-                        self._events.put(RunEvent(run_id, "warning", {"text": left}))
+            # ...nor can it cancel its work on a rented GPU, which costs money until it ends.
+            # Also while still STOPPING: the next run sends work to the same place. And after a
+            # run that's done: one whose pace check lost the connection couldn't cancel it.
+            left = _cancel_rented()
+            if left:
+                with self._lock:
+                    self._info = replace(self._info, warnings=(*self._info.warnings, left))
+                    self._events.put(RunEvent(run_id, "warning", {"text": left}))
             with self._lock:
                 self._proc = self._tree = self._locks = None
                 locks.release()
@@ -427,7 +427,7 @@ class JobService:
 
 # --- helpers -----------------------------------------------------------------------------------
 def _cancel_rented() -> str:
-    """Cancel what a run that didn't finish left on RunPod (nothing is asked of RunPod when it
+    """Cancel what a run left on RunPod (nothing is asked of RunPod when it
     left nothing). Returns a warning when that didn't work."""
     from steno_dictation.service import rental
 
@@ -448,20 +448,22 @@ def _unload_ollama(llm: dict, settle_s: float = 15.0) -> None:
         return
     import httpx
 
+    from steno_dictation.llm.base import is_loopback
     from steno_dictation.llm.ollama import ollama_host
 
     host = (llm.get("host") or ollama_host()).rstrip("/")
+    trust_env = not is_loopback(host)  # this computer's Ollama is never asked by proxy
     deadline = time.monotonic() + settle_s
     while True:
         try:  # keep_alive 0 with no prompt unloads immediately
             httpx.post(f"{host}/api/generate", json={"model": llm["model"], "keep_alive": 0},
-                       timeout=10)  # fmt: skip
+                       timeout=10, trust_env=trust_env)  # fmt: skip
         except Exception:
             pass
         time.sleep(1.0)
         try:
-            loaded = [m.get("name") for m in
-                      httpx.get(f"{host}/api/ps", timeout=5).json().get("models", [])]  # fmt: skip
+            ps = httpx.get(f"{host}/api/ps", timeout=5, trust_env=trust_env).json()
+            loaded = [m.get("name") for m in ps.get("models", [])]
         except Exception:
             return
         if llm["model"] not in loaded or time.monotonic() > deadline:

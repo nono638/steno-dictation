@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 
 from steno_dictation import fileio
+from steno_dictation.awake import awake
 from steno_dictation.service import installer
 
 log = logging.getLogger(__name__)
@@ -136,7 +137,8 @@ def main(argv: list[str] | None = None) -> int:
     results = []
     for name, step in parts:
         try:
-            result = step(progress)
+            with awake():  # many GB: the computer mustn't go to sleep meanwhile
+                result = step(progress)
         except Exception:  # one part failing never stops the others; Set up offers it again
             log.exception("Setup couldn't get %s", name)
             result = "failed"

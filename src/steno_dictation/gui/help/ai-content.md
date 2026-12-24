@@ -62,8 +62,11 @@ still come out wrong.
 |---|---|---|
 | Your topic, guidance, and words | stay on this computer | sent to that company |
 | Your source material | stays on this computer | sent to that company |
-| Recordings, the answer key | made on this computer | made on this computer |
+| Recordings, the answer key | made on this computer* | made on this computer* |
 | Your transcripts and grades | stay on this computer | stay on this computer |
+
+\* Unless you rent a GPU from RunPod. Then the script's text, the voice samples, and the finished
+sound go to RunPod, whichever writer you use. See *Rented cloud GPUs (RunPod)*.
 
 A web page you give as a source is fetched by the app itself, from this computer. Ollama's
 *online* writers also send your text away, so the app refuses them unless you allow them

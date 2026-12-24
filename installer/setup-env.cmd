@@ -14,6 +14,13 @@ rem (the app was open, or antivirus was scanning them).
 rem Argument 1 (2026-11-21): "core" for a RunPod-only install, which leaves out the local-gpu
 rem group (PyTorch, Whisper, NVIDIA's libraries: most of the download) and doesn't check them;
 rem anything else (or nothing) installs everything. venv\.steno-compute keeps the choice.
+rem A download that failed is tried once more (2026-12-24), unless Setup's Stop ended it: Setup
+rem writes logs\install-stop.txt before it stops uv. If this try's output names a certificate
+rem that wasn't accepted, the second try uses uv's own list of certificates instead of Windows'
+rem (venv\.steno-own-certs remembers that for Set up's downloads, service\installer.py).
+rem The check imports the app's package first, which stands in for a missing Visual C++ Runtime
+rem (steno_dictation\_vcruntime.py), then what a run's own process needs: PySide6 brings its own
+rem copy of that runtime, so importing only the window's modules missed that runs couldn't start.
 rem Redirections go before echo: "echo %RC%> file" with a one-digit RC is a handle redirection
 rem ("0>", "1>", "2>"), which writes nothing (2026-11-11).
 setlocal
@@ -34,13 +41,20 @@ rem Windows' certificates: antivirus and company proxies that inspect HTTPS add 
 set "UV_SYSTEM_CERTS=1"
 rem compiled now, so the first start isn't slow
 set "UV_COMPILE_BYTECODE=1"
+rem slow school and hotel networks: wait longer, try more often, fewer downloads at a time
+set "UV_HTTP_TIMEOUT=120"
+set "UV_HTTP_RETRIES=8"
+set "UV_CONCURRENT_DOWNLOADS=4"
+rem Windows' own tools by their full path: another find.exe (Git's, say) may come first
+set "SYS=%SystemRoot%\System32"
 set "LOG=%DATA%\logs\install.log"
+set "STOPFILE=%DATA%\logs\install-stop.txt"
 set "GROUPS=--group local-gpu"
-set "CHECK=import torch, ctranslate2, PySide6.QtWidgets, steno_dictation.gui.app"
+set "CHECK=import steno_dictation, torch, ctranslate2, spacy, soxr, python_stretch, soundfile, PySide6.QtWidgets, steno_dictation.gui.app; from steno_dictation.audio import vad; vad._model()"
 set "COMPUTE=local"
 if /i "%~1"=="core" (
   set "GROUPS="
-  set "CHECK=import PySide6.QtWidgets, steno_dictation.gui.app"
+  set "CHECK=import steno_dictation, spacy, soxr, python_stretch, soundfile, PySide6.QtWidgets, steno_dictation.gui.app"
   set "COMPUTE=runpod"
 )
 if not exist "%DATA%\logs" mkdir "%DATA%\logs"
@@ -60,18 +74,32 @@ set "RC=%errorlevel%"
 exit /b %RC%
 
 :sync
-rem where this try's output starts in install.log, to look for "files in use" in it only
-set "BEFORE=0"
-for /f %%n in ('type "%LOG%" ^| find /c /v ""') do set "BEFORE=%%n"
-"%APP%.tools\uv\uv.exe" sync --project "%APP%." --frozen --no-default-groups %GROUPS% --no-progress >> "%LOG%" 2>&1
+call :download
 if not errorlevel 1 goto synced
-more +%BEFORE% "%LOG%" | findstr /l /i /c:"(os error 5)" /c:"(os error 32)" /c:"Access is denied" /c:"used by another process" >nul
+if exist "%STOPFILE%" exit /b 1
+>>"%LOG%" echo %date% %time% trying once more (Windows' certificates: %UV_SYSTEM_CERTS%)
+call :download
+if not errorlevel 1 goto synced
+exit /b %errorlevel%
+
+:download
+rem where this try's output starts in install.log, to look for its errors only
+set "BEFORE=0"
+for /f %%n in ('type "%LOG%" ^| "%SYS%\find.exe" /c /v ""') do set "BEFORE=%%n"
+"%APP%.tools\uv\uv.exe" sync --project "%APP%." --frozen --no-default-groups %GROUPS% --no-progress >> "%LOG%" 2>&1
+if "%errorlevel%"=="0" exit /b 0
+"%SYS%\more.com" +%BEFORE% "%LOG%" | "%SYS%\findstr.exe" /l /i /c:"UnknownIssuer" /c:"invalid peer certificate" /c:"certificate chain" >nul
+if not errorlevel 1 set "UV_SYSTEM_CERTS=0"
+"%SYS%\more.com" +%BEFORE% "%LOG%" | "%SYS%\findstr.exe" /l /i /c:"(os error 5)" /c:"(os error 32)" /c:"Access is denied" /c:"used by another process" >nul
 if not errorlevel 1 exit /b 3
 exit /b 1
+
 :synced
+if exist "%STOPFILE%" exit /b 1
 rem the downloads are in the venv now; the cache copy isn't needed again (saves about 3 GB)
 "%APP%.tools\uv\uv.exe" cache prune >> "%LOG%" 2>&1
-rem check that the main libraries load: torch and ctranslate2 need the Visual C++ Runtime
+if exist "%STOPFILE%" exit /b 1
+rem check that the main libraries load (see the top)
 >>"%LOG%" echo checking that the libraries load
 pushd "%APP%src"
 "%DATA%\venv\Scripts\python.exe" -E -s -c "%CHECK%; print('libraries load')" >> "%LOG%" 2>&1
@@ -79,5 +107,8 @@ set "LOADED=%errorlevel%"
 popd
 if not "%LOADED%"=="0" exit /b 2
 >"%DATA%\venv\.steno-compute" echo %COMPUTE%
+if exist "%DATA%\venv\.steno-gpu-unfinished" del "%DATA%\venv\.steno-gpu-unfinished"
+if exist "%DATA%\venv\.steno-own-certs" del "%DATA%\venv\.steno-own-certs"
+if "%UV_SYSTEM_CERTS%"=="0" >"%DATA%\venv\.steno-own-certs" echo ok
 >"%DATA%\venv\.steno-ok" echo ok
 exit /b 0

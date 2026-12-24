@@ -508,3 +508,27 @@ def test_a_copy_of_a_draft_written_today_isnt_the_recordings_own_script(state):
     layout.Take(own.parent).copied.write_text(
         f'{{"text": "{_script_hash(read_script(own))}"}}', encoding="utf-8")
     assert state.script_status(own) == "earlier"
+
+
+@pytest.mark.parametrize("path, value", [
+    (("idea",), "a barn fire"), (("drafts",), [{"name": "a", "minutes": 5.0}]),
+    (("drafts", 0, "name"), "a"), (("llm", "model"), None),
+])  # fmt: skip
+def test_setting_the_value_already_there_is_no_edit(state, path, value):
+    """Leaving a field untouched marked the job unsaved and cleared Redo."""
+    state.set(("drafts",), [{"name": "a", "minutes": 5.0}])
+    state.set(("idea",), "a barn fire")
+    state.set(("guidance",), "short answers")
+    state.undo()
+    state._set_dirty(False)
+    steps = len(state._undo)
+    state.set(path, value)
+    assert not state.dirty and state.can_redo() and len(state._undo) == steps
+
+
+def test_a_list_changed_in_place_still_counts_as_an_edit(state):
+    state._set_dirty(False)
+    drafts = state.get("drafts")
+    drafts[0]["minutes"] = 9
+    state.set(("drafts",), drafts)
+    assert state.dirty and state.can_undo()

@@ -144,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     warnings.formatwarning = _one_line_warning
     try:
         from steno_dictation.applog import describe
+        from steno_dictation.awake import awake
         from steno_dictation.jobs import load_job, run_job
         from steno_dictation.service.system import describe_hardware
 
@@ -156,9 +157,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:  # noqa: BLE001 - a sensor hiccup must not stop the run
             print(f"couldn't describe the hardware: {type(e).__name__}: {e}", file=sys.stderr)
         job = load_job(args.job)
-        out = run_job(job, args.out_dir, scripts_only=args.scripts_only,
-                      regenerate=args.regenerate, rerecord=args.rerecord,
-                      log=lambda s: emit("log", text=str(s)), events=emit)  # fmt: skip
+        with awake():  # a run can take an hour with nobody at the computer
+            out = run_job(job, args.out_dir, scripts_only=args.scripts_only,
+                          regenerate=args.regenerate, rerecord=args.rerecord,
+                          log=lambda s: emit("log", text=str(s)), events=emit)  # fmt: skip
         emit("done", out_dir=str(out))
         print("done", file=sys.stderr, flush=True)
         return 0

@@ -26,12 +26,11 @@ import json
 import logging
 import math
 import random
-import sys
 import time
 import uuid
-from contextlib import contextmanager
 from pathlib import Path
 
+from steno_dictation.awake import awake
 from steno_dictation.fileio import atomic_write_text
 from steno_dictation.service import runpod, spend
 from steno_dictation.service.runpod import RunPodError
@@ -103,24 +102,6 @@ def _number(value, default: float) -> float:
     return float(value) if ok and value >= 0 else default
 
 
-@contextmanager
-def _awake():
-    """Windows doesn't go to sleep by itself meanwhile (closing the lid still works). Windows
-    ties this to the thread and drops it when the thread or the process ends, a Stop included."""
-    if sys.platform != "win32":
-        yield
-        return
-    import ctypes
-
-    continuous, system = 0x80000000, 0x00000001
-    set_state = ctypes.windll.kernel32.SetThreadExecutionState
-    set_state(continuous | system)
-    try:
-        yield
-    finally:
-        set_state(continuous)
-
-
 class Rental:
     def __init__(self, job_name: str, folder: Path, choices: dict | None = None, log=print,
                  events=None):  # fmt: skip
@@ -156,7 +137,7 @@ class Rental:
                 return reply
             except (OSError, ValueError, KeyError, TypeError, RuntimeError):
                 kept.unlink(missing_ok=True)
-        with _awake():
+        with awake():
             reply = self._work(payload, check)
         atomic_write_text(kept, json.dumps(reply))
         self._kept.append(kept)
@@ -178,6 +159,7 @@ class Rental:
         if self._endpoint is None:
             runpod.require_available()
             cancel_leftovers()  # an earlier run's, before paying for new ones
+            self._refuse_what_cant_be_paid()
             self._event("starting")
             self._say("rented GPU: setting it up on RunPod")
             self._set_up()
@@ -203,6 +185,18 @@ class Rental:
                     raise RunPodError(FAILED[e.why], e.why) from None
                 self._say(f"rented GPU: a piece of work didn't finish ({e.why}); sending it again")
 
+    def _refuse_what_cant_be_paid(self) -> None:
+        """Before anything is set up on RunPod: the monthly limit and the credit. The check
+        before a run only warns about them when the job's recordings exist (``check``)."""
+        self._refuse_past_the_limit(self._seconds_left())
+        credit = runpod.credit(timeout=runpod.QUICK_TIMEOUT_S)
+        if credit is not None and credit < runpod.MIN_CREDIT:
+            raise RunPodError(runpod.NO_CREDIT, "credit")
+
+    def _refuse_past_the_limit(self, seconds: float) -> None:
+        if seconds < MIN_JOB_S:
+            raise RunPodError(runpod.limit_message(self.choices), "limit")
+
     # --- sending ---------------------------------------------------------------------------------
     def _set_up(self) -> None:
         self._endpoint = runpod.ensure_endpoint(self.choices, self._pools)
@@ -225,8 +219,7 @@ class Rental:
 
     def _submit(self, payload: dict) -> dict:
         left = self._seconds_left()
-        if left < MIN_JOB_S:
-            raise RunPodError(runpod.limit_message(self.choices), "limit")
+        self._refuse_past_the_limit(left)
         run_s = int(min(self.choices["job_minutes"] * 60, left))
         life_s = int(run_s + QUEUE_LIMIT_S)
         body = {"input": payload,
@@ -237,7 +230,7 @@ class Rental:
             tries += 1
             job = {"endpoint": self._endpoint, "id": None, "run": self.run, "job": self.job_name,
                    "sent": _now(), "started": None, "run_s": run_s, "life_s": life_s,
-                   "price": self._price()}  # fmt: skip
+                   "price": self._price(), "idle_s": self.choices["idle_s"]}  # fmt: skip
             spend.remember(job)  # before it's sent: see the module docstring
             self._mine[job["token"]] = job
             try:
@@ -540,6 +533,8 @@ def _cancel(job: dict) -> bool:
     if unseen:
         work = min(START_GUESS_S, job.get("run_s", 0))
     seconds = work + (min(START_GUESS_S, waited) if job.get("id") else 0.0)
+    if began:  # its GPU stays on, billed, for the idle time (not in entries before 2026-12-24)
+        seconds += _number(job.get("idle_s"), runpod.DEFAULTS["idle_s"])
     if seconds > 0:
         spend.add(job.get("run", "?"), job.get("job", ""), seconds,
                   seconds / 3600 * _number(job.get("price"), 0.0))  # fmt: skip
@@ -575,21 +570,51 @@ def startup_check() -> None:
         log.warning("couldn't check RunPod at the start: %s", e.kind)
 
 
-def problems(job) -> list[str]:
-    """What would stop this job's recordings on a rented GPU, for the check before a run. Asks
-    RunPod whether the key works and there's credit; rents nothing."""
+def check(job, out_dir: Path, remake: bool = False) -> tuple[list[str], list[str]]:
+    """What would stop this job's recordings on a rented GPU, for the check before a run:
+    (problems, warnings). Asks RunPod whether the key works and there's credit; rents nothing.
+
+    When every recording is there already (and the run isn't to ``remake`` them), trouble with
+    the account is only a warning: making their videos or MP3s needs no GPU, whatever the
+    limit. If one has to be made again after all, ``Rental`` refuses at its first call."""
+    stops = _cant_be_rented(job)
+    if stops:
+        return stops, []
+    trouble = _account_trouble()
+    if not trouble or remake or not _all_made(job, out_dir):
+        return trouble, []
+    return [], ["Your recordings are already made, so this run may not need a rented GPU. If one "
+                "has to be made again, the run stops, because: " + " ".join(trouble)]  # fmt: skip
+
+
+def _all_made(job, out_dir: Path) -> bool:
+    """Every recording of the job is on disk, finished (from these settings or others)."""
+    from steno_dictation import layout
+    from steno_dictation.pipeline.export import read_render
+
+    takes = [layout.Take(layout.recording_dir(Path(out_dir), v.label())) for v in job.variants]
+    return bool(takes) and all(read_render(t) and t.wav.is_file() for t in takes)
+
+
+def _cant_be_rented(job) -> list[str]:
+    """What no rented GPU can do, whatever the account says."""
     from steno_dictation.service.recommend import ENGINE_SPECS
 
     if not runpod.available():
         return [runpod.NOT_AVAILABLE]
-    out = []
     names = {s.id: s.label for s in ENGINE_SPECS}
     other = sorted({v.engine or job.engine for v in job.variants} - {"qwen3tts"})
-    if other:
-        out.append(f"A rented GPU can only use the {names.get('qwen3tts', 'Qwen3-TTS')} voices, "
-                   f"and this job uses {', '.join(names.get(e, e) for e in other)}. Pick "
-                   f"{names.get('qwen3tts', 'Qwen3-TTS')} in step 4, Pick voices & speed, or "
-                   "make these on this computer (step 5, Generate audio/video).")  # fmt: skip
+    if not other:
+        return []
+    return [f"A rented GPU can only use the {names.get('qwen3tts', 'Qwen3-TTS')} voices, "
+            f"and this job uses {', '.join(names.get(e, e) for e in other)}. Pick "
+            f"{names.get('qwen3tts', 'Qwen3-TTS')} in step 4, Pick voices & speed, or "
+            "make these on this computer (step 5, Generate audio/video)."]  # fmt: skip
+
+
+def _account_trouble() -> list[str]:
+    """The monthly limit, the key, and the credit."""
+    out = []
     choices = spend.saved_choices()
     try:
         limit = choices["monthly_limit"]

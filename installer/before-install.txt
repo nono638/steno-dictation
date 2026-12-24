@@ -15,7 +15,7 @@ downloaded again.
 
 2. WHAT TO DOWNLOAD (on this computer, or both)
 - The app's libraries, including PyTorch for your graphics card: about 3.5 GB (needed).
-- Ollama: the free program that runs the script writer, from ollama.com (about 1 GB).
+- Ollama: the free program that runs the script writer, from ollama.com (about 2 GB).
 - The script writer, Gemma 4 by Google: 4 to 18 GB depending on the size you pick. Setup
   recommends the one that suits your graphics card. Or none, and use Claude or ChatGPT.
 - Voices: the Qwen3-TTS voice engine and its voice data, about 10 GB.

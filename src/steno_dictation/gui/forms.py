@@ -198,7 +198,7 @@ class FieldForm(QWidget):
         for name in names:
             ed = FieldEditor(cls, name, multiline=name in multiline, parent=self,
                              labels=(choice_labels or {}).get(name))  # fmt: skip
-            ed.changed.connect(lambda v, n=name: self.state.set((*self.path, n), v, self.source))
+            ed.changed.connect(lambda v, n=name: self._edited(n, v))
             text = (labels or {}).get(name) or name.replace("_", " ").capitalize()
             box = QVBoxLayout()
             box.setSpacing(4)
@@ -222,6 +222,10 @@ class FieldForm(QWidget):
             lay.addLayout(box)
             self.editors[name] = ed
         self.refresh()
+
+    def _edited(self, name: str, value) -> None:
+        if value != self.state.get(*self.path, name, default=self.editors[name].default):
+            self.state.set((*self.path, name), value, self.source)  # (else only left the field)
 
     def refresh(self) -> None:
         for name, ed in self.editors.items():

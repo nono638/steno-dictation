@@ -204,3 +204,20 @@ def test_take_info_counts_only_the_dictation_after_the_introductions(tmp_path):
 
     info = take_info(_take(tmp_path / "t", 20.0, intro_s=4.0))
     assert info.intro_s == 4.0 and info.dictation_s == pytest.approx(20.0, abs=0.01)
+
+
+@pytest.mark.parametrize("pictures", [False, True])
+def test_a_folder_with_a_percent_sign_in_its_name_gets_its_video(tmp_path, pictures):
+    """2026-12-24: ffmpeg took "%d" in the path for a numbered series of pictures."""
+    from PIL import Image
+
+    from steno_dictation.video import make_video
+
+    take = _take(tmp_path / "50%done", 3.0)
+    scenes = []
+    for i in range(2 if pictures else 0):
+        png = take / f"scene_{i}.png"
+        Image.new("RGB", (1344, 768), (90 * i, 50, 50)).save(png)
+        scenes.append((png, 1.5 * i))
+    out = make_video(take, scenes=scenes, log=lambda s: None, retry=False)
+    assert _frame(out, 2.5).any()

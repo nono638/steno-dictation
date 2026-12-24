@@ -4,8 +4,79 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 0.17.0 (2026-12-24)
+
 ### Changed
 - Help → Rented GPUs: times and costs from two real recordings.
+- Setup compares what you picked with your free disk space, and tells you before it downloads.
+- On Windows 10 before version 22H2, Setup says that Ollama can't run there instead of failing to
+  install it.
+- The installation page explains Windows 11's Smart App Control.
+- Setup and Help give Ollama's real download size (about 2 GB). Setup's disk check counts it, and
+  Setup deletes Ollama's installer once it has run.
+- Help and the website's questions page say what a rented GPU gets: the script's text, the voice
+  samples, and the finished sound. Some pages said recordings never leave your computer.
+
+### Fixed
+**On a new or locked-down Windows PC:**
+- Renting a GPU failed on a new computer, because Windows didn't have RunPod's certificate yet.
+- Downloads, the update check, and web sources work where antivirus or a company network inspects
+  secure connections, and a certificate problem is called that, not "check your internet".
+- Recordings no longer fail when your Windows user name has letters outside English (José, 山田).
+- The app no longer loses its look (plain gray buttons, no icons in boxes) when your Windows user name
+  has an accent, an apostrophe, or "&" (José, O'Brien).
+- With rented GPUs, the app works without the Microsoft Visual C++ Runtime, so without
+  administrator rights.
+- The app no longer says Ollama isn't running on networks with a proxy.
+- Setup tries a failed download once more by itself, copes better with slow networks, and tells a
+  missing Windows component from files that antivirus blocked.
+- Set up counts a voice engine as installed only after checking that it starts.
+- When a computer without a graphics card runs out of memory while loading the voices, the app says so,
+  instead of talking about the graphics card.
+
+**Rented GPUs:**
+- If your recordings are already made, you can make their videos and MP3s when the monthly limit is
+  reached, your RunPod credit is used up, or you're offline. The app warns instead of refusing.
+- The app checks your credit and monthly limit before it sets anything up on RunPod, and after every
+  run makes sure no work is left there.
+- When you stop a run, what you spent now includes the time the GPU waits before it turns off.
+- A RunPod key that was copied incompletely now says so, instead of "RunPod is busy".
+
+**Scripts:**
+- In four-voice Q&A, cross-examination is read by the right attorney more often: the app understands
+  "That's all I have, Your Honor", the judge's "Ms. Okafor, you may cross-examine", and headings like
+  "CROSS-EXAMINATION BY MS. OKAFOR".
+- Words to include or avoid are found whichever way the apostrophe is written (driver's, driver’s), and
+  can be written like "Dr. Bell", "St. Louis", or "U.S. attorney".
+- An attorney called "Harris Jr." in your topic is Mr. Harris, not "Mr. Jr", and a stray "Q." is no
+  longer read aloud when the writer puts an attorney's name before the question.
+- Recording names and YouTube titles keep accents and abbreviations: "Café Fire", not "Caf Fire".
+- Duplicating a set of scripts gives the copy a name of its own ("qa-copy"), so recordings no longer
+  get mixed up when you open the job again. If an older job has two sets whose names clash, the app
+  asks you to rename one.
+
+**In the app:**
+- The computer no longer goes to sleep by itself while the app writes, records, or downloads. The
+  screen can still turn off. If it does sleep, the run goes on when it wakes.
+- The window fits small screens and large text sizes: the bar at the bottom is no longer behind the
+  taskbar, the steps on the left scroll, and a window last used on another screen comes back where
+  you can see it. On a narrow screen the Tips panel starts closed (View → Tips for this page).
+- If a recording can't be played, the app says why: no speakers, a missing file, or an "N" edition of
+  Windows without its media features. Plugging in headphones switches the sound to them.
+- During a run, the current step's name is readable and the computer readings aren't cut off.
+- Report a problem offers your real Desktop when OneDrive has moved it.
+- Play recordings: click anywhere on the timeline to jump there; the arrow keys move 5 seconds, Page Up
+  and Page Down 15. A recording stops when a search leaves nothing selected (it played on with no way
+  to stop it).
+- Set up: while one download runs, the other Install buttons wait and say why. They did nothing.
+- The Details button no longer shows the last run's problems during a new run.
+- One Undo takes back everything Quick start changed.
+- Tags renamed or added in Track progress show up right away in Grade transcript.
+- Clicking in and out of a box without changing it no longer marks the job as unsaved.
+- In a script you typed or pasted, a label on a line of its own ("A." or "THE COURT:", with the words
+  on the next line) is no longer read aloud. The same goes for "BY MR. HARRIS" without its colon.
+- Videos can be made when a folder's name has a percent sign in it, such as "50%done".
+- The report of a one-sentence recording no longer says its pauses didn't fit when they did.
 
 ## 0.16.0 (2026-12-24)
 

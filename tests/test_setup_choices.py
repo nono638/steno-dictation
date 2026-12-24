@@ -49,7 +49,7 @@ def test_adding_graphics_card_support_never_runs_in_a_checkout(monkeypatch):
         installer.local_gpu_sync()  # its --no-default-groups would drop dev and kokoro
     monkeypatch.setattr(installer, "INSTALLED", True)
     cmd = installer.local_gpu_sync()
-    assert cmd.args[:1] == ["sync"] and "--group" in cmd.args and "local-gpu" in cmd.args
+    assert cmd.args[:1] == ["run"] and "--group" in cmd.args and "local-gpu" in cmd.args
 
 
 # --- firstrun: Setup's optional downloads ------------------------------------------------------

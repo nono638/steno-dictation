@@ -195,8 +195,11 @@ class OpenAIProvider:
                     key = get_key("openai").reveal()
                 except LookupError as e:
                     raise LLMUnavailable(str(e)) from e
+            direct = {}
+            if self.local:  # a server on this computer is never asked by proxy (see ollama.py)
+                direct["http_client"] = openai.DefaultHttpxClient(trust_env=False)
             self._client = openai.OpenAI(
-                api_key=key, base_url=base_url, timeout=TIMEOUT_S, max_retries=SDK_RETRIES
+                api_key=key, base_url=base_url, timeout=TIMEOUT_S, max_retries=SDK_RETRIES, **direct
             )
         return self._client
 

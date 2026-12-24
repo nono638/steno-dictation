@@ -16,7 +16,10 @@ reproduce. You'll get an answer within a week.
 - **Source material from the web** is fetched by the app with guards against private network
   addresses and oversized downloads, and is treated as untrusted text (fenced off from the
   writer's instructions).
-- **Local by default**: with Ollama nothing leaves the computer. Cloud writers are used only
-  when the person sets them up, and Ollama's cloud models are refused unless allowed.
+- **Local by default**: with Ollama and the voices on this computer, no scripts, recordings, or
+  transcripts leave it. Cloud writers are used only when the person sets them up, and Ollama's
+  cloud models are refused unless allowed. A GPU rented from RunPod, also only when the person
+  chooses it, gets the script's text and the voice samples and makes the sound; it never gets
+  API keys or student transcripts.
 - **Downloads** (models, engine environments) start only when the person clicks, from Hugging
   Face, PyPI, and Ollama.

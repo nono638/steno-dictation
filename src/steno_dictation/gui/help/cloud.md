@@ -11,8 +11,8 @@ Three things to know first:
   what the app asks it to write. It's separate from a Claude or ChatGPT subscription.
 - **It costs a little**: a few cents per script, paid to that company.
 - **Your text is sent to that company**: your topic, guidance, words, and source material.
-  The voices and recordings are still made on this computer, and your transcripts are never
-  sent.
+  Your transcripts are never sent. The recordings are still made on this computer, unless you
+  rent a GPU.
 
 Renting a whole graphics card from RunPod is different: see **Rent a GPU**, at the top of
 the sidebar, and the Help topic *Rented cloud GPUs (RunPod)*.

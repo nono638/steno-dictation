@@ -79,7 +79,9 @@ SVG = {
 
 def asset(name: str, color: str) -> str:
     """Path (forward slashes, for QSS ``url()``) of a small SVG in ``color``, made on demand
-    in the project cache: QSS can only draw check marks and arrows from image files."""
+    in the project cache: QSS can only draw check marks and arrows from image files. In
+    quotes there: a user folder like "José" or "O'Brien" made Qt drop the whole style sheet
+    (2026-12-24)."""
     from steno_dictation._paths import CACHE_DIR
 
     path = CACHE_DIR / "gui" / "assets" / f"{name}-{color.lstrip('#').lower()}.svg"
@@ -121,6 +123,7 @@ QLabel[tone="warn"] {{ color: {p.warn_text}; }}
 
 /* --- sidebar ------------------------------------------------------------------------------ */
 QFrame#sidebar {{ background: {p.sidebar}; border-right: 1px solid {p.border}; }}
+QScrollArea#sidescroll, QWidget#sideBody {{ background: transparent; }}
 QPushButton#nav {{ text-align: left; padding: {2 * s}px {3 * s}px; border: none;
                   border-radius: {rs}px; background: transparent; color: {p.text2};
                   font-size: 10.5pt; }}
@@ -218,17 +221,17 @@ QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {p.border_s
     border-radius: 4px; background: {p.surface}; }}
 QCheckBox::indicator:hover {{ border-color: {p.accent}; }}
 QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent};
-    image: url({check}); }}
+    image: url("{check}"); }}
 QCheckBox::indicator:disabled {{ background: {p.raised}; border-color: {p.border}; }}
 QCheckBox::indicator:checked:disabled {{ background: {p.muted}; border-color: {p.muted}; }}
 QRadioButton::indicator {{ width: 16px; height: 16px; border: 1px solid {p.border_strong};
     border-radius: 8px; background: {p.surface}; }}
 QRadioButton::indicator:hover {{ border-color: {p.accent}; }}
-QRadioButton::indicator:checked {{ border-color: {p.accent}; image: url({dot}); }}
-QComboBox::down-arrow {{ image: url({down}); width: 12px; height: 12px; }}
-QComboBox::down-arrow:disabled {{ image: url({down_muted}); }}
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url({up}); width: 10px; height: 10px; }}
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url({down}); width: 10px;
+QRadioButton::indicator:checked {{ border-color: {p.accent}; image: url("{dot}"); }}
+QComboBox::down-arrow {{ image: url("{down}"); width: 12px; height: 12px; }}
+QComboBox::down-arrow:disabled {{ image: url("{down_muted}"); }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{up}"); width: 10px; height: 10px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{down}"); width: 10px;
     height: 10px; }}
 QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-origin: border;
     subcontrol-position: top right; width: 18px; border: none; }}
@@ -273,8 +276,8 @@ QFrame#runpanel QProgressBar {{ max-height: 10px; min-height: 10px; border-radiu
 QFrame#runpanel QProgressBar::chunk {{ border-radius: 5px; }}
 QLabel[role="step"] {{ color: {p.muted}; padding: 2px {2 * s}px; border-radius: {rs}px; }}
 QLabel[role="step"][state="done"] {{ color: {p.success}; }}
-QLabel[role="step"][state="current"] {{ color: {p.on_accent}; background: {p.accent};
-    font-weight: 600; }}
+QFrame#runpanel QLabel[role="step"][state="current"] {{ color: {p.on_accent};
+    background: {p.accent}; font-weight: 600; }}
 QFrame#runbar QLabel {{ background: transparent; }}
 QDockWidget {{ titlebar-close-icon: none; font-weight: 600; }}
 QDockWidget::title {{ background: {p.sidebar}; padding: {2 * s}px {3 * s}px;

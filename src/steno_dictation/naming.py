@@ -7,6 +7,7 @@ reads like a catalog: "225wpm Q&A 4-voice Blood Spatter Expert.mp4",
 
 import os
 import re
+import unicodedata
 
 KINDS = {"qa": "Q&A", "jury_charge": "Jury Charge", "literary": "Literary"}
 TOPIC_WORDS = 4  # topics are written as 2-3 words; a few more are tolerated, never a sentence
@@ -16,13 +17,16 @@ TEMP_EXTRA = len(".") + len(".12345678.tmp")  # fileio.atomic_path's temporary n
 UNIQUE_EXTRA = len(" (99)")  # unique_name may add this
 MIN_NAME = 24  # never shorter than this, however long the folder: "225wpm Q&A 4-voice Blood"
 _SMALL = {"a", "an", "and", "at", "for", "in", "of", "on", "or", "the", "to", "vs"}
+# letters of any alphabet ("Café"), an abbreviation's periods ("U.S."), a decimal point ("3.5")
+_TOPIC_WORD = re.compile(r"(?:[^\W\d_]\.){2,}|[^\W_](?:[^\W_]|['\-]|(?<=\d)\.(?=\d))*")
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')  # not allowed in Windows file names
 
 
 def short_topic(text: str) -> str:
     """A topic cut to a few title-cased words: "blood spatter expert" -> "Blood Spatter
     Expert"."""
-    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", text or "")[:TOPIC_WORDS]
+    text = unicodedata.normalize("NFC", text or "").replace("’", "'")
+    words = _TOPIC_WORD.findall(text)[:TOPIC_WORDS]
     while len(words) > 1 and words[-1].lower() in _SMALL:
         words.pop()  # "The Silent Sentinels of" -> "The Silent Sentinels"
     return " ".join(w if w[:1].isupper() or (i and w in _SMALL) else w.capitalize()

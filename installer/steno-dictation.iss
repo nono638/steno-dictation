@@ -23,7 +23,7 @@
 ; - torch and ctranslate2 need the Microsoft Visual C++ Runtime, which a fresh Windows lacks
 ;   (import torch fails: "c10.dll ... WinError 126/1114"). Microsoft's terms only let licensed
 ;   Visual Studio users redistribute it, so Setup downloads it from Microsoft's permalink when
-;   it's missing or older than 14.40, checks it's signed by Microsoft, and runs it (one
+;   it's missing or older than 14.44, checks it's signed by Microsoft, and runs it (one
 ;   Windows permission prompt; the runtime is machine-wide). setup-env.cmd then checks that
 ;   the libraries load, so a missing runtime is caught here, not at the first start;
 ; - a user folder with a long path (MAX_PATH, 260 characters) can break Python's imports from
@@ -76,8 +76,9 @@ DisableProgramGroupPage=yes
 LicenseFile=stage\LICENSE
 ; says how much is downloaded during setup and later, before anything is installed
 InfoBeforeFile=before-install.txt
-; the environment setup-env.cmd downloads (about 6 GB on disk), so the disk-space check counts it
-ExtraDiskSpaceRequired=6500000000
+; the smallest environment setup-env.cmd downloads (RunPod only); what the other choices need is
+; checked against the free space in [Code] (EnoughSpace), since it depends on what's picked
+ExtraDiskSpaceRequired=1500000000
 SetupIconFile=stage\src\steno_dictation\gui\assets\steno.ico
 UninstallDisplayIcon={#AppIcon}
 UninstallDisplayName={#AppName}
@@ -129,7 +130,19 @@ Type: filesandordirs; Name: "{localappdata}\Steno Dictation Generator\venv"
 const
   VCKey = 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
   VCUrl = 'https://aka.ms/vc14/vc_redist.x64.exe';  { Microsoft's permalink to the latest }
-  VCMinMinor = 40;  { 14.40+: programs built with newer compilers crash on older runtimes }
+  { 14.44+: programs built with newer compilers crash on older runtimes. The permalink gave
+    14.52 on 2026-12-24 }
+  VCMinMinor = 44;
+  OllamaMinBuild = 19045;  { Windows 10 22H2, the oldest Ollama runs on (docs.ollama.com/windows) }
+  { on disk, in GB, a little over what was measured; the engines and models as in
+    src\steno_dictation\service\installer.py (ENGINE_SIZES_GB + MODEL_SIZES_GB) }
+  CoreDiskGB = 2;
+  LocalDiskGB = 7;
+  OllamaDiskGB = 6;  { while it installs: its 2.1 GB installer and 3.8 GB of files (2026-12-24) }
+  VoicesDiskGB = 10;
+  PicturesDiskGB = 38;
+  SignatureGood = 0;
+  SignatureBad = 3;  { anything else: the check itself didn't run }
   LongPathsKey = 'SYSTEM\CurrentControlSet\Control\FileSystem';
   LongLocalAppData = 50;  { characters; the deepest file in the environment is ~200 below it }
 
@@ -150,6 +163,7 @@ var
   GpuMiB: Integer;  { its memory in MiB, as nvidia-smi says (16376 for a 16 GB card) }
   LocalOk: Boolean;  { the card can run the voices (at least 5 GB, like recommend.card_problem) }
   OllamaThere: Boolean;
+  OllamaRuns: Boolean;  { it's here already, or this Windows is new enough for it }
   { the last install's answers, so an upgrade keeps them (ReadEarlierChoices); '' = first install }
   EarlierCompute, EarlierWriter: String;
   EarlierVoices: Boolean;
@@ -164,6 +178,9 @@ var
 
 function GetTickCount: DWord; external 'GetTickCount@kernel32.dll stdcall';
 function GetCurrentProcessId: Integer; external 'GetCurrentProcessId@kernel32.dll stdcall';
+
+function RunPodOnly: Boolean; forward;
+function EnoughSpace: Boolean; forward;
 
 function EnvironmentReady(): Boolean;
 begin
@@ -186,18 +203,37 @@ begin
     Result := (Major > 14) or ((Major = 14) and (Minor >= VCMinMinor));
 end;
 
-{ True if the file is validly signed by Microsoft (it runs with administrator rights). }
-function SignedByMicrosoft(const FileName: String): Boolean;
+(* Windows' own PowerShell by its full path: a computer's PATH can lack it, or have another
+   program first. Setup is a 32-bit program, so {sysnative} is the real System32. *)
+function PowerShell: String;
+begin
+  Result := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe');
+end;
+
+{ '' if the file is validly signed and the signer's name matches Signer (a PowerShell -like
+  pattern); otherwise why it can't be run: badly signed, or the check itself didn't work
+  (PowerShell blocked, say). Either way the file must not be run. }
+function SignatureProblem(const FileName, Signer, Who: String): String;
 var
   F: String;
   Code: Integer;
 begin
   F := FileName;
   StringChangeEx(F, '''', '''''', True);
-  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "$s = ' +
-    'Get-AuthenticodeSignature -LiteralPath ''' + F + '''; if ($s.Status -eq ''Valid'' -and ' +
-    '$s.SignerCertificate.Subject -like ''*O=Microsoft Corporation*'') { exit 0 } else ' +
-    '{ exit 1 }"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Exec(PowerShell, '-NoProfile -ExecutionPolicy Bypass -Command "try { $s = ' +
+    'Get-AuthenticodeSignature -LiteralPath ''' + F + ''' -ErrorAction Stop } catch ' +
+    '{ exit 4 }; if (-not $s) { exit 4 }; if ($s.Status -eq ''Valid'' -and ' +
+    '$s.SignerCertificate.Subject -like ''' + Signer + ''') { exit 0 } else { exit 3 }"', '',
+    SW_HIDE, ewWaitUntilTerminated, Code) then
+    Code := -1;
+  Log('Signature check of ' + FileName + ': ' + IntToStr(Code));
+  if Code = SignatureGood then
+    Result := ''
+  else if Code = SignatureBad then
+    Result := 'The downloaded file isn''t signed by ' + Who + ', so it wasn''t run.'
+  else
+    Result := 'Setup couldn''t check who signed the downloaded file, so it wasn''t run. ' +
+      '(Windows PowerShell, which does the check, may be blocked on this computer.)';
 end;
 
 { The Visual C++ Runtime, if it's missing or old: downloaded from Microsoft, then installed
@@ -205,7 +241,7 @@ end;
   says what to do. }
 procedure InstallVCRuntime;
 var
-  FileName, Params, Problem: String;
+  FileName, Params, Problem, Effect: String;
   Code: Integer;
 begin
   if VCRuntimeOk() then
@@ -227,8 +263,8 @@ begin
     VCDownloadPage.Hide;
   end;
   FileName := ExpandConstant('{tmp}\vc_redist.x64.exe');
-  if (Problem = '') and not SignedByMicrosoft(FileName) then
-    Problem := 'The downloaded file isn''t signed by Microsoft, so it wasn''t run.';
+  if Problem = '' then
+    Problem := SignatureProblem(FileName, '*O=Microsoft Corporation*', 'Microsoft');
   if Problem = '' then
   begin
     if WizardSilent then
@@ -242,10 +278,17 @@ begin
     else if (Code <> 0) and (Code <> 1638) then  { 1638: a newer one is already installed }
       Problem := 'Its installer stopped with code ' + IntToStr(Code) + '.';
   end;
-  if Problem <> '' then
-    SuppressibleMsgBox('This app needs the Microsoft Visual C++ Runtime, which isn''t on this ' +
-      'computer yet. ' + Problem + #13#10#13#10 + 'Setup continues, but the app may not start ' +
-      'until it''s installed. Download it from ' + VCUrl + ', run it, then run this Setup again.',
+  if Problem = '' then
+    Exit;
+  { the app itself has a stand-in for it (src\steno_dictation\_vcruntime.py), the voices don't }
+  if RunPodOnly then
+    Effect := 'Setup continues, and the app should work without it. '
+  else
+    Effect := 'Setup continues, but recordings can''t be made on this computer until it''s ' +
+      'installed. ';
+  SuppressibleMsgBox('This app uses the Microsoft Visual C++ Runtime, which is missing on this ' +
+      'computer or too old. ' + Problem + #13#10#13#10 + Effect +
+      'To install it yourself, download it from ' + VCUrl + ', run it, then run this Setup again.',
       mbError, MB_OK, IDOK);
 end;
 
@@ -264,7 +307,7 @@ begin
        'have paths longer than Windows allows by default. Turn on Windows'' long paths ' +
        'setting? Windows will ask for permission.', mbConfirmation, MB_YESNO, IDNO) = IDYES then
   begin
-    if not ShellExec('runas', 'reg.exe', 'add "HKLM\' + LongPathsKey + '" /v LongPathsEnabled ' +
+    if not ShellExec('runas', ExpandConstant('{sys}\reg.exe'), 'add "HKLM\' + LongPathsKey + '" /v LongPathsEnabled ' +
                      '/t REG_DWORD /d 1 /f', '', SW_HIDE, ewWaitUntilTerminated, Code) or
        (Code <> 0) then
       SuppressibleMsgBox('Long paths weren''t turned on. If the app doesn''t start, ask ' +
@@ -373,6 +416,12 @@ end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
+  if (not WizardSilent) and ((CurPageID = PartsPage.ID) or
+     ((CurPageID = UsePage.ID) and RunPodOnly)) and not EnoughSpace then
+  begin
+    Result := False;  { stay on the page, to pick less }
+    Exit;
+  end;
   { also called for silent installs, which "click" Next }
   if (CurPageID = wpReady) and (FolderProblem() = '') then
   begin
@@ -457,6 +506,15 @@ begin
             FileExists(ExpandConstant('{commonpf64}\Ollama\ollama.exe'));
 end;
 
+{ Ollama's installer refuses to run on an older Windows. }
+function WindowsRunsOllama: Boolean;
+var
+  Version: TWindowsVersion;
+begin
+  GetWindowsVersionEx(Version);
+  Result := (Version.Major > 10) or ((Version.Major = 10) and (Version.Build >= OllamaMinBuild));
+end;
+
 { The writer that suits this card: the same table as src\steno_dictation\service\recommend.py
   (GEMMA_TIERS, WRITER_MIN_VRAM_GB), tested on RunPod 2026-11-21. Keep the two together. }
 function SuggestedWriter: String;
@@ -510,6 +568,11 @@ end;
   install, or after a RunPod-only one or with a writer not offered now, what suits the card. }
 function FirstWriter: String;
 begin
+  if not OllamaRuns then
+  begin
+    Result := '';
+    Exit;
+  end;
   Result := SuggestedWriter;
   if (EarlierCompute = 'local') or (EarlierCompute = 'both') then
     if (EarlierWriter = '') or (EarlierWriter = 'gemma4:26b') or
@@ -537,7 +600,7 @@ procedure AddWriter(const Tag, Text: String);
 var
   I: Integer;
 begin
-  I := Parts.AddRadioButton(Text, '', 1, Tag = FirstWriter, True, nil);
+  I := Parts.AddRadioButton(Text, '', 1, Tag = FirstWriter, OllamaRuns, nil);
   if I >= GetArrayLength(WriterTags) then
     SetArrayLength(WriterTags, I + 1);
   WriterTags[I] := Tag;
@@ -558,6 +621,7 @@ begin
   DetectGpu;
   ReadEarlierChoices;
   OllamaThere := OllamaInstalled;
+  OllamaRuns := OllamaThere or WindowsRunsOllama;
   if GpuName = '' then
     Card := 'Setup couldn''t find an NVIDIA graphics card (or its driver isn''t installed). ' +
       'Without one, a recording can take hours on this computer; a card rented from RunPod is ' +
@@ -617,11 +681,16 @@ begin
   if OllamaThere then
     ItemOllama := Parts.AddCheckBox('Ollama: runs the script writer on this computer', 'already installed',
       0, True, False, False, False, nil)
+  else if not OllamaRuns then
+    ItemOllama := Parts.AddCheckBox('Ollama, which runs the script writer, needs Windows 10 ' +
+      'version 22H2 or newer, and this Windows is older. Use Claude or ChatGPT to write ' +
+      'scripts, or update Windows and get Ollama later from the app''s Set up page.', '', 0,
+      False, False, False, False, nil)
   else
     ItemOllama := Parts.AddCheckBox('Ollama: a free program that runs the script writer on ' +
-      'this computer (from ollama.com, about 1 GB)', '', 0, True, True, False, True, nil);
+      'this computer (from ollama.com, about 2 GB)', '', 0, True, True, False, True, nil);
   ItemWriter := Parts.AddCheckBox('Script writer: Gemma 4, by Google. Pick a size:', '', 0,
-    True, True, True, True, nil);
+    True, OllamaRuns, True, True, nil);
   AddWriter('gemma4:26b', 'Gemma 4 26B: best scripts, needs a 24 GB card (18 GB download)' + Mark('gemma4:26b'));
   AddWriter('gemma4:26b-a4b-it-qat', 'Gemma 4 26B, compressed: nearly as good, for 16 GB cards (16 GB download)' + Mark('gemma4:26b-a4b-it-qat'));
   AddWriter('gemma4:e4b-it-qat', 'Gemma 4 E4B: smaller and faster, weaker scripts; for 8 to 12 GB cards (6 GB download)' + Mark('gemma4:e4b-it-qat'));
@@ -647,7 +716,7 @@ var
   I: Integer;
 begin
   Result := '';
-  if RunPodOnly or not Parts.Checked[ItemWriter] or Parts.Checked[ItemNoWriter] then
+  if RunPodOnly or not OllamaRuns or not Parts.Checked[ItemWriter] or Parts.Checked[ItemNoWriter] then
     Exit;
   for I := ItemWriter + 1 to ItemNoWriter - 1 do
     if Parts.Checked[I] then
@@ -656,7 +725,7 @@ end;
 
 function WantOllama: Boolean;
 begin
-  Result := (not RunPodOnly) and (not OllamaThere) and Parts.Checked[ItemOllama];
+  Result := (not RunPodOnly) and (not OllamaThere) and OllamaRuns and Parts.Checked[ItemOllama];
 end;
 
 function WantVoices: Boolean;
@@ -667,6 +736,119 @@ end;
 function WantPictures: Boolean;
 begin
   Result := (not RunPodOnly) and Parts.Checked[ItemPictures];
+end;
+
+{ On disk, in GB: the download sizes in the app's list (service\recommend.py GEMMA_TIERS). }
+function WriterDiskGB(const Tag: String): Integer;
+begin
+  if Tag = 'gemma4:26b' then
+    Result := 18
+  else if Tag = 'gemma4:26b-a4b-it-qat' then
+    Result := 16
+  else if Tag = 'gemma4:e4b-it-qat' then
+    Result := 7
+  else if Tag = 'gemma4:e2b-it-qat' then
+    Result := 5
+  else
+    Result := 0;
+end;
+
+{ Where Ollama keeps its models: the user folder, or where the person told it to. }
+function OllamaModels: String;
+begin
+  Result := GetEnv('OLLAMA_MODELS');
+  if Result = '' then
+    Result := ExpandConstant('{%USERPROFILE}\.ollama\models');
+end;
+
+{ GB free on the folder's drive; -1 if Windows doesn't say. }
+function FreeGB(const Folder: String): Integer;
+var
+  Free, Total: Int64;
+begin
+  Result := -1;
+  if GetSpaceOnDisk64(AddBackslash(ExtractFileDrive(Folder)), Free, Total) then
+    Result := Integer(Free div 1073741824);
+end;
+
+{ An engine's environment or model from an earlier install is there and finished (the markers
+  in src\steno_dictation\service\installer.py). }
+function EngineHas(const Engine, Marker: String): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{localappdata}\{#AppName}\engines\') + Engine +
+                       '\.venv\' + Marker);
+end;
+
+{ Compare what's picked (and isn't here yet) with the free space, and ask if it doesn't fit.
+  False: go back and pick less. }
+function EnoughSpace: Boolean;
+var
+  Data, Models, Text: String;
+  App, Writer, Free: Integer;
+begin
+  Result := True;
+  Data := ExpandConstant('{localappdata}\{#AppName}');
+  Models := OllamaModels;
+  App := 0;
+  Writer := 0;
+  if RunPodOnly then
+  begin
+    if not FileExists(Data + '\venv\.steno-ok') then
+      App := CoreDiskGB;
+  end
+  else
+  begin
+    if not DirExists(Data + '\venv\Lib\site-packages\torch') then
+      App := LocalDiskGB;
+    if WantOllama then
+      App := App + OllamaDiskGB;
+    if WantVoices and not (EngineHas('qwen3tts', '.steno-ok') and
+                           EngineHas('qwen3tts', '.model-ok')) then
+      App := App + VoicesDiskGB;
+    if WantPictures and not (EngineHas('imagegen', '.steno-ok') and
+                             EngineHas('imagegen', '.model-ok')) then
+      App := App + PicturesDiskGB;
+    if ChosenWriter <> '' then
+    begin
+      { "gemma4:26b" is manifests\registry.ollama.ai\library\gemma4\26b }
+      Text := ChosenWriter;
+      StringChangeEx(Text, ':', '\', True);
+      if not FileExists(Models + '\manifests\registry.ollama.ai\library\' + Text) then
+        Writer := WriterDiskGB(ChosenWriter);
+    end;
+  end;
+  if CompareText(ExtractFileDrive(Models), ExtractFileDrive(Data)) = 0 then
+  begin
+    App := App + Writer;
+    Text := '';
+    if Writer > 0 then
+      Text := ' (' + IntToStr(Writer) + ' GB of that is the script writer, which Ollama keeps ' +
+        'in ' + Models + ')';
+    Writer := 0;
+  end
+  else
+    Text := '';
+  Free := FreeGB(Data);
+  if (Free >= 0) and (App > Free) then
+    Text := 'What you picked needs about ' + IntToStr(App) + ' GB of disk space' + Text +
+      ', but drive ' + ExtractFileDrive(Data) + ' has only ' + IntToStr(Free) + ' GB free.'
+  else
+  begin
+    Free := FreeGB(Models);
+    if (Writer = 0) or (Free < 0) or (Writer <= Free) then
+      Exit;
+    Text := 'The script writer you picked needs about ' + IntToStr(Writer) + ' GB of disk ' +
+      'space where Ollama keeps its models (' + Models + '), but drive ' +
+      ExtractFileDrive(Models) + ' has only ' + IntToStr(Free) + ' GB free.';
+  end;
+  Log(Text);
+  if RunPodOnly then
+    Text := Text + ' Setup may not be able to finish.' + #13#10#13#10 + 'Go on anyway? ' +
+      'Choose No to go back, then free some space.'
+  else
+    Text := Text + ' Some of it may not download.' + #13#10#13#10 + 'Go on anyway? Choose No ' +
+      'to go back and pick less, or free some space first.';
+  Result := MsgBox(Text, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
 { What the app reads at its first start (src\steno_dictation\service\compute.py). }
@@ -724,17 +906,20 @@ begin
 end;
 
 { Ends the download: kills this copy's uv (found by its path, so another program's uv is never
-  touched) and everything it started. setup-env.cmd then writes its exit code and ends. }
+  touched) and everything it started. setup-env.cmd then writes its exit code and ends:
+  install-stop.txt, written first, tells it not to try the download again. }
 procedure KillDownload;
 var
   Uv: String;
   Code: Integer;
 begin
+  SaveStringToFile(ExpandConstant('{localappdata}\{#AppName}\logs\install-stop.txt'), 'stop',
+                   False);
   Uv := ExpandConstant('{app}\.tools\uv\uv.exe');
   StringChangeEx(Uv, '''', '''''', True);
-  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance ' +
+  Exec(PowerShell, '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance ' +
        'Win32_Process | Where-Object { $_.ExecutablePath -eq ''' + Uv + ''' } | ' +
-       'ForEach-Object { taskkill.exe /F /T /PID $_.ProcessId }"', '', SW_HIDE,
+       'ForEach-Object { & $env:SystemRoot\System32\taskkill.exe /F /T /PID $_.ProcessId }"', '', SW_HIDE,
        ewWaitUntilTerminated, Code);
 end;
 
@@ -866,7 +1051,7 @@ end;
   measures how far it has got, and the page's Stop button works while setup-env.cmd runs. }
 procedure DownloadComponents;
 var
-  Data, ExitFile, ProgressFile, LockFile, Log, Flags, Reading, Mode: String;
+  Data, ExitFile, ProgressFile, LockFile, StopFile, LogFile, Flags, Reading, Mode: String;
   ExitText, ProgressText: AnsiString;
   Code, Loops: Integer;
   Started, Killed: DWord;
@@ -876,9 +1061,11 @@ begin
   ExitFile := Data + '\logs\install-exit.txt';
   ProgressFile := Data + '\logs\install-progress.txt';
   LockFile := Data + '\logs\install-running.lock';
+  StopFile := Data + '\logs\install-stop.txt';
   DeleteFile(ExitFile);
   DeleteFile(ProgressFile);
   DeleteFile(LockFile);
+  DeleteFile(StopFile);
   SeenLock := False;
   StopRequested := False;
   StopButton.Enabled := True;
@@ -909,7 +1096,7 @@ begin
             ewNoWait, Code) then  { if it can't start, no venv\.steno-ok: the error below }
     begin
       { only measures; if it doesn't start, the bar just animates }
-      Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
+      Exec(PowerShell, '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' +
            ExpandConstant('{app}\install-progress.ps1') + '" -App "' +
            ExpandConstant('{app}') + '" -Data "' + Data + '" -SetupPid ' +
            IntToStr(GetCurrentProcessId) + Flags, '', SW_HIDE, ewNoWait, Code);
@@ -947,13 +1134,14 @@ begin
     DownloadPage.Hide;
   end;
   DeleteFile(LockFile);
+  DeleteFile(StopFile);
   EnvOk := (not StopRequested) and FileExists(Data + '\venv\.steno-ok');
   EnvExit := -1;
   if LoadStringFromFile(ExitFile, ExitText) then
     EnvExit := StrToIntDef(Trim(String(ExitText)), -1);
   if not EnvOk then
   begin
-    Log := Data + '\logs\install.log';
+    LogFile := Data + '\logs\install.log';
     if StopRequested then
       SuppressibleMsgBox('The download was stopped. Run Setup again to finish it; what''s ' +
         'downloaded so far is kept.', mbInformation, MB_OK, IDOK)
@@ -962,32 +1150,23 @@ begin
         'them. Close Steno Dictation Generator if it''s open (and don''t open it until Setup ' +
         'has finished), then run Setup again; it continues where it stopped. Antivirus ' +
         'checking the new files can also cause this: wait a minute before trying ' +
-        'again.' + #13#10#13#10 + 'Details: ' + Log, mbError, MB_OK, IDOK)
+        'again.' + #13#10#13#10 + 'Details: ' + LogFile, mbError, MB_OK, IDOK)
+    else if (EnvExit = 2) and VCRuntimeOk() then
+      SuppressibleMsgBox('The app''s components were downloaded, but they don''t start on this ' +
+        'computer: some files are missing or blocked, often by antivirus. Run Setup again. If ' +
+        'this message comes back, let your antivirus allow the folder ' + Data + ', then run ' +
+        'Setup once more.' + #13#10#13#10 + 'Details: ' + LogFile, mbError, MB_OK, IDOK)
     else if EnvExit = 2 then
       SuppressibleMsgBox('The app''s components were downloaded, but they don''t start on this ' +
         'computer. This usually means the Microsoft Visual C++ Runtime is missing: install ' +
         'it from ' + VCUrl + ', restart Windows, then run Setup again.' + #13#10#13#10 +
-        'Details: ' + Log, mbError, MB_OK, IDOK)
+        'Details: ' + LogFile, mbError, MB_OK, IDOK)
     else
       SuppressibleMsgBox('The app''s components could not be downloaded. Check the internet ' +
         'connection and the free disk space, then run Setup again (it continues where it ' +
-        'stopped).' + #13#10#13#10 + 'If you ask for help, send this file: ' + Log + #13#10 +
+        'stopped).' + #13#10#13#10 + 'If you ask for help, send this file: ' + LogFile + #13#10 +
         'and the newest "Setup Log" file in ' + ExpandConstant('{%TEMP}'), mbError, MB_OK, IDOK);
   end;
-end;
-
-{ True if the file is validly signed by Ollama. }
-function SignedByOllama(const FileName: String): Boolean;
-var
-  F: String;
-  Code: Integer;
-begin
-  F := FileName;
-  StringChangeEx(F, '''', '''''', True);
-  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "$s = ' +
-    'Get-AuthenticodeSignature -LiteralPath ''' + F + '''; if ($s.Status -eq ''Valid'' -and ' +
-    '$s.SignerCertificate.Subject -like ''*Ollama*'') { exit 0 } else { exit 1 }"', '',
-    SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
 { Ollama, if it was ticked: its own installer, from ollama.com, signature checked, run
@@ -1015,8 +1194,8 @@ begin
     OllamaDownloadPage.Hide;
   end;
   FileName := ExpandConstant('{tmp}\OllamaSetup.exe');
-  if (Problem = '') and not SignedByOllama(FileName) then
-    Problem := 'The downloaded file isn''t signed by Ollama, so it wasn''t run.';
+  if Problem = '' then
+    Problem := SignatureProblem(FileName, '*Ollama*', 'Ollama');
   if Problem = '' then
   begin
     ExtrasPage.SetText('Installing Ollama...', '');
@@ -1031,6 +1210,7 @@ begin
       ExtrasPage.Hide;
     end;
   end;
+  DeleteFile(FileName);  { 2 GB: without this it stays until Setup ends }
   OllamaThere := OllamaInstalled;
   if (Problem <> '') or not OllamaThere then
     SuppressibleMsgBox('Ollama wasn''t installed. ' + Problem + #13#10#13#10 + 'Setup ' +
@@ -1045,10 +1225,10 @@ procedure KillExtras;
 var
   Code: Integer;
 begin
-  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance ' +
+  Exec(PowerShell, '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance ' +
        'Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ' +
        '$_.CommandLine -like ''*steno_dictation.service.firstrun*'' } | ' +
-       'ForEach-Object { taskkill.exe /F /T /PID $_.ProcessId }"', '', SW_HIDE,
+       'ForEach-Object { & $env:SystemRoot\System32\taskkill.exe /F /T /PID $_.ProcessId }"', '', SW_HIDE,
        ewWaitUntilTerminated, Code);
 end;
 
@@ -1065,7 +1245,7 @@ function ExtrasRunning: Boolean;
 var
   Code: Integer;
 begin
-  Result := not (Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "if ' +
+  Result := not (Exec(PowerShell, '-NoProfile -ExecutionPolicy Bypass -Command "if ' +
     '(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ' +
     '$_.CommandLine -like ''*steno_dictation.service.firstrun*'' }) { exit 0 } else { exit 1 }"', '', SW_HIDE,
     ewWaitUntilTerminated, Code) and (Code = 1));

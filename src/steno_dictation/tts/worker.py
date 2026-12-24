@@ -28,6 +28,18 @@ STALL_S = 900.0  # no reply and no new log output for this long: the worker is s
 # than STALL_S with nothing to log (2026-11-11). A heartbeat thread in the worker was the other
 # choice, but it would keep beating while the real work hangs, and stuck would never show.
 CPU_STALL_FACTOR = 4.0
+# Engines that ask only for what's in Set up's download, and the large files it must have
+OFFLINE_FILES = {
+    "qwen3tts": ("model.safetensors", "speech_tokenizer/model.safetensors"),
+    "imagegen": (
+        *(f"text_encoder/model-0000{n}-of-00003.safetensors" for n in (1, 2, 3)),
+        *(f"transformer/diffusion_pytorch_model-0000{n}-of-00003.safetensors" for n in (1, 2, 3)),
+        "vae/diffusion_pytorch_model.safetensors",
+    ),
+}
+# The clock goes on while Windows sleeps. A wait of ``poll_s`` that took this much longer means
+# the computer slept, engine included, so the time doesn't count as silence (2026-12-24).
+ASLEEP_S = 60.0
 # An engine that crashes, sends a garbled reply, or fails a request is started again and asked
 # again, this many times (2026-11-11). Requests only write files, so asking twice is safe. One
 # that went quiet for STALL_S, or ran out of graphics memory with one line at a time, gets one
@@ -82,6 +94,22 @@ def _worker_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not any(m in k.upper() for m in _SECRET_MARKERS)}
     env.update(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
     return env
+
+
+def _offline(engine: str) -> dict[str, str]:
+    """An installed copy whose model download finished loads it without asking Hugging Face
+    about it. Asking can fail every recording: where antivirus or a company proxy inspects
+    HTTPS, the engine's own certificate list refuses the connection, and the library then
+    doesn't use the copy it has (2026-12-24). If a file is gone (antivirus, a disk cleaner), the
+    engine stays online and fetches it again."""
+    from steno_dictation.service import installer
+
+    files = OFFLINE_FILES.get(engine)
+    if not (files and installer.INSTALLED and installer.model_downloaded(engine)):
+        return {}
+    copies = installer.model_snapshots(installer.ENGINE_MODELS[engine][0]).iterdir()
+    whole = any(all((copy / f).is_file() for f in files) for copy in copies)
+    return {"HF_HUB_OFFLINE": "1"} if whole else {}
 
 
 def _pump(stream, lines: queue.Queue) -> None:
@@ -152,7 +180,7 @@ class EngineWorker:
             stderr=self._log or subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
-            env=_worker_env(),
+            env=_worker_env() | _offline(self.engine),
             **no_window(),
         )
         # replies are read on a thread, so a stuck worker can be noticed (see _readline)
@@ -185,7 +213,7 @@ class EngineWorker:
         except OSError as e:
             raise WorkerError(f"{self.engine} worker pipe failed: {e}{self._tail()}") from e
         if not line:
-            how = self._exit_text()
+            how = self._exit_text() + (", on the processor" if self.on_cpu else "")
             self._note(f"exited unexpectedly ({how})")
             raise WorkerError(f"{self.engine} worker exited unexpectedly ({how}){self._tail()}")
         try:
@@ -205,18 +233,21 @@ class EngineWorker:
         """The worker's next line ("" when it exits). Waits as long as the worker is working,
         judged by its log growing (model downloads and loading write progress there); after
         ``stall_s`` (``CPU_STALL_FACTOR`` times that on the processor) without a reply or a new
-        log line, it's stuck: kill it."""
+        log line, it's stuck: kill it. Time the computer slept doesn't count."""
         limit = self.stall_s * (CPU_STALL_FACTOR if self.on_cpu else 1.0)
         size, changed = self._log_size(), time.monotonic()
+        looked = changed
         while True:
             try:
                 line = self._lines.get(timeout=self.poll_s)
                 return line or ""
             except queue.Empty:
-                now_size = self._log_size()
-                if now_size != size:
-                    size, changed = now_size, time.monotonic()
-                elif time.monotonic() - changed > limit:
+                now_size, now = self._log_size(), time.monotonic()
+                slept = now - looked > self.poll_s + ASLEEP_S
+                looked = now
+                if now_size != size or slept:
+                    size, changed = now_size, now
+                elif now - changed > limit:
                     self._note(f"nothing for {limit / 60:.0f} minutes: stopping it")
                     tail = self._tail()
                     self._proc.kill()

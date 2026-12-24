@@ -114,6 +114,27 @@ def test_progress_tags_come_off_too_and_a_tag_is_never_added_twice(qtbot, tmp_pa
     assert page.selected() == history.attempts()  # still selected
 
 
+def test_a_tag_renamed_inside_a_cancelled_edit_doesnt_come_back(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+
+    import steno_dictation.gui.pages.progress as progress
+    from steno_dictation.grading import history
+
+    _save(datetime(2026, 10, 1, 9, 0), tags=("Serious",))
+    _save(datetime(2026, 10, 2, 9, 0))
+    page = _progress(qtbot, tmp_path)
+    page.table.selectRow(1)
+
+    def rename_then_cancel(dialog):
+        history.rename_tag("Serious", "Exam")  # its Manage tags button
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(progress.EditResult, "exec", rename_then_cancel)
+    page.edit_selected()
+    page.set_tag("Tired", True)  # the same row is still picked
+    assert history.attempts()[0].tags == ("Exam", "Tired")
+
+
 def test_progress_delete_one_names_it_and_edit_needs_a_pick(qtbot, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 

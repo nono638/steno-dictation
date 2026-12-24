@@ -113,6 +113,24 @@ def test_the_chosen_names_come_back_with_titles_and_the_right_gender():
     assert settle_names(PLAN, None, "x") is PLAN
 
 
+@pytest.mark.parametrize("name", ["Harris Jr.", "Robert Harris III", "HARRIS, JR.", "Harris, Esq."])
+def test_jr_isnt_a_last_name(name):
+    plan = settle_names({**PLAN, "examiner_last_name": name}, NAMES, "Attorney Robert Harris Jr.")
+    examiner = build_cast(plan, 2)[0]
+    assert (examiner["designation"], examiner["name"]) == ("MR. HARRIS", "Mr. Harris")
+    assert clean_chunk("MR. HARRIS, JR.: Yes.", "qa", {"MR. HARRIS"}) == (["MR. HARRIS: Yes."], 0)
+
+
+@pytest.mark.parametrize("name", ["García", "O’Brien"])
+def test_a_replaced_name_goes_however_its_written(name):
+    plan = {**PLAN, "witness_name": f"Ana {name}", "judge_last_name": f"{name}-Ruiz",
+            "caption": f"State v. {name}", "beats": [f"{name}'s fire; {name}-Ruiz rules"]}
+    done = settle_names(plan, NAMES, "a fire")
+    witness, judge = last_name(NAMES.woman), last_name(NAMES.judge)
+    assert done["caption"] == f"State v. {witness}"
+    assert done["beats"] == [f"{witness}'s fire; {judge} rules"]
+
+
 def test_a_name_with_capitals_inside_is_shown_as_written():
     plan = {**PLAN, "examiner_last_name": "McGrath", "opposing_last_name": "O'Malley"}
     cast = build_cast(plan, 4)
@@ -301,6 +319,9 @@ HALE, OKAFOR = "MR. HALE", "MS. OKAFOR"
 @pytest.mark.parametrize("remark", [
     "Your Honor, I have nothing further on this exhibit.",
     "I have no more questions about the exhibit, but one about the car.",
+    "Your Honor, please ask counsel to stop signaling to your witness.",
+    "That's all right, Your Honor.", "That's all I have on the exhibit, Your Honor.",
+    "I'm done with this exhibit, Your Honor.",
 ])  # fmt: skip
 def test_a_remark_about_one_subject_doesnt_end_the_questioning(remark):
     lines = ["BY MR. HALE:", "Q. Yes?", "A. Yes.", f"MR. HALE: {remark}", "THE COURT: Go on.",
@@ -312,12 +333,68 @@ def test_a_remark_about_one_subject_doesnt_end_the_questioning(remark):
     "No further questions.", "No further questions, Your Honor.", "Nothing further.",
     "I have nothing further at this time, Your Honor.", "The State has no more questions.",
     "No further questions for this witness.", "Thank you. No other questions for Dr. Ellis.",
-    "I pass the witness.",
+    "I pass the witness.", "Your witness.", "That's all I have, Your Honor.", "That is all.",
+    "Thank you. That’s all, Your Honor.", "I'm done, Your Honor.",
+    "I'm finished with this witness.", "That concludes my direct examination. Thank you.",
 ])  # fmt: skip
 def test_an_attorney_who_is_done_hands_over(remark):
     lines = ["BY MR. HALE:", "Q. Yes?", "A. Yes.", f"MR. HALE: {remark}",
              "THE COURT: Ms. Okafor?", "Q. You were tired?", "A. Yes."]  # fmt: skip
     assert questions_as_q(lines, HALE, OKAFOR) == [*lines[:5], "BY MS. OKAFOR:", *lines[5:]]
+
+
+@pytest.mark.parametrize("ruling", [
+    "Ms. Okafor, you may cross-examine.", "Cross-examination, Ms. Okafor?",
+    "Any cross, Ms. Okafor?", "All right. Ms. Okafor, you may proceed.",
+    "Ms. Okafor, please continue with your examination.",
+    "You may cross-examine the witness, Ms. Okafor.",
+])  # fmt: skip
+def test_the_judge_can_give_the_other_attorney_the_floor(ruling):
+    lines = [*START, f"THE COURT: {ruling}", "MS. OKAFOR: Thank you, Your Honor.",
+             "Q. You were tired?", "A. Yes."]  # fmt: skip
+    out = questions_as_q(lines, HALE, OKAFOR)
+    assert out == [*lines[:5], "BY MS. OKAFOR:", *lines[5:]]
+    assert questions_as_q(out, HALE, OKAFOR) == out
+
+
+@pytest.mark.parametrize("between", [
+    ["THE COURT: Ms. Okafor, please sit down."],
+    ["THE COURT: Ms. Okafor, you'll have your chance on cross-examination."],
+    ["THE COURT: Ms. Okafor, you may cross-examine when he is finished."],
+    ["THE COURT: Overruled, Ms. Okafor. You may continue."],
+    ["THE COURT: Ms. Okafor, Mr. Hale, please continue."],  # two of them: who?
+    ["THE COURT: You may proceed."],
+    ["THE COURT: Any redirect, Mr. Hale?"],  # he's asking already
+    ["MS. OKAFOR: May I be heard?", "THE COURT: Proceed, Ms. Okafor."],  # on her objection
+    ["THE COURT: Cross-examination, Ms. Okafor?", "MS. OKAFOR: No, Your Honor."],
+])  # fmt: skip
+def test_other_words_from_the_judge_change_nothing(between):
+    lines = [*START, *between, "Q. Then what?", "A. I left."]
+    assert questions_as_q(lines, HALE, OKAFOR) == lines
+
+
+def test_a_judges_line_during_a_question_changes_nothing():
+    lines = [*START, "Q. Why?", "THE COURT: Ms. Okafor, proceed.", "A. Rain.", "Q. Heavy?"]
+    assert questions_as_q(lines, HALE, OKAFOR) == lines
+
+
+@pytest.mark.parametrize("before", ["THE COURT: Cross, Ms. Okafor?", "MR. HALE: Nothing further."])
+def test_a_by_line_that_settles_who_asks_is_kept(before):
+    lines = [*START, before, "BY MR. HALE:", "Q. Why?", "A. Rain."]
+    assert questions_as_q(lines, HALE, OKAFOR) == lines  # (without it, she'd be asking)
+    by_name = [*START, before, "MR. HALE: Why?", "A. Rain."]
+    assert questions_as_q(by_name, HALE, OKAFOR) == lines
+
+
+@pytest.mark.parametrize("line,want", [
+    ("BY MS. OKAFOR", ["BY MS. OKAFOR:"]),
+    ("CROSS-EXAMINATION BY MS. OKAFOR:", ["BY MS. OKAFOR:"]),
+    ("REDIRECT EXAMINATION BY MR. HALE", ["BY MR. HALE:"]),
+    ("MR. HALE: Q. Where were you?", ["BY MR. HALE:", "Q. Where were you?"]),
+    ("MS. OKAFOR: Q: Why? A. Rain.", ["BY MS. OKAFOR:", "Q. Why?", "A. Rain."]),
+])  # fmt: skip
+def test_other_ways_to_write_who_asks(line, want):
+    assert clean_chunk(line, "qa", {*BOTH, "A"}) == (want, 0)
 
 
 def test_a_question_that_says_nothing_else_stays_a_question():

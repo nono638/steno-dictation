@@ -3,6 +3,7 @@ test_gui_pages.py, 2026-12-17). Fixtures: gui_helpers."""
 
 import re
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -138,6 +139,36 @@ def test_setup_writer_download_cancelled_while_the_voices_install(qtbot, tmp_pat
         _kill_install(page)
     assert "stopped, code 4" in voices.status.text() and voices.action.text() == "Try again"
     assert len(pulls) == 1
+
+
+@pytest.mark.parametrize("ending", ["fails", "is cancelled", "can't start"])
+def test_setup_other_installs_wait_for_the_one_running(qtbot, tmp_path, monkeypatch, ending):
+    """A second Install did nothing, and said nothing."""
+    from steno_dictation.service import installer
+
+    code = "import sys; sys.exit(4)" if ending == "fails" else "import time; time.sleep(30)"
+    _fake_sync(monkeypatch, tmp_path, {"qwen3tts": code})
+    if ending == "can't start":
+        real = installer.engine_sync
+        monkeypatch.setattr(installer, "engine_sync", lambda e: replace(
+            real(e), program=str(tmp_path / "missing.exe")))  # fmt: skip
+    win, page, _ = _setup_page(qtbot, tmp_path, monkeypatch)
+    _ollama_running(win, page)
+    voices, others = page.rows["voices"], [page.rows["pictures"], page.rows["gpu_libs"]]
+    seen = []
+    monkeypatch.setattr("steno_dictation.gui.pages.setup.awake.start", lambda: seen.extend(
+        (r.action.isEnabled(), "Wait for" in r.action.toolTip()) for r in others))  # fmt: skip
+    try:
+        voices.action.click()
+        assert seen == [(False, True)] * 2
+        assert page.rows["writer"].action.isEnabled()  # Ollama's download is separate
+        if ending == "is cancelled":
+            assert voices.action.isEnabled() and voices.action.text() == "Cancel"
+            voices.action.click()
+        qtbot.waitUntil(lambda: page._proc is None, timeout=20000)
+    finally:
+        _kill_install(page)
+    assert all(r.action.isEnabled() and not r.action.toolTip() for r in [voices, *others])
 
 
 def test_setup_keeps_why_an_install_stopped_until_the_next_try(qtbot, tmp_path, monkeypatch):

@@ -246,8 +246,7 @@ Grade your transcript in step 7."""
             != QMessageBox.StandardButton.Yes
         ):
             return
-        for key, value in plan.items():
-            self.state.set((key,), value, "page:quick")
+        self.state.set_many(plan, "page:quick")  # one Undo brings all of it back
         win = self.window()
         if hasattr(win, "start_run"):
             win.start_run(scripts_only=False)

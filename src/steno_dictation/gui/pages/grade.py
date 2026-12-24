@@ -761,10 +761,11 @@ line above the button says which one that is."""
             self._settle()
         self._fill_recordings(request)
         self._match()
-        if self._attempt is not None and self._attempt.folder.is_dir():
-            # its tags may have been changed in Track progress
+        # tags, and this result's, may have been changed in Track progress
+        saved = self._attempt is not None and self._attempt.folder.is_dir()
+        if saved:
             self._attempt = history.reread(self._attempt)
-            self.tags.set_names(history.tag_names(), self._attempt.tags)
+        self.tags.set_names(history.tag_names(), self._attempt.tags if saved else None)
         if request is not None:
             self.transcript.setFocus(Qt.FocusReason.OtherFocusReason)
 

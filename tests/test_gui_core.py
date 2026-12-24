@@ -122,6 +122,14 @@ def test_run_bar_after_a_failed_run_shows_the_error(qtbot, tmp_path):
     assert not bar.details_btn.isHidden()
 
 
+def test_details_of_the_last_run_go_when_the_next_one_starts(qtbot, tmp_path):
+    _state, bar, show = _bar(qtbot, tmp_path)
+    show(run_id=3, state=RunState.FAILED, out_dir=tmp_path / _OUT, error="No.", started=100.0,
+         finished=101.0)  # fmt: skip
+    show(run_id=4, state=RunState.STARTING, started=102.0)
+    assert bar.details_btn.isHidden()
+
+
 def test_a_new_job_clears_the_last_run_from_the_run_bar(qtbot, tmp_path):
     _state, bar, show = _bar(qtbot, tmp_path)
     show(run_id=3, state=RunState.FAILED, out_dir=tmp_path / _OUT,
@@ -490,7 +498,7 @@ def test_record_rows_duplicate_below_and_report_real_changes(qtbot, tmp_path):
     changes = []
     state, rows = _record_list(qtbot, tmp_path, changes)
     rows.duplicate(0)
-    assert [r["name"] for r in state.job["drafts"]] == ["a", "a-2", "b", "c"]
+    assert [r["name"] for r in state.job["drafts"]] == ["a", "a-copy", "b", "c"]
     rows._changed(0, "minutes", 5.0)  # the same value: nothing to rename
     rows._changed(0, "minutes", 10.0)
     assert changes == [(0, "minutes", 5.0, 10.0)] and state.job["drafts"][0]["minutes"] == 10.0
@@ -1241,3 +1249,21 @@ def test_the_window_checks_by_itself_soon_after_it_starts(qtbot, tmp_path, monke
     monkeypatch.setattr(updates, "check", lambda: updates.Update("1.0.0", "1.1.0", "https://x.y"))
     win = make_window(qtbot, tmp_path, restore=True)
     qtbot.waitUntil(lambda: not win.update_btn.isHidden())
+
+
+def test_leaving_an_untouched_field_with_its_default_is_no_edit(qtbot, tmp_path):
+    """A job without a seed shows 0; clicking in and out of the box wrote that 0 as an edit."""
+    from steno_dictation.gui.forms import FieldForm
+    from steno_dictation.jobs import Job
+
+    state = _state(tmp_path)
+    form = FieldForm(state, Job, (), ["seed"])
+    qtbot.addWidget(form)
+    box = form.editors["seed"].widget
+    box.editingFinished.emit()
+    assert "seed" not in state.job and not state.dirty
+    box.setText("7")
+    box.editingFinished.emit()
+    box.setText("0")  # back to the default, on purpose
+    box.editingFinished.emit()
+    assert state.job["seed"] == 0 and state.dirty

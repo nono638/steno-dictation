@@ -223,6 +223,49 @@ def test_preflight_stops_at_the_monthly_limit_without_asking_runpod(ready, tmp_p
     assert ready.calls == []
 
 
+def _spent_up(fake, tmp_path):
+    """A job whose recording is made, and a month whose limit is reached."""
+    out = tmp_path / "out"
+    run_job(make_job(tmp_path), out, log=lambda s: None)
+    spend.save_choices({**runpod.DEFAULTS, "monthly_limit": 5})
+    spend.add("a", "x", 1, 5.0)
+    return out
+
+
+def test_preflight_only_warns_when_the_recordings_are_already_made(ready, tmp_path):
+    out = _spent_up(ready, tmp_path)
+    got = preflight.check(make_job(tmp_path), out, hardware=CPU_ONLY)
+    (warning,) = got.warnings
+    assert got.ok and "already made" in warning and "monthly limit" in warning
+    # one more recording, or making them again, needs the GPU: that still stops the run
+    assert not preflight.check(make_job(tmp_path, 2), out, hardware=CPU_ONLY).ok
+    assert not preflight.check(make_job(tmp_path), out, hardware=CPU_ONLY, rerecord=True).ok
+    # voices it can't use fail the run at its start, whatever is made already
+    job = make_job(tmp_path)
+    job.variants[0].engine = "omnivoice"
+    assert not preflight.check(job, out, hardware=CPU_ONLY).ok
+
+
+@pytest.mark.parametrize("why", ["limit", "credit", "key"])
+def test_a_run_the_check_only_warned_about_rents_nothing(ready, tmp_path, monkeypatch, why):
+    out = tmp_path / "out"
+    run_job(make_job(tmp_path), out, log=lambda s: None)
+    ready.endpoints.clear()
+    jobs = len(ready.jobs)
+    if why == "limit":
+        spend.add("a", "x", 1, 10.0)
+    elif why == "credit":
+        ready.balance = 0.02
+    else:
+        monkeypatch.delenv("RUNPOD_API_KEY")
+        monkeypatch.setenv("STENO_KEYS_FILE", str(tmp_path / "keys.env"))
+    run_job(make_job(tmp_path), out, log=lambda s: None)  # nothing to record: it's fine
+    with pytest.raises(RunPodError) as e:
+        run_job(make_job(tmp_path), out, log=lambda s: None, rerecord=True)
+    assert e.value.kind == why
+    assert ready.endpoints == {} and len(ready.jobs) == jobs  # not even set up
+
+
 def test_preflight_names_a_damaged_record_of_spending(ready, tmp_path):
     spend.add("a", "x", 1, 1.0)
     spend.ledger_path().write_text("[")
@@ -278,6 +321,24 @@ def test_a_run_that_ends_early_has_its_rented_work_cancelled(fake, tmp_path, mod
     finally:
         svc.shutdown()
     assert fake.alive() == [] and spend.open_jobs() == [] and svc.info.warnings == ()
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_a_run_thats_done_has_its_rented_work_cancelled_too(fake, tmp_path, online):
+    """A pace check that lost the connection is only a warning, but its job may still run."""
+    svc = _service("done", tmp_path)
+    left_behind(fake)
+    if not online:
+        fake.faults = [["POST", "/cancel/", "drop", 99]]
+    before = len(svc.info.warnings)
+    svc.start("name: t\nidea: a fire\nvariants: [{category: qa}]\n", tmp_path / "out")
+    try:
+        assert svc.wait(30).value == "done"
+    finally:
+        svc.shutdown()
+    assert len(fake.alive()) == len(spend.open_jobs()) == (0 if online else 1)
+    said = [w for w in svc.info.warnings[before:] if "stops it by itself" in w]
+    assert len(said) == (0 if online else 1)
 
 
 def test_stop_without_internet_says_what_happens_to_the_rented_gpu(fake, tmp_path):
@@ -358,6 +419,16 @@ def test_batch_compute_overrides_the_file_both_ways(batch, fake, monkeypatch):
     assert batch("--compute", "runpod", "--yes", compute="local") == 0
     assert batch.runs[1].compute == "runpod"
     assert batch("--scripts-only") == 0  # nothing rented, nothing asked
+
+
+def test_batch_only_warns_when_the_recordings_are_already_made(batch, fake, tmp_path, capsys):
+    run_job(make_job(tmp_path), tmp_path / "o", log=lambda s: None)
+    spend.ledger_path().write_text("[")  # the limit can't be kept: no new recordings
+    batch.runs.clear()
+    assert batch("--yes") == 0 and len(batch.runs) == 1
+    out = capsys.readouterr().out
+    assert "warning: Your recordings are already made" in out and "Spent this month: unknown" in out
+    assert batch("--yes", "--rerecord") == 1 and len(batch.runs) == 1
 
 
 def test_batch_says_why_it_cant_rent(batch, monkeypatch, capsys):

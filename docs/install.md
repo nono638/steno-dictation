@@ -4,7 +4,7 @@
 
 | | Minimum | Recommended |
 |---|---|---|
-| Windows | 10 (64-bit) | 11 |
+| Windows | 10 (64-bit); 22H2 or newer for Ollama, the script writer's program | 11 |
 | Graphics card | NVIDIA GeForce RTX 20 or GTX 16 series or newer, with 6 GB | NVIDIA RTX with 12 GB or more |
 | Memory | 16 GB | 32 GB |
 | Disk space | 40 GB free | 80 GB free (with pictures for videos) |
@@ -59,6 +59,22 @@ The installer isn't code-signed (that usually costs money every year, and the ap
 Windows doesn't recognize it. Click **More info**, then **Run anyway**. Your browser may also say the file
 isn't commonly downloaded; choose to keep it.
 
+### If Windows 11 blocks it with no way to go on
+
+That's probably **Smart App Control**, a part of Windows 11 that some computers have turned on. While
+it's on, it blocks apps that aren't code-signed, this one included, and you can't allow just one
+app.
+
+To check, open **Windows Security** from the Start menu, then **App & browser control**, then
+**Smart App Control settings**. If it says **Off**, Smart App Control isn't the problem.
+
+If it's **On**, whether to turn it off is up to you. It protects the whole computer from unknown
+apps, so with it off, Windows is less strict about everything you run (its antivirus stays on).
+You can also leave it on and use another computer for this app. Microsoft says that recent
+Windows updates let you turn it on again later; without those updates, that takes resetting or
+reinstalling Windows. So install Windows' updates first.
+([Microsoft's page about it](https://support.microsoft.com/en-us/windows/smart-app-control-frequently-asked-questions-285ea03d-fa88-4d56-882e-6698afdb7003))
+
 ### Checking the download (optional)
 
 The download page lists the installer's SHA-256 checksum. To check that your copy is the same
@@ -83,7 +99,8 @@ The installer gets the parts you ticked. **Set up** shows each one and downloads
 | **Pictures for videos (optional)** | A drawn picture for each scene of a video; without it, videos show a title card | about 38 GB |
 
 With Claude or ChatGPT as the writer (your own API key), you can skip Ollama and the script
-writer. The voice engine and voice data are always needed to make recordings.
+writer. You still need the voice engine and voice data, unless you make your recordings on a
+rented GPU.
 
 Where things go:
 

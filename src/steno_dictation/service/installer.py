@@ -26,9 +26,17 @@ that made it) is still there, and, in an installed copy, if its marker names a h
 ``uv.lock`` this version ships (``lock_stamp``). Otherwise ``engine_state`` says "repair" and
 Set up offers to install it again; an environment whose Python is gone is set aside first
 (``Command.fresh``), since ``uv sync`` keeps using it as it is.
+
+Loads, not just installed (2026-12-24): every file can be there and the engine still not start
+(no Visual C++ Runtime in Windows, or antivirus took a file away). So these commands are
+``uv run``: the same sync, then a check in the new environment that imports its main libraries
+(``CHECKS``). One program, so Cancel still ends the install. If the check fails, it prints
+what's probably wrong and ends with ``NOT_LOADING``, and the environment doesn't count as
+installed.
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -42,6 +50,8 @@ from pathlib import Path
 
 from steno_dictation._paths import APP_ROOT, CACHE_DIR, INSTALLED, engine_env
 from steno_dictation._procs import no_window
+from steno_dictation._vcruntime import VC_URL, runtime_installed
+from steno_dictation.service.compute import GPU_UNFINISHED
 
 ENGINES_DIR = APP_ROOT / "engines"
 UV = APP_ROOT / ".tools" / "uv" / ("uv.exe" if sys.platform == "win32" else "uv")
@@ -60,6 +70,21 @@ MODEL_SIZES_GB = {"qwen3tts": 4.5, "chatterbox": 13.0, "imagegen": 31.0}
 DOWNLOAD_TRIES = 4
 DOWNLOAD_PAUSE_S = 5
 UV_HTTP_TIMEOUT_S = 120  # uv's default 30 s gives up on slow school and hotel networks
+UV_HTTP_RETRIES = 8  # uv's default is 3
+UV_DOWNLOADS = 4  # at a time: uv's default of 50 starves each one on a slow connection
+# setup-env.cmd writes it next to the app's Python when a download worked only with uv's own
+# list of certificates, not Windows': the engines' downloads then use that list too
+OWN_CERTS = ".steno-own-certs"
+# What each environment must be able to import before it counts as installed ("" = the app's
+# own): what its worker imports.
+CHECKS = {
+    "": "import steno_dictation, torch, ctranslate2",
+    "qwen3tts": "import soundfile, torch; from qwen_tts import Qwen3TTSModel",
+    "chatterbox": "import soundfile, torch; from chatterbox.tts_turbo import ChatterboxTurboTTS",
+    "omnivoice": "import soundfile, torch; from omnivoice import OmniVoice",
+    "imagegen": "import torch; from diffusers import ZImagePipeline",
+}
+NOT_LOADING = 42  # the exit code when everything was installed but its check failed
 _pull_pause_s = float(DOWNLOAD_PAUSE_S)  # tests shorten it
 
 
@@ -73,6 +98,7 @@ class Command:
     done: Path | None = None  # written only when the command finished successfully
     stamp: str = "ok\n"  # what ``done`` says (an engine's: the hash of the lock it came from)
     fresh: Path | None = None  # an environment to set aside before it runs (its Python is gone)
+    unfinished: Path | None = None  # there from its start until it finished successfully
 
 
 def engine_done_file(engine: str) -> Path:
@@ -113,6 +139,8 @@ def started(cmd: Command) -> None:
         _set_aside(cmd.fresh)
     if cmd.done is not None:
         cmd.done.unlink(missing_ok=True)
+    if cmd.unfinished is not None:
+        cmd.unfinished.write_text("installing\n", encoding="ascii")
 
 
 def finished(cmd: Command, ok: bool) -> None:
@@ -120,6 +148,46 @@ def finished(cmd: Command, ok: bool) -> None:
     if ok and cmd.done is not None:
         cmd.done.parent.mkdir(parents=True, exist_ok=True)
         cmd.done.write_text(cmd.stamp, encoding="ascii")
+    if ok and cmd.unfinished is not None:
+        cmd.unfinished.unlink(missing_ok=True)
+
+
+def load_problem() -> str:
+    """Why installed libraries don't load, most likely, and what to do."""
+    if runtime_installed():
+        return (
+            "It was installed, but it doesn't start: some of its files are missing or blocked, "
+            "often by antivirus. Try again. If it keeps happening, let the antivirus allow the "
+            "app's folder."
+        )
+    return (
+        "It was installed, but it doesn't start: the Microsoft Visual C++ Runtime is probably "
+        f"missing. Install it from {VC_URL}, then try again."
+    )
+
+
+def why_stopped(code: int) -> str:
+    """For the page: a sentence for an exit code that has one of its own, else ""."""
+    return load_problem() if code == NOT_LOADING else ""
+
+
+def _check(engine: str) -> list[str]:
+    """The ``python`` command that imports what the environment is for (``CHECKS``). -E and -s:
+    nothing from the person's own Python. The app's source folder is passed for its own
+    environment: Python can't always read the path file there (a user folder with an é)."""
+    code = (
+        "import sys, traceback\n"
+        "print('checking that it loads', flush=True)\n"
+        "sys.path[:0] = sys.argv[2:]\n"
+        f"try:\n    exec({CHECKS[engine]!r})\n"
+        "except Exception:\n"
+        "    traceback.print_exc()\n"
+        "    print(sys.argv[1], file=sys.stderr, flush=True)\n"
+        f"    sys.exit({NOT_LOADING})\n"
+        "print('it loads', flush=True)\n"
+    )
+    src = [] if engine else [str(APP_ROOT / "src")]
+    return ["python", "-E", "-s", "-c", code, load_problem(), *src]
 
 
 def _done(marker: Path) -> bool:
@@ -183,13 +251,15 @@ def _env(**extra) -> dict[str, str]:
     env = {k: v for k, v in _worker_env().items() if not k.upper().startswith("UV_")}
     env.update(
         UV_NO_CONFIG="1",
-        UV_SYSTEM_CERTS="1",
+        UV_SYSTEM_CERTS="0" if (Path(sys.prefix) / OWN_CERTS).exists() else "1",
         UV_CACHE_DIR=str(CACHE_DIR / "uv"),
         UV_PYTHON_INSTALL_DIR=str(PYTHONS),
         UV_PYTHON_INSTALL_REGISTRY="0",
         UV_MANAGED_PYTHON="1",
         UV_PYTHON_DOWNLOADS="manual" if PYTHONS.is_dir() else "automatic",
         UV_HTTP_TIMEOUT=str(UV_HTTP_TIMEOUT_S),
+        UV_HTTP_RETRIES=str(UV_HTTP_RETRIES),
+        UV_CONCURRENT_DOWNLOADS=str(UV_DOWNLOADS),
         HF_HOME=os.environ.get("HF_HOME", str(CACHE_DIR / "hf")),
         PIP_REQUIRE_VIRTUALENV="1",
         **extra,
@@ -202,12 +272,14 @@ def uv_available() -> bool:
 
 
 def engine_sync(engine: str) -> Command:
-    """Create (or repair) an engine's environment. Its marker records the lock it came from;
-    an environment whose Python is gone is set aside first (uv would keep it as it is)."""
+    """Create (or repair) an engine's environment, then check that it loads. Its marker records
+    the lock it came from; an environment whose Python is gone is set aside first (uv would
+    keep it as it is)."""
     folder = ENGINES_DIR / engine
     if not (folder / "pyproject.toml").is_file():
         raise FileNotFoundError(f"no engine named {engine} in {ENGINES_DIR}")
-    args = ["sync", "--frozen", "--no-progress"]
+    # --exact: like ``uv sync``, packages the lock no longer has are removed
+    args = ["run", "--frozen", "--exact", "--no-progress", *_check(engine)]
     env = engine_env(engine)
     broken = (env / "pyvenv.cfg").is_file() and not _python_there(env)
     return Command(
@@ -228,36 +300,52 @@ LOCAL_GPU_GB = 3.0  # the local-gpu group's download (installer\build.ps1 measur
 def local_gpu_sync() -> Command:
     """Add the libraries for this computer's graphics card (PyTorch, Whisper, NVIDIA's) to the
     app's own environment: for an install that chose RunPod only and now wants both. The same
-    ``uv sync`` Setup runs (installer\\setup-env.cmd), with the local-gpu group."""
+    sync Setup runs (installer\\setup-env.cmd), with the local-gpu group, then a check that they
+    load. Until that has succeeded they don't count as installed (``compute.GPU_UNFINISHED``)."""
     if not INSTALLED:  # a checkout's sync would drop its dev and kokoro groups
         raise RuntimeError("only an installed copy adds graphics card support this way")
     venv = Path(sys.prefix)
     return Command(
         str(UV),
         [
-            "sync",
+            "run",
             "--project",
             str(APP_ROOT),
             "--frozen",
+            "--exact",
             "--no-default-groups",
             "--group",
             "local-gpu",
             "--no-progress",
+            *_check(""),
         ],  # fmt: skip
         _env(UV_PROJECT_ENVIRONMENT=str(venv)),
         APP_ROOT,
         "Adding graphics card support",
+        unfinished=venv / GPU_UNFINISHED,
     )
+
+
+def _download_python(engine: str) -> Path:
+    """The Python that downloads a model: the app's own, whose Hugging Face library lets Windows
+    check certificates (the engines' older ones refuse the ones antivirus and company proxies
+    use, 2026-12-24). A RunPod-only install lacks that library: then the engine's."""
+    own = Path(sys.executable).with_name("python.exe")
+    spec = importlib.util.find_spec("huggingface_hub")
+    if spec is not None and importlib.util.find_spec("truststore") and own.is_file():
+        return own
+    from steno_dictation.tts.worker import engine_python
+
+    return engine_python(engine)
 
 
 def model_download(engine: str) -> Command:
     """Download an engine's model into the shared Hugging Face cache (resumes if stopped)."""
-    from steno_dictation.tts.worker import engine_python
-
     repos = ENGINE_MODELS[engine]
     # a connection that drops partway is picked up again where it stopped (DOWNLOAD_TRIES)
     code = (
-        "import sys, time\nfrom huggingface_hub import snapshot_download\n"
+        "import sys, time\nimport huggingface_hub.constants\n"
+        "from huggingface_hub import snapshot_download\n"
         f"tries, pause = {DOWNLOAD_TRIES}, {DOWNLOAD_PAUSE_S}\n"
         "for repo in sys.argv[1:]:\n    print('downloading', repo, flush=True)\n"
         "    for n in range(1, tries + 1):\n"
@@ -267,10 +355,12 @@ def model_download(engine: str) -> Command:
         "            print('the download stopped (' + type(e).__name__ + '); continuing in '\n"
         "                  + str(pause * n) + ' seconds', flush=True)\n"
         "            time.sleep(pause * n)\n"
+        # Hugging Face's faster transfer fails on some networks: the next tries use plain HTTPS
+        "            huggingface_hub.constants.HF_HUB_DISABLE_XET = True\n"
         "print('done', flush=True)\n"
     )
     return Command(
-        str(engine_python(engine)),
+        str(_download_python(engine)),
         ["-c", code, *repos],
         _env(),
         ENGINES_DIR / engine,
@@ -279,12 +369,17 @@ def model_download(engine: str) -> Command:
     )
 
 
+def model_snapshots(repo: str) -> Path:
+    """The folder in the Hugging Face cache with the model's copies (one, or one per version)."""
+    hub = Path(os.environ.get("HF_HOME", CACHE_DIR / "hf")) / "hub"
+    return hub / ("models--" + repo.replace("/", "--")) / "snapshots"
+
+
 def model_downloaded(engine: str) -> bool:
     """The engine's model is in the Hugging Face cache and its last download finished."""
     repos = ENGINE_MODELS.get(engine, [])
-    hub = Path(os.environ.get("HF_HOME", CACHE_DIR / "hf")) / "hub"
     for repo in repos[:1]:
-        snaps = hub / ("models--" + repo.replace("/", "--")) / "snapshots"
+        snaps = model_snapshots(repo)
         if not (snaps.is_dir() and any(snaps.iterdir())):
             return False
     return not repos or _done(model_done_file(engine))
@@ -323,7 +418,7 @@ def pull_model(
     Raises ``LLMUnavailable`` if Ollama isn't running, ``LLMError`` if the pull fails."""
     import httpx
 
-    from steno_dictation.llm.base import LLMError, LLMUnavailable
+    from steno_dictation.llm.base import LLMError, LLMUnavailable, is_loopback
     from steno_dictation.llm.ollama import NOT_RUNNING, ollama_host
 
     base = (host or ollama_host()).rstrip("/")
@@ -331,8 +426,9 @@ def pull_model(
     for attempt in range(1, DOWNLOAD_TRIES + 1):
         try:
             with httpx.stream(
-                "POST", f"{base}/api/pull", json={"model": name, "stream": True}, timeout=timeout
-            ) as r:
+                "POST", f"{base}/api/pull", json={"model": name, "stream": True}, timeout=timeout,
+                trust_env=not is_loopback(base),  # this computer's Ollama: never by proxy
+            ) as r:  # fmt: skip
                 if r.status_code >= 400:
                     r.read()
                     raise LLMError(f"Ollama couldn't download {name}: {r.text[:300]}")

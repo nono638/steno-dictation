@@ -185,6 +185,7 @@ def test_a_one_line_script_has_no_pauses_to_fit_or_smooth():
     none = np.zeros(0)
     assert fit_pauses(none, 0.0, cfg).feasible
     assert not fit_pauses(none, 0.5, cfg).feasible  # silence asked for, nowhere to put it
+    assert fit_pauses(none, 0.01, cfg).feasible  # rounding to samples isn't a missed length
     fit = smooth_pauses([2.0], [5.0], none, 0.0, cfg)
     assert fit.feasible and len(fit.pauses) == 0
 

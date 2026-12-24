@@ -129,6 +129,21 @@ def test_tags_changed_in_track_progress_are_kept(two):
     assert (set(saved.tags), saved.note) == ({"Serious", "Not serious"}, "mine")
 
 
+def test_tags_renamed_or_added_before_saving_are_the_ones_offered(two):
+    """The old name stayed on the button, and Save brought it back."""
+    p = two.page
+    p.transcript.setPlainText(VAN)
+    p.run_grade()
+    p.tags.set_selected(["Serious", "Not serious"])
+    two.win.navigate("progress")
+    history.rename_tag("Serious", "Exam")
+    history.save_tag_names([*history.tag_names(), "Tired"])
+    two.win.navigate("grade")
+    assert list(p.tags._buttons) == ["Exam", "Not serious", "Tired"]
+    p.save_result()
+    assert history.attempts()[0].tags == ("Not serious",)
+
+
 def test_opening_another_job_picks_its_recording_and_drops_the_result(two, tmp_path):
     p = two.page
     p.transcript.setPlainText(VAN)

@@ -7,9 +7,12 @@ cents per script, paid to that company with your own key.
 
 ## Does anything I type leave my computer?
 
-Not with Ollama: scripts, voices, and checks all run locally. With a cloud writer (Claude,
-ChatGPT), your topic, words, and source material are sent to that company to write the
-script; the recordings are still made on your computer.
+Not with Ollama and your own computer: scripts, voices, and checks all run locally. With a cloud
+writer (Claude, ChatGPT), your topic, words, and source material are sent to that company to
+write the script.
+
+Recordings are made on your computer, unless you rent a GPU from RunPod. Then the script's text,
+the voice samples, and the finished sound go to RunPod. The transcripts you grade are never sent.
 
 ## How accurate is the speed?
 

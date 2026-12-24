@@ -136,3 +136,20 @@ def test_a_word_list_that_cant_be_downloaded_is_a_plain_message(no_word_list, mo
     with pytest.raises(UserError, match="couldn't be downloaded. Check the internet") as e:
         families._wordnet()
     assert "getaddrinfo" not in str(e.value)
+
+
+@pytest.mark.parametrize("term, text, found", [
+    ("driver's license", "His driver’s license and driver's licenses.",
+     ["driver’s license", "driver's licenses"]),
+    ("attorney’s fees", "The attorney's fees.", ["attorney's fees"]),
+    ("O'Brien", "Mr. O’Brien’s car.", ["O’Brien’s"]),
+    ("U.S. attorney", "The U.S. Attorney called.", ["U.S. Attorney"]),
+    ("Lt. Moore", "Lt. Moore, then Lt Moore.", ["Lt. Moore", "Lt Moore"]),
+    ("J.R. Ewing", "J.R. Ewing left.", ["J.R. Ewing"]),
+    ("Dr. Bell", "Dr. Bell and Dr Bell.", ["Dr. Bell", "Dr Bell"]),
+    ("blood spatter", "There was blood. Spatter covered the wall.", []),  # two sentences
+])  # fmt: skip
+def test_apostrophes_and_abbreviations_are_found_as_written(term, text, found):
+    family = expand(term)
+    assert family.find(text) == found
+    assert [text[a:b] for a, b in family.spans(text)] == found  # places in the text itself

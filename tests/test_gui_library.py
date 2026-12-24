@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from gui_helpers import (  # noqa: E402, F401
     _draft,
     _fake_recording,
@@ -123,7 +125,8 @@ def test_library_play_button_pauses_while_playing_and_plays_while_paused(qtbot, 
     playing = QMediaPlayer.PlaybackState.PlayingState
     fake = SimpleNamespace(playbackState=lambda: playing, pause=lambda: calls.append("pause"),
                            play=lambda: calls.append("play"), duration=lambda: 0,
-                           source=lambda: QUrl.fromLocalFile("x.mp3"))  # fmt: skip
+                           source=lambda: QUrl.fromLocalFile("x.mp3"), isAvailable=lambda: True,
+                           error=lambda: QMediaPlayer.Error.NoError)  # fmt: skip
     page._player = SimpleNamespace(player=fake)
     try:
         page._toggle()  # playing: Pause
@@ -195,3 +198,77 @@ def test_a_recording_isnt_opened_while_its_job_is_being_made(qtbot, tmp_path):
     finally:
         win.state.service._info = win.state.service.info.__class__()
         page._player = None
+
+
+class _FakePlayer:
+    """Stands in for QMediaPlayer: remembers its file and whether it was stopped."""
+
+    def __init__(self, source):
+        self.file, self.stopped, self.places = source, False, []
+
+    def source(self):
+        return self.file
+
+    def setSource(self, source):  # noqa: N802 (Qt naming)
+        self.file = source
+
+    def stop(self):
+        self.stopped = True
+
+    def setPosition(self, ms):  # noqa: N802
+        self.places.append(ms)
+
+
+def test_a_search_stops_what_is_playing_only_when_it_isnt_listed_any_more(qtbot, tmp_path):
+    """With nothing listed, Pause is off: the recording played on with no way to stop it."""
+    from PySide6.QtCore import QUrl
+
+    win = make_window(qtbot, tmp_path)
+    page = win.pages["results"]
+    for name in ("fire-225", "flood-180"):
+        _fake_recording(tmp_path, job=win.state.get("name"), name=name)
+    page.refresh()
+    page.table.selectRow(next(r for r in range(2) if page._takes[r].name == "flood-180"))
+    player = _FakePlayer(QUrl.fromLocalFile(str(page._current().audio)))
+    page._player = SimpleNamespace(player=player)
+    try:
+        page.search.setText("flood")  # its row moves up
+        assert not player.stopped and not player.file.isEmpty()
+        page.search.setText("no such recording")
+        assert player.stopped and player.file.isEmpty()
+        page.search.setText("")
+        assert page.play_btn.isEnabled() and not player.file.isEmpty()
+    finally:
+        page._player = None
+
+
+@pytest.mark.parametrize("key, start, to", [
+    ("Key_Right", 60_000, 65_000), ("Key_Left", 60_000, 55_000),
+    ("Key_PageUp", 60_000, 75_000), ("Key_PageDown", 60_000, 45_000),
+    ("click", 0, 150_000), ("click", 290_000, 150_000),
+])  # fmt: skip
+def test_the_timeline_goes_where_it_is_clicked_and_steps_with_the_keys(qtbot, tmp_path, key,
+                                                                       start, to):  # fmt: skip
+    from PySide6.QtCore import Qt, QUrl
+
+    win = make_window(qtbot, tmp_path)
+    page = win.pages["results"]
+    _fake_recording(tmp_path, job=win.state.get("name"))
+    page.refresh()
+    player = _FakePlayer(QUrl.fromLocalFile(str(page._current().audio)))
+    player.duration = lambda: 300_000
+    page._player = SimpleNamespace(player=player)
+    slider = page.slider
+    slider.resize(400, 24)
+    try:
+        page._duration(300_000)
+        page._position(start)
+        assert player.places == []  # playing on isn't the user moving
+        if key == "click":
+            qtbot.mouseClick(slider, Qt.MouseButton.LeftButton, pos=slider.rect().center())
+        else:
+            qtbot.keyClick(slider, getattr(Qt.Key, key))
+    finally:
+        page._player = None
+    assert len(player.places) == 1 and abs(player.places[0] - to) <= (key == "click") * 3_000
+    assert slider.value() == player.places[0]

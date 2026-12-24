@@ -14,8 +14,24 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QtMsgType, qInstallMessageHandler
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence, QResizeEvent
+from PySide6.QtCore import (
+    QMargins,
+    QRect,
+    QSettings,
+    QSize,
+    Qt,
+    QTimer,
+    QtMsgType,
+    qInstallMessageHandler,
+)
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QGuiApplication,
+    QKeySequence,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -25,6 +41,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -42,6 +59,18 @@ LAYOUT_VERSION = 2
 JOB_FILTER = "Job files (*.yaml *.yml);;All files (*)"
 APP_TITLE = "Steno Dictation Generator"
 UPDATE_CHECK_DELAY_MS = 5_000  # let the window finish starting first
+FIRST_SIZE = QSize(1440, 900)
+MIN_SIZE = QSize(980, 640)  # smaller only on a screen this doesn't fit
+FRAME = QMargins(8, 31, 8, 8)  # Windows' title bar and borders, before the window has its own
+TIPS_WIDTH = 1300  # on a narrower screen (1280: 1080p at 150%), the Tips panel starts closed
+
+
+def available_area(widget: QWidget) -> QRect:
+    """The part of the widget's screen that the taskbar leaves free (the main screen, if the
+    widget isn't on any)."""
+    screen = QGuiApplication.screenAt(widget.geometry().center()) if (
+        widget.testAttribute(Qt.WidgetAttribute.WA_Moved)) else widget.screen()  # fmt: skip
+    return (screen or QGuiApplication.primaryScreen()).availableGeometry()
 
 
 def settings_path() -> Path:
@@ -60,6 +89,29 @@ def commit_typing() -> None:
     focused = QApplication.focusWidget()
     if focused is not None:
         focused.clearFocus()  # emits editingFinished -> the value reaches the job
+
+
+class SideScroll(QScrollArea):
+    """The sidebar's job and steps: they scroll when the window is too short for all of them.
+    The scroll bar takes its room from the right margin, so the titles keep theirs."""
+
+    def __init__(self, body: QWidget, margin: int):
+        super().__init__(widgetResizable=True)
+        self.setObjectName("sidescroll")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._margin = margin
+        body.setMinimumWidth(1)  # the sidebar is as wide as it is: nothing scrolls sideways
+        self.setWidget(body)
+        self.verticalScrollBar().rangeChanged.connect(self._make_room)
+
+    def _make_room(self, _low: int, high: int) -> None:
+        lay = self.widget().layout()
+        m = lay.contentsMargins()
+        bar = self.verticalScrollBar().sizeHint().width() if high else 0
+        m.setRight(max(0, self._margin - bar))
+        lay.setContentsMargins(m)
 
 
 class CompareDock(QDockWidget):
@@ -91,8 +143,8 @@ class MainWindow(QMainWindow):
         self.state = state or AppState(parent=self)
         self.setDockOptions(QMainWindow.DockOption.AnimatedDocks
                             | QMainWindow.DockOption.AllowNestedDocks)  # fmt: skip
-        self.resize(1440, 900)
-        self.setMinimumSize(QSize(980, 640))
+        self.resize(FIRST_SIZE)
+        self.fit_to_screen()
         self._compare_n = 0
         if restore:
             self._load_app_settings()
@@ -110,8 +162,10 @@ class MainWindow(QMainWindow):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(248)  # fits "5  Generate audio/video" in bold (2026-12-16)
-        side = QVBoxLayout(sidebar)
-        side.setContentsMargins(3 * SPACE, 5 * SPACE, 3 * SPACE, 4 * SPACE)
+        side_body = QWidget()
+        side_body.setObjectName("sideBody")
+        side = QVBoxLayout(side_body)
+        side.setContentsMargins(3 * SPACE, 5 * SPACE, 3 * SPACE, 0)
         side.setSpacing(SPACE)
         side.addWidget(label(APP_TITLE, "brand"))
         self.job_label = label("", "caption")
@@ -149,10 +203,19 @@ class MainWindow(QMainWindow):
         for cls in steps:
             side.addWidget(self._nav_button(cls))
         side.addStretch(1)
-        side.addWidget(divider())
-        side.addSpacing(2 * SPACE)
+        self.side_scroll = SideScroll(side_body, 3 * SPACE)
+        foot = QVBoxLayout()  # Settings and Help: always in reach
+        foot.setContentsMargins(3 * SPACE, 0, 3 * SPACE, 4 * SPACE)
+        foot.setSpacing(SPACE)
+        foot.addWidget(divider())
+        foot.addSpacing(2 * SPACE)
         for cls in utility:
-            side.addWidget(self._nav_button(cls))
+            foot.addWidget(self._nav_button(cls))
+        sl = QVBoxLayout(sidebar)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(0)
+        sl.addWidget(self.side_scroll, 1)
+        sl.addLayout(foot)
 
         # center: pages over the run bar
         self.runbar = RunBar(self.state)
@@ -184,6 +247,8 @@ class MainWindow(QMainWindow):
         self.tips.setMinimumWidth(260)
         self.docks["system"].hide()
         self.docks["log"].hide()
+        if available_area(self).width() < TIPS_WIDTH:  # the page needs the room; a later choice
+            self.docks["tips"].hide()  # comes back with the saved layout
         self.resizeDocks([self.docks["tips"]], [300], Qt.Orientation.Horizontal)
         self._default_state = self.saveState(LAYOUT_VERSION)
         self.runbar.toggle_log.connect(lambda: self._toggle("log"))
@@ -233,6 +298,40 @@ class MainWindow(QMainWindow):
         if restore:  # without the saved settings, when it last checked isn't known
             self._update_timer.start()
             QTimer.singleShot(UPDATE_CHECK_DELAY_MS, self.auto_check_updates)
+
+    # --- the screen --------------------------------------------------------------------------
+    def fit_to_screen(self) -> None:
+        """Keep the whole window, run bar included, on the free part of its screen: small
+        laptops, and large text (at 150%, a 1080p screen has room for 1280x672)."""
+        area = self._fit_minimum()
+        if self.windowState() & (Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen):
+            return  # Windows sizes it
+        geo = self.geometry()
+        size = geo.size().boundedTo(area.size())
+        moved = self.testAttribute(Qt.WidgetAttribute.WA_Moved)
+        if size == geo.size() and (not moved or area.contains(geo)):
+            return  # an ordinary screen: Windows places the window
+        geo.setSize(size)
+        if moved:
+            geo.moveLeft(max(area.left(), min(geo.left(), area.right() + 1 - size.width())))
+            geo.moveTop(max(area.top(), min(geo.top(), area.bottom() + 1 - size.height())))
+        else:
+            geo.moveCenter(area.center())
+        self.setGeometry(geo)
+
+    def _fit_minimum(self, *_) -> QRect:
+        """Returns where the window's inside can be: its screen without the taskbar and frame."""
+        handle = self.windowHandle()
+        frame = handle.frameMargins() if handle is not None else QMargins()
+        area = available_area(self).marginsRemoved(FRAME if frame.isNull() else frame)
+        self.setMinimumSize(MIN_SIZE.boundedTo(area.size()))
+        return area
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        if not getattr(self, "_watches_screen", False) and self.windowHandle() is not None:
+            self._watches_screen = True  # moved to a smaller screen: it must be able to shrink
+            self.windowHandle().screenChanged.connect(self._fit_minimum)
 
     # --- building --------------------------------------------------------------------------
     def _nav_button(self, cls) -> QPushButton:
@@ -393,6 +492,8 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         for pid, b in self.nav.items():
             b.setChecked(pid == page_id)
+        if self.side_scroll.widget().isAncestorOf(self.nav[page_id]):
+            self.side_scroll.ensureWidgetVisible(self.nav[page_id], 0, 4 * SPACE)
         self.tips.show_tips(page.tips)
         page.shown()
 
@@ -454,7 +555,7 @@ class MainWindow(QMainWindow):
             if not self.state.validate():  # an invalid job is reported by start_run below
                 QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)  # it may ask RunPod
                 try:
-                    check = self.state.preflight(scripts_only, regenerate)
+                    check = self.state.preflight(scripts_only, regenerate, rerecord)
                 finally:
                     QApplication.restoreOverrideCursor()
                 if check.problems:
@@ -889,6 +990,7 @@ class MainWindow(QMainWindow):
         geom, state = s.value("layout/geometry"), s.value("layout/state")
         if geom is not None:
             self.restoreGeometry(geom)
+            self.fit_to_screen()  # it may have been another, larger screen
         if state is not None:
             self.restoreState(state, LAYOUT_VERSION)
         try:

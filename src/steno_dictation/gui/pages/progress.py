@@ -474,8 +474,8 @@ on this computer, in the *practice* folder (link above)."""
         if len(picked) != 1:
             return
         saved = next(a for a in self._all if a.folder == picked[0].folder)  # with its own score
-        if EditResult(saved, self).exec() == QDialog.DialogCode.Accepted:
-            self.refresh()
+        EditResult(saved, self).exec()
+        self._refresh_keeping_selection()  # after Cancel too: Manage tags in it saves by itself
 
     def _fill_tag_menu(self) -> None:
         self.tag_menu.clear()

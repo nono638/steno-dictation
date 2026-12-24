@@ -130,7 +130,8 @@ class ConnectDialog(QDialog):
         if not value:
             self._say("Paste the key first.", "danger")
             return
-        if not value.startswith("rpa_") or any(c.isspace() for c in value):
+        if (not value.startswith("rpa_") or not value.isascii()
+                or any(c.isspace() for c in value)):  # fmt: skip
             self._say("That doesn't look like a RunPod API key (it starts with rpa_). Copy it "
                       "again, whole.", "danger")  # fmt: skip
             return

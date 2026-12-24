@@ -122,3 +122,39 @@ def test_a_default_voice_picked_by_hand_for_someone_else_is_not_used_twice():
     assert got["A"] == "bm_george" and len(set(got.values())) == 3
     both = assign_voices(["A", "THE WITNESS"], {"THE WITNESS": "af_heart"})
     assert both == {"A": "af_heart", "THE WITNESS": "af_heart"}  # one person
+
+
+@pytest.mark.parametrize(
+    "typed, key",
+    [
+        ("Q. Where?\nA.\nAt home.\nTHE COURT:\nSit down.\nPlease.\n",
+         "Q. Where?\nA. At home.\nTHE COURT: Sit down. Please.\n"),
+        ("BY MR. HARRIS: Q. Where?\nA. Home.\n", "BY MR. HARRIS:\nQ. Where?\nA. Home.\n"),
+        ("BY MR. HARRIS\nQ. Where?\nA. Home.\n", "BY MR. HARRIS:\nQ. Where?\nA. Home.\n"),
+        # nothing said under a label: no turn, and the examiner's line goes to the next one
+        ("BY MR. HARRIS:\nQ.\nQ. Where?\nA. Home.\nTHE COURT:\n",
+         "BY MR. HARRIS:\nQ. Where?\nA. Home.\n"),
+    ],
+)  # fmt: skip
+def test_a_label_on_a_line_of_its_own_is_not_read_aloud(typed, key):
+    """2026-12-24: "A." with its answer on the next line was spoken by whoever spoke before."""
+    script = parse_script(typed)
+    assert script.answer_key() == key
+    assert not [u.text for u in script.utterances if "BY MR" in u.text or "COURT" in u.text]
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("A. It was signed\nBy Mr. Harris and others.\n",
+         "It was signed By Mr. Harris and others."),
+        # no question follows
+        ("Q. And?\nA. It says\nBY MR. HARRIS\non the cover.\n",
+         "It says BY MR. HARRIS on the cover."),
+        # a lettered point in a jury charge
+        ("THE COURT: Two things.\nA.\nThat he was there.\n",
+         "Two things. A. That he was there."),
+    ],
+)  # fmt: skip
+def test_words_that_only_look_like_a_label_stay_speech(text, said):
+    assert parse_script(text).turns[-1].text == said

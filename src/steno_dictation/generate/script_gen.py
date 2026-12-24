@@ -181,15 +181,24 @@ def _plain(name: str) -> str:
     return "".join(c for c in letters if not unicodedata.combining(c))
 
 
+_SUFFIX = re.compile(r"(?:,?\s+(?:Jr|JR|Sr|SR|II|III|IV|Esq|ESQ|Ph\.?D|M\.?D|R\.?N|D\.?D\.?S|D\.?O)"
+                     r"\.?)+$")  # fmt: skip
+
+
+def _surname(name: str) -> str:
+    """The last word of a name that isn't "Jr.", "III", "M.D.", ... ("" if there is none)."""
+    words = re.findall(r"[^\W\d_](?:[^\W\d_]|['’\-])*", _SUFFIX.sub("", (name or "").strip()))
+    return words[-1] if words else ""
+
+
 def _last_name(name: str, fallback: str) -> str:
-    words = re.findall(r"[^\W\d_](?:[^\W\d_]|['\-])*", _plain(name))
-    return (words[-1] if words else fallback).upper()
+    return (_surname(_plain(name)) or fallback).upper()
 
 
-def _written(name: str) -> str:
-    """The last name as it's written, for prose: "McGrath", but "Harris" for "HARRIS"."""
-    words = re.findall(r"[^\W\d_](?:[^\W\d_]|['\-])*", _plain(name))
-    last = words[-1] if words else ""
+def _written(name: str, plain: bool = True) -> str:
+    """The last name as it's written, for prose: "McGrath", but "Harris" for "HARRIS".
+    ``plain``: in the letters labels use ("Garcia" for "García")."""
+    last = _surname(_plain(name) if plain else name)
     return last.title() if last.isupper() or last.islower() else last
 
 
@@ -248,6 +257,9 @@ _NEXT_TURN = re.compile(r"[.?!][\"')\]]*\s+(?=[QA]\.\s+\S)")
 # checked apart): "Mr. Q. Lee". "p.m." and the like do end sentences ("at 6 p.m. Q. Why?").
 _NOT_AN_END = {"mr", "mrs", "ms", "dr", "st", "no", "vs", "mt", "fig", "e.g", "i.e", "approx"}
 _BY_THEN_TURN = re.compile(rf"^(BY {NAME}:)\s+(?=\S)")
+_NAME_THEN_Q = re.compile(rf"^({NAME}):\s+(?=Q[.:]\s)")  # "MR. HARRIS: Q. Where?"
+# "BY MS. OKAFOR" with no colon, or under a heading: "CROSS-EXAMINATION BY MS. OKAFOR:"
+_BY_ALONE = re.compile(rf"^(?:[A-Z][A-Z\- ]*EXAMINATION\s+)?(BY {NAME})\s*:?$")
 _TIGHT_QA = re.compile(r"^([QA])\.(?=[^\s.])(?![A-Za-z]\.)")  # "Q.Where?", not "A.M."
 
 
@@ -261,6 +273,8 @@ def _split_turns(line: str) -> list[str]:
     if m:
         rest = line[m.end() :]  # "BY MS. OKAFOR: Good morning." is her question
         return [m.group(1), *_split_turns(rest if starts_turn(rest) else f"Q. {rest}")]
+    if m := _NAME_THEN_Q.match(line):  # one label: the "Q." would be read aloud
+        return [f"BY {m.group(1)}:", *_split_turns(line[m.end() :])]
     out, start = [], 0
     for m in _NEXT_TURN.finditer(line):
         before = line[start : m.start() + 1].split()
@@ -280,7 +294,7 @@ def _cast_label(label: str, designations: set[str]) -> str:
     MS. GARCIA (the cast's labels are a title and one plain word), a misspelling like
     "MR. STRELING" for MR. STERLING (2026-12-24: the question was dropped, and the answers
     around it ran together), or ``label`` unchanged."""
-    words = _plain(label).upper().split()
+    words = _SUFFIX.sub("", _plain(label).upper()).split()
     if label in designations or len(words) < 2:
         return label
     short = f"{words[0]} {words[-1]}"
@@ -299,8 +313,47 @@ _DONE = re.compile(
     r"(?:,? (?:at this (?:time|point)|at present|right now|for now|from me|judge|your honor"
     r"|(?:for|of) (?:(?:this|the|that) witness|you|(?:mr|mrs|ms|dr)\. [\w'\-]+)))*"
     r"\s*(?:[.,;!?—-]|$)"
-    r"|\b(?:(?:pass|tender) the witness|your witness|no (?:redirect|recross|cross))\b",
+    r"|\b(?:(?:pass|tender) the witness|no (?:redirect|recross|cross))\b"
+    # "Your witness.", not "stop signaling to your witness"
+    r"|(?:^|[.!?,;:]\s*)your witness\s*(?:[.,;!?—-]|$)",
     re.I)  # fmt: skip
+_COURTESY = r"(?:thank you|thanks|all right|okay|your honor|judge)"
+_THATS_ALL = re.compile(  # said on its own, nothing else with it
+    rf"^(?:{_COURTESY}[.,;]? )*(?:"
+    r"that(?:'s| is|'ll be| will be) all(?: (?:i have|i've got|the questions i have|my questions))?"
+    r"|(?:i'm|i am) (?:done|finished|through)(?: with (?:this|the) witness)?"
+    r"|(?:that|this) concludes my (?:(?:direct|cross|redirect|recross)[ -]?)?"
+    r"(?:examination|questions|questioning)?(?: of (?:this|the) witness)?)"
+    rf"(?:[.,;]? (?:for now|at this time|for (?:this|the) witness|{_COURTESY}))*[.!]?$",
+    re.I)  # fmt: skip
+# The judge giving one attorney the floor, a sentence of its own: "Ms. Okafor, you may
+# cross-examine.", "Any redirect, Mr. Hale?" ({name} is filled in).
+_CROSS = r"(?:(?:cross|re-?direct|re-?cross)(?:[ -]?examin(?:e|ation))?)"
+_FLOOR = (
+    r"(?:^|[.?!]\s+)(?:{name}, (?:(?:and )?(?:you may|please|go ahead and|any|your) )?{what}"
+    r"(?: (?:the|this|your) (?:witness|examination))?(?: with your [\w\- ]+)?"
+    r"|(?:(?:you may|please|any|your) )?{what}(?: (?:the|this) witness)?, {name})\s*(?:[.?!]|$)"
+)
+
+
+def _is_done(line: str) -> bool:
+    """Whether an attorney's line says they have no more questions."""
+    said = _DESIGNATION.sub("", line).replace("’", "'")
+    return bool(_DONE.search(line) or _THATS_ALL.match(said))
+
+
+def _given_the_floor(line: str, attorneys: list[str], what: str) -> str:
+    """The attorney a judge's line lets ask next, if it names only one ("" = nobody)."""
+    names = {a: re.escape(a).replace(r"\.", r"\.?") for a in attorneys}
+    line = line.replace("’", "'")
+    named = [a for a, name in names.items() if re.search(rf"\b{name}\b", line, re.I)]
+    if not line.startswith("THE COURT:") or len(named) != 1:
+        return ""
+    said = line.removeprefix("THE COURT:").strip()
+    pattern = _FLOOR.format(name=names[named[0]], what=what)
+    return named[0] if re.search(pattern, said, re.I) else ""
+
+
 _TO_THE_JUDGE = re.compile(
     r"your honor|^(?:\w+ )?objection|^i(?:'ll| will|'d| must)? object\b|^move to strike"
     r"|^withdrawn"
@@ -320,7 +373,8 @@ def question_lines(lines: list[str], attorneys: list[str]) -> list[list[str]]:
       its ruling come between, the last question in that exchange.
     - "BY MS. OKAFOR:" goes before the first Q. each time the questioning passes to the other
       attorney, whether the writer put that line, named her on the question, or only had the
-      one before say "No further questions." Any other BY line goes.
+      one before say "No further questions." or the judge give her the floor. Any other BY
+      line goes.
     """
     attorneys = [a for a in attorneys if a]
     out = [[ln] for ln in lines]
@@ -330,6 +384,10 @@ def question_lines(lines: list[str], attorneys: list[str]) -> list[list[str]]:
     shown = ""  # whose BY line was last
     done = False  # ``now`` has no more questions: the next one is the other attorney's
     start = 0  # the first line after the last answer
+
+    def next_up() -> str:
+        """Whose question it is if nothing says so: the other attorney's if ``now`` is done."""
+        return next((a for a in attorneys if a != now), now) if done else now
 
     def said(i: int, who: str) -> str:
         """What ``who`` says to the witness on line i ("" = the line isn't that)."""
@@ -361,15 +419,34 @@ def question_lines(lines: list[str], attorneys: list[str]) -> list[list[str]]:
     def finished(i: int) -> bool:
         """Whether the Q. on line i is really its attorney saying there are no more."""
         after = lines[i + 1] if i + 1 < len(lines) else "Q."
-        return bool(_DONE.search(lines[i])) and not lines[i].endswith("?") and not (
+        return _is_done(lines[i]) and not lines[i].endswith("?") and not (
             after.startswith(("Q.", "A.")) or "objection" in after.lower())  # fmt: skip
 
     def hands_over(i: int) -> bool | None:
         """What an attorney's own line does to ``done`` (None: nothing)."""
         if lines[i].startswith(f"{now}:"):
-            return True if _DONE.search(lines[i]) else None
+            answer = lines[i][len(now) + 1 :].strip()  # "Any cross, Ms. Okafor?" "No, Your Honor."
+            declined = i and called(i - 1) == now and re.match(
+                r"(?:no|none|not at this time)\b", answer, re.I)  # fmt: skip
+            return True if declined or _is_done(lines[i]) else None
         by_other = any(lines[i].startswith(f"{a}:") for a in attorneys)
-        return False if by_other and _DONE.search(lines[i]) else None  # they have none
+        return False if by_other and _is_done(lines[i]) else None  # they have none
+
+    def called(i: int) -> str:
+        """The attorney the judge turns to on line i ("" = nobody). Not while a question waits
+        for its answer; and "continue" or "proceed" to the other attorney, who just spoke, may
+        be about that (an objection), so it doesn't count."""
+        if who := _given_the_floor(lines[i], attorneys, _CROSS):
+            spoke = False
+        elif who := _given_the_floor(lines[i], attorneys, "(?:continue|proceed)"):
+            spoke = who != now
+        for k in range(i - 1, -1, -1) if who else ():
+            if lines[k].startswith(("A.", "BY ")):
+                break
+            if (lines[k].startswith("Q.") and not finished(k)) or (
+                    spoke and lines[k].startswith(f"{who}:")):  # fmt: skip
+                return ""
+        return who
 
     # the named questions first, so the second pass sees every Q.
     named: dict[int, str] = {}
@@ -377,21 +454,24 @@ def question_lines(lines: list[str], attorneys: list[str]) -> list[list[str]]:
         if line.startswith("BY ") and line[3:].rstrip(":") in attorneys:
             now, done = line[3:].rstrip(":"), False
         elif line.startswith("Q."):
-            if done:
-                now = next((a for a in attorneys if a != now), now)
+            now = next_up()
             done = finished(i)
         elif line.startswith("A."):
             if found := asked_by(i):
                 named[found[0]] = now = found[1]
             start, done = i + 1, False
+        elif who := called(i):
+            now, done = who, False
         elif (then := hands_over(i)) is not None:
             done = then
 
     now, done = attorneys[0], False
+    without = ""  # who'd be asking without the writer's BY lines and names since the last question
     for i, line in enumerate(lines):
         if line.startswith("BY "):
             who = line[3:].rstrip(":")
             if who in attorneys:
+                without = without or (next_up() if i else "")
                 now, done = who, False
             if i == 0 and who == attorneys[0]:
                 shown = who  # the script's first line, even when the judge speaks first
@@ -400,21 +480,24 @@ def question_lines(lines: list[str], attorneys: list[str]) -> list[list[str]]:
             continue
         if i in named or line.startswith("Q."):
             if i in named:
-                now = named[i]
+                without, now = without or next_up(), named[i]
                 line = f"Q. {line[len(now) + 1 :].strip()}"
-            elif done:
-                now = next((a for a in attorneys if a != now), now)
+            else:
+                now = next_up()
             done = False
-            if now != shown:
+            if now != shown or (without and without != now):  # it said something new: kept
                 out[i] = [f"BY {now}:", line]
                 shown = now
             else:
                 out[i] = [line]
+            without = ""
             if i not in named and finished(i):
                 done = True
                 out[i][-1] = f"{now}: {line[2:].strip()}"  # to the judge, not a question
         elif line.startswith("A."):
             done = False
+        elif who := called(i):
+            now, done, without = who, False, ""
         elif (then := hands_over(i)) is not None:
             done = then
     return out
@@ -438,6 +521,7 @@ def clean_chunk(text: str, category: str, designations: set[str]) -> tuple[list[
         if not line:
             continue
         if category == "qa":
+            line = _BY_ALONE.sub(r"\1:", line)
             parts = _split_turns(_QA_COLON.sub(r"\1. ", line))
             if len(parts) > 1:
                 more, lost = clean_chunk("\n".join(parts), category, designations)
@@ -676,7 +760,6 @@ def _plan_names(names: "people.Names | None", category: str, speakers: int) -> s
 
 
 _NOBODY = ("none", "null", "court", "judge", "unknown", "unnamed", "n/a")  # not a name
-_SUFFIX = re.compile(r"(?:,?\s+(?:Jr|Sr|II|III|IV|Esq|Ph\.?D|M\.?D|R\.?N|D\.?D\.?S|D\.?O)\.?)+$")
 
 
 def settle_names(plan: dict, names: "people.Names | None", given: str) -> dict:
@@ -710,6 +793,7 @@ def settle_names(plan: dict, names: "people.Names | None", given: str) -> dict:
             if is_given(own):
                 continue
             swap(own, chosen)
+            swap(_written(str(plan[key]), plain=False), chosen)  # "García" in the caption
         plan[key] = chosen
     own = _SUFFIX.sub("", str(plan.get("witness_name", "")).strip())
     words = _plain(own).lower().split()
@@ -721,6 +805,7 @@ def settle_names(plan: dict, names: "people.Names | None", given: str) -> dict:
         new = names.man if str(plan.get("witness_gender")).lower() == "male" else names.woman
         swap(own, new)
         swap(_written(own), people.last_name(new))
+        swap(_written(own, plain=False), people.last_name(new))
         plan["witness_name"] = new
 
     new_for = dict(reversed(swaps))

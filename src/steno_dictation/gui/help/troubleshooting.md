@@ -18,6 +18,8 @@ The bar says **Didn't finish** and a window opens with the reason. The usual rea
 | The graphics card ran out of memory | Close other programs that use the graphics card (games, video editors, other AI programs), then try again. If it happened while writing, you can also pick a smaller writer in **Write script**. |
 | The disk is full | Free some space, then try again. Recordings already made are kept. |
 | A download didn't work | Check the internet connection, then try again. It carries on from where it stopped. |
+| A website's certificate wasn't accepted | Antivirus or the network (a school's or company's, say) probably inspects connections. Check the computer's date and time, try another network, or ask whoever manages the antivirus or the network. |
+| The Microsoft Visual C++ Runtime is probably missing | Install it from https://aka.ms/vc14/vc_redist.x64.exe (it comes from Microsoft), restart Windows, then try again. If it's already installed, antivirus may be blocking the app's files: run the app's Setup again. |
 | A script lacks a required word, or has a word to avoid | Open the script in **Review script**: the words are highlighted. Fix the script and save it, or change the words in **Pick a topic**. |
 | A voice doesn't match the person it plays | A voice named in the job file doesn't suit that person. Remove it to let the app choose, or name another. |
 | A cloud writer refused the key, or says too many requests | Check the key in **Settings → Cloud script writers**, and your account with that company. |
@@ -102,6 +104,13 @@ words. Spelling the name the way it sounds, in Review script, usually helps. The
 whatever you type.
 
 **The panels are in a mess.** **View → Reset the panels** puts them back.
+
+**Windows 11 blocks the app or its Setup.** The app isn't code-signed. If the message has **More
+info**, click it, then **Run anyway**. If there's no way to go on, it's probably Smart App Control,
+which can't allow just one app. To check, open **Windows Security**, then **App & browser
+control**, then **Smart App Control settings**. Turning it off is up to you: Windows is then less
+strict about every app. Install Windows' updates first: without recent ones, turning it on
+again takes resetting Windows.
 
 **Set up shows a warning but everything is installed.** Press **Check again**.
 

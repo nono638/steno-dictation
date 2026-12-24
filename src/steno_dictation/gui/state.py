@@ -250,9 +250,13 @@ class AppState(QObject):
         return node
 
     def set(self, path: tuple, value, source: str = "") -> None:
-        """Set a value (None removes the key, so the job's default applies)."""
+        """Set a value (None removes the key, so the job's default applies). The value it has
+        already is no edit: leaving a field untouched mustn't mark the job unsaved or clear
+        Redo. So give it a changed copy, never the job's own list or dict changed in place."""
         if self.locked:
             return  # belt and braces: editors are disabled while a run is active
+        if self._has(path, value):
+            return
         self._remember(path)
         node = self.job
         for key in path[:-1]:
@@ -262,6 +266,27 @@ class AppState(QObject):
         else:
             node[path[-1]] = value
         self._changed(source)
+
+    def set_many(self, values: dict, source: str = "") -> None:
+        """Set several of the job's settings at once ({key: value}), as one undo step."""
+        changed = {k: v for k, v in values.items() if not self._has((k,), v)}
+        if self.locked or not changed:
+            return
+        self.end_step()
+        self._remember(tuple(changed))
+        self.end_step()
+        for key, value in changed.items():
+            if value is None:
+                self.job.pop(key, None)
+            else:
+                self.job[key] = value
+        self._changed(source)
+
+    def _has(self, path: tuple, value) -> bool:
+        """Whether the job has this value there (None: nothing there)."""
+        now = self.get(*path)
+        # (the very same list or dict may have been changed in place: that can't be told)
+        return now == value and not (now is value and isinstance(value, (list, dict)))
 
     def replace_job(self, data: dict, source: str = "") -> None:
         if self.locked:
@@ -567,7 +592,7 @@ class AppState(QObject):
     def run(self) -> RunInfo:
         return self.service.info
 
-    def preflight(self, scripts_only: bool, regenerate: bool = False):
+    def preflight(self, scripts_only: bool, regenerate: bool = False, rerecord: bool = False):
         """What would stop (or slow) a run now: ``service.preflight.check`` on this job.
         Scripts will be written (so the writer must be there) when they're rewritten, or when
         earlier-session scripts are about to be moved away (``archive_earlier_drafts``)."""
@@ -580,7 +605,8 @@ class AppState(QObject):
         writes = regenerate or any(
             self.script_status(p) == "earlier" for _, p in self.planned_scripts()
         )
-        return preflight.check(job, self.output_dir(), scripts_only, hardware=self.system.hw,
+        return preflight.check(job, self.output_dir(), scripts_only, rerecord=rerecord,
+                               hardware=self.system.hw,
                                will_write=writes)  # fmt: skip
 
     def start_run(self, scripts_only: bool, regenerate: bool = False,

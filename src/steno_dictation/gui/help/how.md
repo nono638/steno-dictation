@@ -61,15 +61,19 @@ pace.
 ## What runs on this computer, and what goes online
 
 **On this computer**: the script writer (when it runs through Ollama), the voices, the
-speech check, the pictures, the videos, grading, and your progress. Your scripts,
-recordings, and transcripts stay here.
+speech check, the pictures, the videos, grading, and your progress. Your scripts and
+recordings stay here unless you choose one of the online services below. Your transcripts always
+stay here.
 
 **Online, only when you ask**:
 
 - **Set up's downloads**, once each.
 - **A cloud writer** (Claude or ChatGPT), if you choose one. Your topic, your words, and
-  your source material are sent to that company to write the script. Recordings are still
-  made here. Transcripts are never sent.
+  your source material are sent to that company to write the script. If you make
+  videos with pictures, the script is sent too, to describe the scenes.
+- **A GPU rented from RunPod**, if you choose one. The voices and the speech check run there, so
+  the script's text, the voice samples, and the finished sound are sent to RunPod.
+  See *Rented cloud GPUs (RunPod)*.
 - **Ollama's online writers**, which are refused unless you allow them in the writer's
   **Options…**.
 - **A web page you give as source material.** The app fetches the page itself.

@@ -22,6 +22,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
+from steno_dictation._tls import client_context
 from steno_dictation.errors import UserError
 
 log = logging.getLogger("steno.runpod")
@@ -53,7 +54,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_urlopen = urllib.request.build_opener(_NoRedirect).open  # tests replace this and _sleep;
+_urlopen = urllib.request.build_opener(
+    _NoRedirect, urllib.request.HTTPSHandler(context=client_context())
+).open  # tests replace this and _sleep;
 _sleep = time.sleep  # ordinary tests never reach RunPod
 KEYS_PAGE = "https://console.runpod.io/user/credentials"
 SIGN_UP = "https://www.runpod.io/"
@@ -226,6 +229,20 @@ def _key() -> str:
         ) from None
 
 
+def _sendable(key: str) -> str:
+    """``key`` without spaces or line breaks around it. One that can't be put in a request
+    (copied shortened, with "…" in it, say) is refused here, and never repeated in the error."""
+    key = key.strip()
+    if not key or not key.isascii() or not key.isprintable() or " " in key:
+        raise RunPodError(
+            "The RunPod key isn't complete, or has characters a key can't have. Copy the whole "
+            "key again (RunPod shows it only once, when it's made), or make a new one on "
+            "RunPod's API Keys page.",
+            "key",
+        )
+    return key
+
+
 # Refused for now, so nothing was done: too many requests, or an endpoint that was off until a
 # moment ago (its job address answered 409 a second after it was turned on, 2026-12-22)
 PASSING = (409, 429)
@@ -236,7 +253,7 @@ def _call(method: str, url: str, body=None, key: str | None = None, tries: int =
     """One call. ``tries`` > 1: tried again after a refusal that passes (``PASSING``, any method:
     nothing was done), and after a lost connection or RunPod's own errors except for POST,
     which may have worked although no answer came (its callers look before they repeat it)."""
-    key = key or _key()
+    key = _sendable(key or _key())
     for attempt in range(1, tries + 1):
         try:
             return _once(method, url, body, key, timeout)
@@ -334,6 +351,21 @@ def check_account(key: str | None = None, timeout: float = TIMEOUT_S) -> Account
     """Is the key good, how much credit is left, and what of ours is there. ``key``: test this
     one instead of the stored one (before saving it)."""
     eps, tps = _ours(key, timeout)
+    credit, spend = _balance(key, timeout)
+    return Account(credit, spend, len(eps) + len(tps))
+
+
+def credit(timeout: float = TIMEOUT_S) -> float | None:
+    """The credit left, in dollars; None if RunPod can't be asked or doesn't say."""
+    try:
+        return _balance(None, timeout)[0]
+    except RunPodError as e:
+        log.info("couldn't ask RunPod for the credit: %s", e.kind)
+        return None
+
+
+def _balance(key: str | None, timeout: float) -> tuple[float | None, float | None]:
+    """The credit left, and what's running now in dollars an hour (None: RunPod didn't say)."""
     credit = spend = None
     try:
         q = {"query": "query { myself { clientBalance currentSpendPerHr } }"}
@@ -353,11 +385,8 @@ def check_account(key: str | None = None, timeout: float = TIMEOUT_S) -> Account
         except RunPodError as e:
             if e.kind in ("key", "offline"):
                 raise
-    return Account(
-        float(credit) if credit is not None else None,
-        float(spend) if spend is not None else None,
-        len(eps) + len(tps),
-    )
+    return (float(credit) if credit is not None else None,
+            float(spend) if spend is not None else None)  # fmt: skip
 
 
 def remove_ours() -> int:

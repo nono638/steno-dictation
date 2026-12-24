@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFrame, QGridLayout, QProgressBar
 
+from steno_dictation import awake
 from steno_dictation._paths import LOG_DIR
 from steno_dictation.gui.forms import rich_tip
 from steno_dictation.gui.inputs import ComboBox
@@ -107,6 +108,10 @@ class SetupRow(QFrame):
         self.action.setVisible(bool(action))
         self.extra.setText(extra)
         self.extra.setVisible(bool(extra))
+
+
+INSTALLS = ("gpu_libs", "voices", "voice_model", "pictures")  # rows that install one at a time
+WAIT = "Wait for the other download on this page to finish (or press its Cancel)."
 
 
 @register
@@ -399,7 +404,9 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         for key, row in self.rows.items():
             cancel = ((self._proc is not None and key == self._busy_row)
                       or (self._pull is not None and key == "writer"))  # fmt: skip
-            row.action.setEnabled(not info.active or cancel)
+            wait = self._proc is not None and key in INSTALLS and not cancel
+            row.action.setEnabled((not info.active and not wait) or cancel)
+            row.action.setToolTip(WAIT if wait else "")
 
     # --- installing ------------------------------------------------------------------------
     def _run(self, key: str, cmd: installer.Command) -> None:
@@ -430,6 +437,8 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         row.action.clicked.connect(self._cancel)
         row.bar.setRange(0, 0)
         row.bar.show()
+        self._run_changed(self.state.run)  # the other installs wait for this one
+        awake.start()  # until _finished: many GB, and nobody at the computer
         proc.start(cmd.program, cmd.args)
 
     def _output(self) -> None:
@@ -457,6 +466,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
     def _finished(self, code: int, status) -> None:
         key, self._busy_row = self._busy_row, None
         self._proc = None
+        awake.stop()
         row = self.rows[key]
         # a killed process can still report code 0: only a normal exit with 0 counts
         ok = code == 0 and status == QProcess.ExitStatus.NormalExit and not self._cancelled
@@ -477,8 +487,9 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         if self._cancelled:
             row.problem = CANCELLED
         elif not ok:
-            row.problem = (f"The last try stopped, code {code}. Try again: it continues "
-                           "where it left off.")  # fmt: skip
+            row.problem = installer.why_stopped(code) or (
+                f"The last try stopped, code {code}. Try again: it continues where it left off."
+            )
         self.refresh()
         self.state.system.refresh()
 
@@ -545,6 +556,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
             except Exception as e:  # noqa: BLE001 - shown in the row
                 pull.finished.emit(e)
 
+        awake.start()  # until _pull_done
         threading.Thread(target=work, daemon=True, name="ollama-pull").start()
 
     def _stop_pull(self) -> None:
@@ -560,6 +572,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
 
     def _pull_done(self, error) -> None:
         self._pull = None
+        awake.stop()
         row = self.rows["writer"]
         row.busy = False
         row.bar.hide()

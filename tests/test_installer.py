@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from steno_dictation import _paths
+from steno_dictation import _paths, _vcruntime
 from steno_dictation.llm.base import LLMError, LLMUnavailable
 from steno_dictation.service import installer
 
@@ -31,13 +31,14 @@ def _no_secrets(env: dict) -> None:
 def test_engine_sync_uses_the_projects_uv_python_and_caches():
     cmd = installer.engine_sync("qwen3tts")
     assert cmd.program == str(installer.UV)
-    assert cmd.args == ["sync", "--frozen", "--no-progress"]
+    assert cmd.args[:5] == ["run", "--frozen", "--exact", "--no-progress", "python"]
     assert cmd.cwd == installer.ENGINES_DIR / "qwen3tts"
     env = cmd.env
     assert env["UV_PROJECT_ENVIRONMENT"] == str(_paths.engine_env("qwen3tts"))
     assert env["UV_CACHE_DIR"] == str(_paths.CACHE_DIR / "uv")
     assert env["UV_PYTHON_INSTALL_DIR"] == str(installer.PYTHONS)
     assert env["UV_PYTHON_INSTALL_REGISTRY"] == "0"  # never registered with Windows
+    assert env["UV_HTTP_RETRIES"] == "8" and env["UV_CONCURRENT_DOWNLOADS"] == "4"
     assert env["PIP_REQUIRE_VIRTUALENV"] == "1"
     assert env["PYTHONIOENCODING"] == "utf-8"
     _no_secrets(env)
@@ -58,6 +59,109 @@ def test_the_persons_own_uv_settings_dont_reach_installs(monkeypatch):
         _paths.engine_env("qwen3tts"))  # fmt: skip
 
 
+def test_uvs_own_certificates_are_kept_if_setup_needed_them(tmp_path, monkeypatch):
+    """setup-env.cmd got its downloads only with uv's own list: Windows' would fail here too."""
+    monkeypatch.setattr(installer.sys, "prefix", str(tmp_path))
+    assert installer._env()["UV_SYSTEM_CERTS"] == "1"
+    (tmp_path / installer.OWN_CERTS).write_text("ok")
+    assert installer._env()["UV_SYSTEM_CERTS"] == "0"
+
+
+# --- installed, but does it load? (2026-12-24) --------------------------------------------------
+def _run_check(monkeypatch, tmp_path, engine: str, imports: str):
+    """The check at the end of an install, run with this test's Python instead of `uv run`."""
+    monkeypatch.setitem(installer.CHECKS, engine, imports)
+    cmd = installer.Command(sys.executable, installer._check(engine)[1:], dict(os.environ),
+                            tmp_path, "checking", tmp_path / "done")  # fmt: skip
+    lines = []
+    return installer.run(cmd, lines.append), lines
+
+
+def test_an_engine_that_doesnt_load_isnt_installed_and_says_why(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "runtime_installed", lambda: False)
+    code, lines = _run_check(monkeypatch, tmp_path, "qwen3tts",
+                             "raise ImportError('DLL load failed: c10.dll')")  # fmt: skip
+    assert code == installer.NOT_LOADING and not (tmp_path / "done").exists()
+    assert any("DLL load failed" in line for line in lines)  # for the log
+    assert "Visual C++ Runtime" in lines[-1] and installer.VC_URL in lines[-1]
+    assert lines[-1] == installer.why_stopped(code)  # and for the page
+    assert installer.why_stopped(1) == ""
+
+
+def test_with_the_runtime_there_blocked_files_are_the_likely_cause(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "runtime_installed", lambda: True)
+    _, lines = _run_check(monkeypatch, tmp_path, "qwen3tts", "import no_such_module_here")
+    assert "antivirus" in lines[-1] and "Visual C++" not in lines[-1]
+
+
+def test_an_engine_that_loads_is_installed(tmp_path, monkeypatch):
+    code, lines = _run_check(monkeypatch, tmp_path, "qwen3tts", "import json")
+    assert code == 0 and (tmp_path / "done").exists() and lines[-1] == "it loads"
+
+
+def test_the_apps_own_check_finds_the_app_in_its_source_folder(tmp_path, monkeypatch):
+    """Without the environment's path file, which Python can't read in some user folders."""
+    code, lines = _run_check(monkeypatch, tmp_path, "",
+                             f"import sys; assert {str(installer.APP_ROOT / 'src')!r} "
+                             "== sys.path[0]")  # fmt: skip
+    assert code == 0, lines
+
+
+def test_every_engine_has_a_check_of_what_its_worker_imports():
+    engines = {p.parent.name for p in installer.ENGINES_DIR.glob("*/worker.py")}
+    assert engines and engines <= set(installer.CHECKS)
+    for engine in engines:
+        worker = (installer.ENGINES_DIR / engine / "worker.py").read_text(encoding="utf-8")
+        last = installer.CHECKS[engine].split(";")[-1].strip()  # from <package> import <class>
+        assert last.split()[1] in worker and "torch" in installer.CHECKS[engine]
+
+
+def test_graphics_card_support_doesnt_count_until_it_has_loaded(tmp_path, monkeypatch):
+    """uv puts the libraries in the app's environment one by one: stopped, or without the C++
+    runtime, they looked installed after the next start."""
+    from steno_dictation.service import compute
+
+    monkeypatch.setattr(installer, "INSTALLED", True)
+    monkeypatch.setattr(compute._paths, "INSTALLED", True)
+    monkeypatch.setattr(installer.sys, "prefix", str(tmp_path))
+    cmd = installer.local_gpu_sync()
+    assert "import steno_dictation, torch, ctranslate2" in cmd.args[-3]
+    assert compute.local_gpu_installed()  # this checkout has them
+    installer.started(cmd)
+    assert not compute.local_gpu_installed() and compute.runpod_only()
+    installer.finished(cmd, False)
+    assert not compute.local_gpu_installed()
+    installer.finished(cmd, True)
+    assert compute.local_gpu_installed()
+
+
+# --- the C++ runtime PySide6 brings -------------------------------------------------------------
+def test_the_runtime_windows_has_is_used_as_it_is(tmp_path, monkeypatch):
+    (tmp_path / "System32").mkdir()
+    (tmp_path / "System32" / "msvcp140.dll").write_bytes(b"")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setattr(_vcruntime.importlib.util, "find_spec", lambda n: pytest.fail("looked"))
+    assert _vcruntime.use_bundled_runtime() is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows DLLs")
+def test_a_new_windows_without_the_runtime_uses_pyside6s(tmp_path, monkeypatch):
+    monkeypatch.setenv("SystemRoot", str(tmp_path))  # no System32\\msvcp140.dll in it
+    loaded = []
+    monkeypatch.setattr(_vcruntime.ctypes, "WinDLL", lambda p: loaded.append(Path(p)))
+    assert not _vcruntime.runtime_installed() and _vcruntime.use_bundled_runtime() is True
+    assert "msvcp140.dll" in [p.name for p in loaded]  # PySide6 still ships it
+    assert {p.parent.name for p in loaded} == {"shiboken6"}
+
+    def refused(path):
+        raise OSError("blocked")
+
+    monkeypatch.setattr(_vcruntime.ctypes, "WinDLL", refused)
+    assert _vcruntime.use_bundled_runtime() is False  # never an error here
+    monkeypatch.setattr(_vcruntime.importlib.util, "find_spec", lambda n: None)
+    assert _vcruntime.use_bundled_runtime() is False
+
+
 def test_python_downloads_only_when_none_is_bundled(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, "PYTHONS", tmp_path)
     assert installer.engine_sync("chatterbox").env["UV_PYTHON_DOWNLOADS"] == "manual"
@@ -70,8 +174,20 @@ def test_unknown_engine_is_refused():
         installer.engine_sync("nosuch")
 
 
-def test_model_download_runs_in_the_engines_python(monkeypatch):
+def test_model_download_runs_in_the_apps_python_if_it_can(monkeypatch):
+    """Its Hugging Face library lets Windows check certificates; a RunPod-only install lacks it."""
+    import importlib.util
+
     from steno_dictation.tts.worker import engine_python
+
+    own = Path(installer.sys.executable).with_name("python.exe")
+    assert installer.model_download("qwen3tts").program == str(own)
+    find = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: None if name == "huggingface_hub" else find(name, *a),
+    )
 
     monkeypatch.setenv("HF_HOME", "D:/shared-hf")
     cmd = installer.model_download("qwen3tts")
@@ -254,7 +370,7 @@ def test_run_streams_output_and_returns_the_exit_code(monkeypatch):
     assert installer.run(cmd, lines.append) == 3
     assert lines == ["Resolved 120 packages", "Installed torch"]
     argv, kw = FakePopen.calls[0]
-    assert argv == [str(installer.UV), "sync", "--frozen", "--no-progress"]
+    assert argv == [str(installer.UV), *cmd.args]
     assert kw["env"] is cmd.env and kw["cwd"] == cmd.cwd
     assert kw["stderr"] == installer.subprocess.STDOUT
 

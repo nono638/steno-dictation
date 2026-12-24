@@ -1010,6 +1010,7 @@ def test_a_setting_left_empty_takes_its_default():
         ("idea: y\ndrafts: [{name: a, temperatures: [-0.5]}]", "0 to 2"),
         ("idea: y\ndrafts: [{name: a, temperatures: [2.5]}]", "0 to 2"),
         ("idea: y\ndrafts: [{name: a}, {name: a}]", "two drafts have the same name"),
+        ("idea: y\ndrafts: [{name: a, count: 2}, {name: A-2, count: 2}]", "'A-2' has the same"),
         ("idea: y\nvariants: [{draft: b}]", r"no draft named 'b' \(drafts: none\)"),
         ("idea: y\nvariants: [{speakers: 1}]", "outside 2..4"),
         ("idea: y\nvariants: [{speakers: 5}]", "outside 2..4"),

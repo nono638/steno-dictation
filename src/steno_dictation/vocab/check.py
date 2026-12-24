@@ -14,7 +14,8 @@ MAX_WORDS, MAX_CHARS = 4, 40
 # past that. Past 1 required use per 40 script words, scripts also run longer than planned.
 USES, MAX_USES = 3, 5
 USES_PER_WORD = 1 / 40
-_ALLOWED = re.compile(r"^[^\W\d_]+(?:[ '\-.][^\W\d_]+)*\.?$")  # letters, joined by space ' - .
+# letters, joined by a space, ' - or . ("o'clock", "a.m."), or a period and a space ("Dr. Bell")
+_ALLOWED = re.compile(r"^[^\W\d_]+(?:(?:[ '’\-.]|\. )[^\W\d_]+)*\.?$")
 
 
 @dataclass(frozen=True)

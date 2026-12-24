@@ -43,7 +43,7 @@ _WORD_RE = re.compile(r"[^\W\d_]+(?:['’.-][^\W\d_]+)*")
 class WordFamily:
     term: str  # as the user typed it
     head: str  # the word that varies (last word of a phrase)
-    prefix: tuple[str, ...]  # fixed words before the head ("blood" in "blood spatter")
+    prefix: tuple[str, ...]  # fixed words before the head: "blood" (spatter), "u.s." (attorney)
     lemmas: tuple[str, ...]  # base words in the family
     forms: tuple[str, ...]  # every accepted surface form of the head, lowercase
     in_dictionary: bool = True  # False: only rule-based inflections were possible
@@ -51,7 +51,7 @@ class WordFamily:
 
     def without(self, *forms: str) -> "WordFamily":
         """The family minus forms the user unchecked in the UI."""
-        drop = {f.lower() for f in forms}
+        drop = {_straight(f).lower() for f in forms}
         return WordFamily(
             self.term,
             self.head,
@@ -70,13 +70,23 @@ class WordFamily:
         """(start, end) of every occurrence in ``text``, in order."""
         if not self.forms:
             return []
-        heads = "|".join(sorted(map(re.escape, self.forms), key=len, reverse=True))
-        lead = "".join(rf"{re.escape(w)}{_DOT if _short(w) else ''}[\s-]+" for w in self.prefix)
+        heads = "|".join(sorted(map(_pattern, self.forms), key=len, reverse=True))
+        lead = "".join(rf"{_pattern(w.rstrip('.'))}{_DOT if w.endswith('.') or _short(w) else ''}"
+                       r"[\s-]+" for w in self.prefix)  # fmt: skip
         pattern = re.compile(rf"(?<![\w'’-]){lead}(?:{heads})(?:['’]s)?(?![\w'’-])", re.I)
         return [m.span() for m in pattern.finditer(text)]
 
 
 _DOT = r"\.?"
+
+
+def _straight(text: str) -> str:
+    return text.replace("’", "'")
+
+
+def _pattern(word: str) -> str:
+    """``word`` as a pattern: an apostrophe is found straight or curly ("O'Brien", "O’Brien")."""
+    return re.escape(word).replace("'", "['’]")
 
 
 def _short(word: str) -> bool:
@@ -195,11 +205,14 @@ def expand(term: str) -> WordFamily:
 
 @cache
 def _expand(term: str) -> WordFamily:
-    raw = _WORD_RE.findall(unicodedata.normalize("NFC", term))
+    typed = _straight(unicodedata.normalize("NFC", term))
+    raw = _WORD_RE.findall(typed)
     if not raw:
         raise ValueError(f"no word in keyword {term!r}")
-    words = [w.lower() for w in raw]
-    head, prefix = words[-1], tuple(words[:-1])
+    head = raw[-1].lower()
+    # a period typed after a word stays with it: it may be written in the script ("U.S. attorney")
+    prefix = tuple(typed[m.start() : m.end() + (typed[m.end()] == ".")].lower()
+                   for m in list(_WORD_RE.finditer(typed))[:-1])  # fmt: skip
     if "." in head:  # an abbreviation ("a.m.") has no other forms
         return WordFamily(term, head, prefix, (head,), (head,))
     # Typed capitalized and unknown or only a proper noun in WordNet = a name ("Brady"):

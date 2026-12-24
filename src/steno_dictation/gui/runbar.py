@@ -76,7 +76,7 @@ class RunPanel(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("runpanel")
-        self.title = label("", "h2", wrap=False)
+        self.title = label("", "h2")  # a second line in a narrow window
         self.detail = label("", "caption")
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
@@ -117,7 +117,7 @@ class RunPanel(QFrame):
                 self.steps_box.addWidget(label("›", "muted", wrap=False))
             lab = label(STEP_NAMES[key], "step", wrap=False)
             lab.setToolTip(rich_tip(f"{PHASES[key]}: {DETAILS[key]}."))
-            self.steps_box.addWidget(lab)
+            self.steps_box.addWidget(lab, 0, Qt.AlignmentFlag.AlignVCenter)  # the title may wrap
             self.step_labels[key] = lab
 
     def mark(self, current: str | None) -> None:
@@ -154,6 +154,7 @@ class RunBar(QWidget):
             "processor, memory, the graphics card, its own memory, and its temperature. A busy "
             "graphics card during a run is normal. Click for graphs."))  # fmt: skip
         self.readings.setAccessibleName("Computer readings")
+        self.readings.setMinimumWidth(1)  # its text must not widen the window
         self.readings.hide()  # shown while a run is active
         self.readings.setCursor(Qt.CursorShape.PointingHandCursor)
         self.graphs = button(
@@ -203,6 +204,7 @@ class RunBar(QWidget):
         self._engine: str | None = None
         self._rental: dict | None = None  # the rented GPU's last report: state, dollars
         self._was_active = False
+        self._readings: list[str] = []  # the latest, in order of what matters most
         self._cleared_run = None  # the last job's run, not shown after a new or opened job
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self._tick)
@@ -267,6 +269,8 @@ class RunBar(QWidget):
         self.stop_btn.setVisible(active)
         self.stop_btn.setEnabled(info.state in (RunState.STARTING, RunState.RUNNING))
         self.panel.setVisible(active)
+        if active:
+            self.details_btn.hide()  # it was about the last run
         if info.state is RunState.STOPPING:
             self.dot.set_kind("stopping")
             self.text.setText("Stopping…")
@@ -297,7 +301,7 @@ class RunBar(QWidget):
             self.text.setToolTip((info.error or "") if shown is RunState.FAILED else "")
             self.details_btn.setVisible(shown is RunState.FAILED or (
                 shown is RunState.DONE and bool(info.warnings)))  # fmt: skip
-        self.readings.setVisible(active)
+        self._fit_readings()
         self._tick()  # also fills in the run panel
 
     def _show_panel(self, info) -> None:
@@ -380,7 +384,29 @@ class RunBar(QWidget):
                 bits.append(f"its memory {g.vram_used_gb:.1f}/{g.vram_total_gb:.0f} GB")
             if g.temp_c is not None:
                 bits.append(f"{g.temp_c:.0f} °C")
-        self.readings.setText("   ".join(bits))
+        self._readings = bits
+        self._fit_readings()
+
+    def _fit_readings(self) -> None:
+        """During a run, as many of the readings as the window has room for (the Computer
+        panel, one button to the right, has them all)."""
+        lay = self.bar.layout()
+        m = lay.contentsMargins()
+        room = self.width() - m.left() - m.right() - self.dot.sizeHint().width()
+        room -= self.text.minimumWidth() + 2 * lay.spacing()
+        for w in (self.details_btn, self.elapsed, self.graphs, self.log_btn, self.stop_btn):
+            if not w.isHidden():
+                room -= w.sizeHint().width() + lay.spacing()
+        n = len(self._readings)
+        self.readings.setText("   ".join(self._readings))
+        while n and self.isVisible() and self.readings.sizeHint().width() > room:
+            n -= 1
+            self.readings.setText("   ".join(self._readings[:n]))
+        self.readings.setVisible(self._was_active and (n > 0 or not self._readings))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().resizeEvent(event)
+        self._fit_readings()
 
     def set_graphs_shown(self, shown: bool) -> None:
         self.graphs.blockSignals(True)

@@ -1,4 +1,5 @@
-"""Soft chimes when a step finishes (requested 2026-10-22): after the scripts are written,
+"""Why sound can't play, in plain words, and soft chimes when a step finishes
+(requested 2026-10-22): after the scripts are written,
 after the audio is saved, and when the run is done (videos included). Off by default (2026-10-23:
 "a bit annoying"); Settings → Sounds turns them on. Synthesized once into the
 project cache as tiny WAVs: two sine partials with a gentle attack and decay, quiet."""
@@ -12,11 +13,42 @@ from PySide6.QtCore import QObject, QUrl
 
 from steno_dictation._paths import CACHE_DIR
 
+# Settings paths: Microsoft's "Media Feature Pack list for Windows N editions" and "Add, remove,
+# or hide Windows features" (checked 2026-12-24; newer Windows 11 moved the page to System).
+MEDIA_MISSING = (
+    "The app can't play sound because this edition of Windows (an “N” edition) is missing its "
+    "media features. To add them, open Windows Settings → System → Optional features → View "
+    "features and pick Media Feature Pack. (No Optional features under System? Look under Apps. "
+    "On Windows 10: Apps → Optional features → Add a feature.) Then restart the computer and "
+    "try again."
+)
+NO_SPEAKERS = (
+    "Windows doesn't see any speakers or headphones. Plug some in or turn them on, then try again."
+)
+CHIME_FAILED = "The chime couldn't be played. Check the sound settings in Windows, then try again."
+
 SR = 44100
 CHIMES = {  # name -> notes (Hz, start s); a step: one soft note; done: two rising notes
     "step": [(1046.5, 0.0)],
     "done": [(880.0, 0.0), (1318.5, 0.16)],
 }
+
+
+def media_missing(player=None) -> bool:
+    """Windows N editions come without the media features Qt plays files with; a player then
+    does nothing and reports no error."""
+    try:
+        from PySide6.QtMultimedia import QMediaPlayer
+
+        return not (player or QMediaPlayer()).isAvailable()
+    except ImportError:  # its library needs them too
+        return True
+
+
+def no_speakers() -> bool:
+    from PySide6.QtMultimedia import QMediaDevices
+
+    return QMediaDevices.defaultAudioOutput().isNull()
 
 
 def _write_chime(path: Path, notes, length_s: float = 1.1, level: float = 0.16) -> None:
@@ -76,6 +108,19 @@ class Chimes(QObject):
             effect.play()
         except Exception:  # no audio device: stay silent
             pass
+
+    def trouble(self, name: str) -> str:
+        """Why the chime just played can't be heard, or "" (a moment after ``play``: it loads
+        in the background)."""
+        try:
+            from PySide6.QtMultimedia import QSoundEffect
+
+            effect = self._effects.get(name)
+            if effect is not None and effect.status() == QSoundEffect.Status.Ready:
+                return NO_SPEAKERS if no_speakers() else ""
+        except ImportError:
+            pass
+        return MEDIA_MISSING if media_missing() else NO_SPEAKERS if no_speakers() else CHIME_FAILED
 
     def _milestone(self, key: str, sound: str) -> None:
         if key not in self._played:

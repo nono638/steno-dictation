@@ -463,22 +463,29 @@ def cmd_generate(args) -> int:
     return 0
 
 
-def _may_rent(job, yes: bool) -> bool:
+def _may_rent(job, yes: bool, out_dir: Path, remake: bool = False) -> bool:
     """Before ``steno batch`` rents a GPU (the GUI asks in ``runpod_card.confirm_rental``): what
     would stop it, roughly what it costs, and a yes, typed or given as --yes. A job file can come
-    from someone else, so its ``compute: runpod`` is never enough by itself."""
+    from someone else, so its ``compute: runpod`` is never enough by itself. ``remake``: the run
+    makes recordings again even if they're there now."""
     from steno_dictation.service import rental, runpod, spend
 
-    problems = rental.problems(job)
+    problems, warnings = rental.check(job, out_dir, remake)
     if problems:
         _refuse("\n".join(problems), sys.stdout)
         return False
+    for w in warnings:
+        print(f"warning: {w}")
     choices = spend.saved_choices()
     minutes, dollars = runpod.estimate(sum(v.length() for v in job.variants), choices)
     limit = choices["monthly_limit"]
+    try:
+        spent = f"${spend.month_spent():.2f}"
+    except spend.LedgerUnreadable:  # only a warning above, when the recordings are made
+        spent = "unknown"
     print(f"This rents a GPU from RunPod, paid from your RunPod credit: very roughly "
           f"{minutes:.0f} minutes of GPU time, ${dollars:.2f}. Spent this month: "
-          f"${spend.month_spent():.2f} (" + (f"limit ${limit}" if limit else "no limit") + "). "
+          f"{spent} (" + (f"limit ${limit}" if limit else "no limit") + "). "
           "The script's text and the finished sound are sent to RunPod.")  # fmt: skip
     if yes:
         return True
@@ -509,14 +516,15 @@ def cmd_batch(args) -> int:
         job.asr = False
     if args.compute:
         job.compute = args.compute
-    if (job.compute == "runpod" and job.variants and not args.scripts_only
-            and not _may_rent(job, args.yes)):  # fmt: skip
-        return 1
     from steno_dictation._paths import OUTPUT_DIR
+
+    out = Path(args.out) if args.out else OUTPUT_DIR / "jobs" / job.name
+    if (job.compute == "runpod" and job.variants and not args.scripts_only
+            and not _may_rent(job, args.yes, out, args.rerecord or args.regenerate)):  # fmt: skip
+        return 1
     from steno_dictation.service import RunBusy
     from steno_dictation.service.jobservice import RunLocks
 
-    out = Path(args.out) if args.out else OUTPUT_DIR / "jobs" / job.name
     locks = RunLocks(out)
     try:  # the same locks the GUI takes: one run at a time, never two in one folder
         locks.acquire(f"steno batch {job.name}")
@@ -736,6 +744,7 @@ def entry(argv: list[str] | None = None) -> int:
     if argv[:1] == ["gui"]:
         return main(argv)
     from steno_dictation import applog
+    from steno_dictation.awake import awake
 
     applog.setup("cli")
     log.info("steno %s", _command_for_log(argv))
@@ -748,7 +757,8 @@ def entry(argv: list[str] | None = None) -> int:
             log.warning("couldn't describe the hardware: %s: %s", type(e).__name__, e)
     started, outcome = time.monotonic(), "an unexpected error, or Ctrl+C"
     try:
-        code = main(argv)
+        with awake():  # recordings and drafts can take an hour with nobody at the computer
+            code = main(argv)
         outcome = f"exit code {code}"
         return code
     except SystemExit as e:  # argparse: --help, or a mistyped option

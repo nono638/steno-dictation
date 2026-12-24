@@ -21,6 +21,9 @@ Practices (docs.ollama.com API/FAQ, 2026):
   unless the user opts in (privacy default: local).
 - Honor ``OLLAMA_HOST``; one request at a time (OLLAMA_NUM_PARALLEL defaults to 1). A server
   on another machine isn't ``local``: the run says the text is sent there.
+- A server on this computer is asked directly, never through a proxy (``trust_env``): httpx
+  takes Windows' proxy but not its "bypass for local addresses", so on a company network the
+  proxy was asked for 127.0.0.1 and Ollama looked like it wasn't running (2026-12-24).
 - Transient failures (the model runner crashing, a dropped connection, a 5xx) are retried a
   couple of times with a pause; anything else becomes an ``LLMError``/``LLMUnavailable`` with
   a message written for the user (never a raw httpx exception).
@@ -125,6 +128,7 @@ class OllamaProvider:
         self._client = httpx.Client(
             base_url=self.host,
             timeout=httpx.Timeout(connect=5.0, read=read_timeout_s, write=30.0, pool=5.0),
+            trust_env=not is_loopback(self.host),
         )
         self._model: str | None = None
         self._show: dict | None = None

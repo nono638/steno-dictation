@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -321,6 +322,7 @@ def test_windows_stays_awake_only_while_rented_work_is_out(fake, tmp_path, monke
     calls = []
     kernel = SimpleNamespace(SetThreadExecutionState=calls.append)
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel))
+    monkeypatch.setattr("steno_dictation.awake._held", threading.local())
     fake.script = [fate]
     try:
         rent(tmp_path).call(JOB)
@@ -631,6 +633,35 @@ def _killed(fake, tmp_path, monkeypatch, at: float = 100.0):
     return r
 
 
+def test_a_cancelled_jobs_gpu_is_counted_until_it_turns_off(fake, tmp_path, monkeypatch):
+    """The GPU of a stopped run waits its idle time out, and that's billed."""
+    fake.script = ["forever"] * 4
+
+    def counted(**changes) -> float:
+        r = rent(tmp_path, idle_s=600)
+        before = fake.t
+
+        def pulled(s):
+            fake.sleep(s)
+            if fake.t > before + 100:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(rental, "_sleep", pulled)
+        with pytest.raises(KeyboardInterrupt):
+            r.call(JOB)
+        (job,) = r._mine.values()
+        for k, v in changes.items():
+            job.pop(k) if v is None else job.update({k: v})
+        r.close()
+        return spend._ledger()[-1]["seconds"]
+
+    base = counted(idle_s=0)
+    assert base > 0
+    assert counted() == pytest.approx(base + 600, abs=10)
+    # an entry from an older version doesn't say: the usual idle time
+    assert counted(idle_s=None) == pytest.approx(base + runpod.DEFAULTS["idle_s"], abs=10)
+
+
 @pytest.mark.parametrize("fate", ["forever", "stuck"])
 def test_a_killed_runs_job_is_cancelled_by_whoever_looks_next(fake, tmp_path, monkeypatch, fate):
     fake.script = [fate]
@@ -644,7 +675,8 @@ def test_a_leftover_that_had_finished_is_counted_by_its_real_time(fake, tmp_path
     _killed(fake, tmp_path, monkeypatch, at=65.0)  # it started, and 20 s later it was done
     fake.t += 20 * 60
     assert rental.cancel_leftovers() == 0 and spend.open_jobs() == []
-    assert 20 <= spend.last_run()["seconds"] <= 20 + rental.START_GUESS_S  # not 20 minutes
+    idle = runpod.DEFAULTS["idle_s"]
+    assert 20 <= spend.last_run()["seconds"] <= 20 + rental.START_GUESS_S + idle  # not 20 minutes
     assert fake.asked("POST", "/cancel/") == 0
 
 
@@ -654,7 +686,8 @@ def test_a_leftover_that_started_unseen_is_counted_from_its_start(fake, tmp_path
     fake.t = 600.0
     rental.cancel_leftovers()
     assert fake.alive() == []
-    assert spend.last_run()["seconds"] == pytest.approx(540 + rental.START_GUESS_S, abs=2)
+    guess = rental.START_GUESS_S + runpod.DEFAULTS["idle_s"]
+    assert spend.last_run()["seconds"] == pytest.approx(540 + guess, abs=2)
 
 
 def test_a_leftover_without_a_number_that_wasnt_in_the_queue_is_counted(fake, tmp_path):

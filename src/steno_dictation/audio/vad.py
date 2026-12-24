@@ -1,7 +1,9 @@
 """Speech/silence measurement with Silero VAD (spec §8: trim silence before measuring)."""
 
+import io
 from dataclasses import dataclass
 from functools import cache
+from importlib import resources
 
 import numpy as np
 import soxr
@@ -29,9 +31,19 @@ class SpeechSegments:
 
 @cache
 def _model():
-    from silero_vad import load_silero_vad
+    """Silero's own model, as ``load_silero_vad()`` loads it, but from bytes: ``torch.jit.load``
+    can't open a path with letters outside English (a Windows user named José), and the
+    installed app is in the user's folder (2026-12-24)."""
+    packaged = resources.files("silero_vad") / "data" / "silero_vad.jit"
+    if not packaged.is_file():  # a Silero that keeps it somewhere else
+        from silero_vad import load_silero_vad
 
-    return load_silero_vad()
+        return load_silero_vad()
+    import torch
+
+    model = torch.jit.load(io.BytesIO(packaged.read_bytes()), map_location=torch.device("cpu"))
+    model.eval()
+    return model
 
 
 def detect_speech(

@@ -19,6 +19,7 @@ from _worker import claim_stdout, render_in_batches, serve  # noqa: E402
 PROTOCOL = claim_stdout()  # before heavy imports: they print, and spawn children
 
 import gc  # noqa: E402
+import os  # noqa: E402
 
 import soundfile as sf  # noqa: E402
 import torch  # noqa: E402
@@ -47,13 +48,27 @@ def _free_memory() -> None:
         torch.cuda.empty_cache()
 
 
+def _where(kind: str) -> str:
+    """What to load: the model's name, or the folder it was downloaded to when the app says to
+    stay offline (tts/worker.py ``_offline``). Offline, transformers refuses to load a tokenizer
+    by name: it asks Hugging Face about it first (2026-12-24)."""
+    repo = REPOS[kind]
+    if os.environ.get("HF_HUB_OFFLINE") != "1" or os.path.isdir(repo):  # (handler.py: a folder)
+        return repo
+    from huggingface_hub import snapshot_download
+
+    return snapshot_download(repo, local_files_only=True)
+
+
 def _model(kind: str) -> Qwen3TTSModel:
     if _state["kind"] != kind:
         _state.update(kind=None, model=None, prompts={})
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         dtype = torch.bfloat16 if DEVICE.startswith("cuda") else torch.float32
-        _state["model"] = Qwen3TTSModel.from_pretrained(REPOS[kind], device_map=DEVICE, dtype=dtype)
+        _state["model"] = Qwen3TTSModel.from_pretrained(
+            _where(kind), device_map=DEVICE, dtype=dtype
+        )
         _state["kind"] = kind
     return _state["model"]
 

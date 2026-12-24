@@ -37,6 +37,14 @@ def register(cls: type["Page"]) -> type["Page"]:
     return cls
 
 
+class FullColumn(QWidget):
+    """A full-bleed page's content: it fills the page, and scrolls only when the window is
+    smaller than it can shrink to (``QScrollArea`` would keep its preferred height)."""
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 (Qt naming)
+        return self.layout().minimumHeightForWidth(width)
+
+
 class Page(QWidget):
     page_id: ClassVar[str] = ""
     title: ClassVar[str] = ""
@@ -65,7 +73,7 @@ class Page(QWidget):
         self.header_row.addLayout(head, 1)
         self.content = QVBoxLayout()  # pages add their sections here
         self.content.setSpacing(4 * SPACE)
-        column = QWidget()
+        column = QWidget() if self.scroll else FullColumn()
         column.setObjectName("pageBody")
         col = QVBoxLayout(column)
         col.setContentsMargins(8 * SPACE, 6 * SPACE, 8 * SPACE, 6 * SPACE)
@@ -82,13 +90,12 @@ class Page(QWidget):
             h.addStretch(1)
             h.addWidget(column, 100)
             h.addStretch(1)
-            area = QScrollArea(widgetResizable=True)
-            area.setFrameShape(QScrollArea.Shape.NoFrame)
-            area.setWidget(holder)
-            outer.addWidget(area)
         else:  # full-bleed: the content fills the page
             col.addLayout(self.content, 1)
-            outer.addWidget(column)
+        area = QScrollArea(widgetResizable=True)
+        area.setFrameShape(QScrollArea.Shape.NoFrame)
+        area.setWidget(holder if self.scroll else column)
+        outer.addWidget(area)
         state.locked_changed.connect(self.set_locked)
 
     def set_locked(self, locked: bool) -> None:

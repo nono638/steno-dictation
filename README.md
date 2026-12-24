@@ -38,7 +38,9 @@ every 30 seconds is on pace. You get an MP3 (and a video, if you like) plus an a
 
 The installer isn't code-signed (the app is free), so Windows may say "Windows protected your
 PC" the first time. Click **More info**, then **Run anyway**. The download page lists each
-installer's SHA-256 checksum if you want to check the file.
+installer's SHA-256 checksum if you want to check the file. If Windows 11's Smart App Control is
+on, it blocks unsigned apps with no way to allow one:
+[what you can do](docs/install.md#if-windows-11-blocks-it-with-no-way-to-go-on).
 
 Details: [docs/install.md](docs/install.md).
 

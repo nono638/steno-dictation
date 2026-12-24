@@ -13,6 +13,8 @@ import re
 import traceback
 from dataclasses import dataclass
 
+from steno_dictation._vcruntime import VC_URL
+
 
 class UserError(RuntimeError):
     """An error whose message is written for the user (what happened, what to do)."""
@@ -55,6 +57,19 @@ DISK_FULL = (
 OFFLINE = (
     "A download didn't work. Check the internet connection, then try again. It continues "
     "where it stopped. (Each download happens once, the first time it's needed.)"
+)
+CERTIFICATE = (
+    "The app couldn't make a secure connection, because a website's certificate wasn't "
+    "accepted. Usually antivirus or the network (a school's or company's, say) inspects "
+    "connections, or Windows couldn't check the certificate. Check that this computer's date "
+    "and time are right, then try again or try another network. If it keeps happening, ask "
+    "whoever manages the antivirus or the network."
+)
+LIBRARY_MISSING = (
+    "A part of the app couldn't start. The Microsoft Visual C++ Runtime, which it needs, is "
+    f"probably missing or too old: install it from {VC_URL}, restart Windows, then try again. "
+    "If it's already installed, antivirus may be blocking the app's files: run the app's Setup "
+    "again."
 )
 OLLAMA_DOWN = (
     "Ollama, the program that writes the scripts, isn't answering. Start Ollama (it's in the "
@@ -101,6 +116,14 @@ RATE_LIMITED = (
     "provider's website, or pick another writer."
 )
 
+# what Python, OpenSSL, uv, and Ollama say about a certificate they don't accept
+_CERTIFICATE = ("certificate_verify_failed", "certificate verify failed", "unknownissuer",
+                "invalid peer certificate", "unable to get local issuer certificate",
+                "x509: ", "failed to verify certificate")  # fmt: skip
+# a library (.dll) that isn't there, or that couldn't start
+_LIBRARY = ("dll load failed", "winerror 126]", "winerror 1114]", "os error 126)",
+            "os error 1114)")  # fmt: skip
+
 _FRIENDLY = ("JobError", "SourceError", "LLMUnavailable", "EngineNotInstalled", "LockBusy",
              "RunBusy", "UserError", "WriterReplyError")  # fmt: skip
 
@@ -135,6 +158,10 @@ def explain(exc: BaseException) -> Explained:
     if (names & {"MemoryError", "_ArrayMemoryError"} or "defaultcpuallocator" in low
             or "paging file is too small" in low or "os error 1455" in low):  # fmt: skip
         return out(COMPUTER_MEMORY, "memory")
+    # a voice model loading on the processor without enough memory ends in a crash, not in an
+    # error (Windows Sandbox with 16 GB and a small page file, 2026-12-24)
+    if re.search(r"(access violation|out of memory), on the processor", low):
+        return out(COMPUTER_MEMORY.replace("ran out", "probably ran out", 1), "memory")
     if "OutOfMemoryError" in names or "out of memory" in low or "CUBLAS_STATUS_ALLOC" in text:
         worker = re.match(r"(\w+) worker", text)  # which engine: the fix differs
         if not worker:
@@ -144,6 +171,12 @@ def explain(exc: BaseException) -> Explained:
         return out(WRITER_TOO_BIG, "memory")
     if "no kernel image" in low:  # PyTorch has no code for this card: too old, or far newer
         return out(GPU_UNSUPPORTED, "gpu-unsupported")
+    if any(s in low for s in _LIBRARY) or any(getattr(e, "winerror", 0) in (126, 1114)
+                                              for e in chain):  # fmt: skip
+        return out(LIBRARY_MISSING, "library")
+    # before Ollama's errors and "no internet": the connection works, its certificate doesn't
+    if "SSLCertVerificationError" in names or any(s in low for s in _CERTIFICATE):
+        return out(CERTIFICATE, "certificate")
     for e in chain:
         if isinstance(e, OSError) and (e.errno == errno.ENOSPC or getattr(e, "winerror", 0)
                                        in (39, 112)):  # fmt: skip

@@ -1,6 +1,7 @@
 """Every error reaches the user in plain English: what happened, what to do (2026-11-01)."""
 
 import errno
+import ssl
 import subprocess
 import sys
 
@@ -94,6 +95,46 @@ def test_a_full_disk_by_its_windows_error_code():
 def test_a_full_disk_said_only_in_a_tools_words():
     got = explain(RuntimeError("ffmpeg: There is not enough space on the disk."))
     assert got.kind == "disk-full" and got.message == errors.DISK_FULL
+
+
+@pytest.mark.parametrize("exc", [
+    ImportError("DLL load failed while importing cspeechkit: The specified module could not be "
+                "found."),
+    WorkerError("qwen3tts worker: OSError: [WinError 126] The specified module could not be "
+                "found. Error loading \"c10.dll\" or one of its dependencies."),
+    RuntimeError("OSError: [WinError 1114] A dynamic link library (DLL) initialization failed"),
+])  # fmt: skip
+def test_a_library_that_doesnt_load_names_the_runtime_and_where_to_get_it(exc):
+    got = explain(raised(exc))
+    assert got.kind == "library" and got.message == errors.LIBRARY_MISSING
+    assert "https://aka.ms/vc14/vc_redist.x64.exe" in got.message
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="winerror is only set on Windows")
+@pytest.mark.parametrize("code", [126, 1114])
+def test_a_library_that_doesnt_load_by_its_windows_error_code(code):
+    """A translated Windows says it in another language, so the number counts."""
+    error = OSError(None, "Das angegebene Modul wurde nicht gefunden", None, code)
+    assert explain(raised(RuntimeError("no"), error)).kind == "library"
+
+
+def test_a_library_that_ran_out_of_memory_isnt_a_missing_runtime():
+    said = "DLL load failed while importing _C: The paging file is too small for this operation"
+    assert explain(ImportError(said)).kind == "memory"
+
+
+@pytest.mark.parametrize("exc", [
+    ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                                    "unable to get local issuer certificate"),
+    httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"),
+    RuntimeError("https://huggingface.co/x: invalid peer certificate: UnknownIssuer"),
+    LLMError("Ollama couldn't download gemma4:26b: tls: failed to verify certificate: x509: "
+             "certificate signed by unknown authority"),
+])  # fmt: skip
+def test_a_certificate_that_isnt_accepted_doesnt_blame_the_internet(exc):
+    got = explain(raised(exc))
+    assert got.kind == "certificate" and got.message == errors.CERTIFICATE
+    assert "antivirus" in got.message and "internet connection" not in got.message
 
 
 def test_steps_that_took_too_long():
@@ -226,3 +267,11 @@ def test_a_cloud_writers_limit_gets_a_plain_message(error):
 
 def test_a_number_429_elsewhere_isnt_a_rate_limit():
     assert explain(RuntimeError("line 429 of the script is empty")).kind == "other"
+
+
+def test_a_crash_on_the_processor_is_about_the_computers_memory():
+    """It said to close programs that use the graphics card, on a computer without one."""
+    crash = "qwen3tts worker exited unexpectedly (exit code 0XC0000005: access violation{})"
+    said = explain(WorkerError(crash.format(", on the processor")))
+    assert said.kind == "memory" and said.message.startswith("This computer probably ran out")
+    assert explain(WorkerError(crash.format(""))).kind != "memory"

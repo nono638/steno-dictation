@@ -182,6 +182,12 @@ def _escape_path(p: Path) -> str:
     return p.as_posix().replace(":", r"\:")
 
 
+def _picture(path: Path) -> list[str]:
+    """A picture as an ffmpeg input, by its exact name: otherwise a "%d" anywhere in its path
+    (a folder "50%done") means a numbered series, and nothing is found."""
+    return ["-f", "image2", "-pattern_type", "none", "-i", str(path)]
+
+
 def _segments(scenes: list[tuple[Path, float]], intro_s: float, total: float):
     """(picture, seconds on screen) covering the whole file; the first picture also covers the
     introduction."""
@@ -218,7 +224,7 @@ def make_video(take_dir: Path, out: Path | None = None, title: str | None = None
         for i, (img, dur) in enumerate(segs):
             last = i == len(segs) - 1
             frames = max(2, round((dur + (0 if last else XFADE_S)) * FPS))
-            inputs += ["-i", str(img)]
+            inputs += _picture(img)
             graph.append(  # a slow, steady zoom toward the center (Ken Burns)
                 f"[{i}:v]scale=2880:-2,zoompan=z='1+{ZOOM}*on/{frames}':d={frames}:"
                 f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={FPS},"
@@ -232,12 +238,12 @@ def make_video(take_dir: Path, out: Path | None = None, title: str | None = None
             last = f"[x{i}]"
         overlay = draw_overlay(info, files.overlay)
         n = len(segs)
-        inputs += ["-i", str(overlay)]
+        inputs += _picture(overlay)
         graph.append(f"{last}[{n}:v]overlay=0:0,format=yuv420p[base]")
         audio_index = n + 1
     else:
         card = draw_card(info, files.card)
-        inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(card)]
+        inputs += ["-loop", "1", "-framerate", str(FPS), *_picture(card)]
         graph.append("[0:v]format=yuv420p[base]")
         audio_index = 1
     inputs += ["-i", str(audio)]

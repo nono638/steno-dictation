@@ -117,6 +117,18 @@ except OSError:
     print("lock held")
 print("UV_NO_CONFIG=" + os.environ.get("UV_NO_CONFIG", ""), "UV_OFFLINE" in os.environ)
 what = os.environ["FAKE_SYNC"]
+print("TRY certs=" + os.environ["UV_SYSTEM_CERTS"], os.environ["UV_HTTP_TIMEOUT"],
+      os.environ["UV_HTTP_RETRIES"], os.environ["UV_CONCURRENT_DOWNLOADS"])
+once = os.path.join(os.getcwd(), "failed-once")  # these fail the first time only
+if what in ("dropped", "certificate") and not os.path.exists(once):
+    open(once, "w").close()
+    if what == "certificate":
+        print("error: invalid peer certificate: UnknownIssuer")
+    sys.exit(2)
+if what in ("dropped", "certificate"):
+    what = "ok"
+if what == "stopped":  # Setup's Stop: it leaves this file, then ends uv
+    open(os.path.join(os.path.dirname(lock), "install-stop.txt"), "w").close()
 if what == "locked":
     print("error: failed to remove file `torch\\\\lib\\\\c10.dll`: Access is denied. (os error 5)")
 sys.exit(0 if what == "ok" else 2)
@@ -141,8 +153,15 @@ def setup_env(tmp_path):
     stubs = {"torch.py": "import os\nif os.environ['FAKE_LOAD'] != 'ok':\n"
                          "    raise ImportError('DLL load failed: c10.dll')\n",
              "ctranslate2.py": "", "PySide6/__init__.py": "", "PySide6/QtWidgets.py": "",
+             # a run's own process: fails without the C++ runtime unless the app is imported first
+             "spacy.py": "import os, sys\nif os.environ['FAKE_LOAD'] == 'no-spacy' or "
+                         "'steno_dictation' not in sys.modules:\n"
+                         "    raise ImportError('DLL load failed while importing cython')\n",
+             "soxr.py": "", "python_stretch.py": "", "soundfile.py": "",
              "steno_dictation/__init__.py": "", "steno_dictation/gui/__init__.py": "",
-             "steno_dictation/gui/app.py": ""}  # fmt: skip
+             "steno_dictation/gui/app.py": "", "steno_dictation/audio/__init__.py": "",
+             "steno_dictation/audio/vad.py": "def _model():\n    print('speech check loads')\n",
+             }  # fmt: skip
     for name, text in stubs.items():
         (app / "src" / name).parent.mkdir(parents=True, exist_ok=True)
         (app / "src" / name).write_text(text, encoding="utf-8")
@@ -152,8 +171,9 @@ def setup_env(tmp_path):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "UV_", "VIRTUAL"))}
     env.update(LOCALAPPDATA=str(local), UV_OFFLINE="1")  # a person's own setting: cleared
 
-    def run(sync="ok", load="ok"):
-        out = subprocess.run(["cmd.exe", "/d", "/c", str(app / "setup-env.cmd")], cwd=work,
+    def run(sync="ok", load="ok", *args):
+        (work / "failed-once").unlink(missing_ok=True)
+        out = subprocess.run(["cmd.exe", "/d", "/c", str(app / "setup-env.cmd"), *args], cwd=work,
                              env={**env, "FAKE_SYNC": sync, "FAKE_LOAD": load},
                              capture_output=True, text=True, timeout=120)  # fmt: skip
         return out.returncode, data
@@ -193,6 +213,66 @@ def test_setup_env_tells_a_missing_runtime_and_files_in_use_apart(setup_env):
     # the earlier try's "Access is denied" is in install.log too; only this try's output counts
     code, data = setup_env(sync="fail")
     assert code == 1 and _exit_file(data) == "1"
+
+
+def _log(data: Path) -> str:
+    return (data / "logs" / "install.log").read_text(encoding="utf-8", errors="replace")
+
+
+def test_setup_env_tries_a_dropped_download_once_more(setup_env):
+    code, data = setup_env("dropped")
+    log = _log(data)
+    assert code == 0 and _exit_file(data) == "0" and log.count("TRY certs=1 120 8 4") == 2
+    assert not (data / "venv" / ".steno-own-certs").exists()
+    code, _ = setup_env("fail")
+    assert code == 1 and _log(data).count("TRY") == 4  # twice, no more
+
+
+def test_a_certificate_windows_doesnt_accept_makes_the_second_try_use_uvs_own(setup_env):
+    """And Set up's later downloads start with those (service/installer.py)."""
+    from steno_dictation.service import installer
+
+    code, data = setup_env("certificate")
+    log = _log(data)
+    assert code == 0 and log.index("TRY certs=1") < log.index("TRY certs=0")
+    assert (data / "venv" / installer.OWN_CERTS).exists()
+    code, data = setup_env("ok")  # Windows' certificates work again
+    assert code == 0 and not (data / "venv" / installer.OWN_CERTS).exists()
+
+
+def test_stop_never_starts_the_download_again(setup_env):
+    """Setup ends uv once: a second try would go on downloading behind "Stopping..."."""
+    code, data = setup_env("stopped")
+    assert code == 1 and _exit_file(data) == "1" and _log(data).count("TRY") == 1
+    iss = _installer_file("steno-dictation.iss")
+    assert "logs\\install-stop.txt" in _installer_file("setup-env.cmd")
+    kill = _routine(iss, "KillDownload")
+    assert kill.index("install-stop.txt") < kill.index("taskkill")
+    download = _routine(iss, "DownloadComponents")  # one left from last time must not count
+    assert download.index("DeleteFile(StopFile)") < download.index("setup-env.cmd'")
+
+
+@pytest.mark.parametrize("args", [(), ("core",)])
+def test_setup_env_checks_what_a_runs_own_process_needs(setup_env, args):
+    """2026-12-24: PySide6 brings its own C++ runtime, so importing the window's modules worked
+    on a new Windows where every run then failed on spaCy."""
+    code, data = setup_env("ok", "ok", *args)
+    assert code == 0 and ("speech check loads" in _log(data)) == (not args)
+    compute = (data / "venv" / ".steno-compute").read_text(encoding="ascii").strip()
+    assert compute == ("runpod" if args else "local")
+    code, data = setup_env("ok", "no-spacy", *args)
+    assert code == 2 and not (data / "venv" / ".steno-ok").exists()
+
+
+def test_what_setup_env_imports_is_in_the_smallest_install():
+    from steno_dictation.audio import vad
+
+    assert callable(vad._model)  # named in setup-env.cmd
+    cmd = _installer_file("setup-env.cmd")
+    core = _installed_from("steno-dictation")
+    for module, package in (("spacy", "spacy"), ("soxr", "soxr"), ("soundfile", "soundfile"),
+                            ("python_stretch", "python-stretch")):  # fmt: skip
+        assert cmd.count(module) >= 2 and package in core, module
 
 
 def _installer_file(name: str) -> str:
@@ -298,6 +378,44 @@ def test_setup_doesnt_mistake_its_own_search_for_the_downloads():
     for name in ("KillExtras", "ExtrasRunning"):
         code = _routine(iss, name)
         assert "firstrun" in code and "$_.ProcessId -ne $PID" in code, name
+
+
+def test_setup_runs_windows_own_powershell_by_its_full_path():
+    """PATH can lack it, and then a good download was called "not signed by Microsoft"."""
+    iss = _installer_file("steno-dictation.iss")
+    assert re.findall(r".*powershell\.exe.*", iss) == [
+        r"  Result := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe');"
+    ]
+    assert not re.search(r"(?<!System32\\)taskkill\.exe", iss)
+    problem = _routine(iss, "SignatureProblem")
+    assert "couldn''t check who signed" in problem and "isn''t signed by" in problem
+    for name, run in (("InstallVCRuntime", "ShellExec('runas'"), ("InstallOllama", "Exec(F")):
+        code = _routine(iss, name)
+        check = code.index("Problem := SignatureProblem(")
+        assert check < code.index("if Problem = ''", check) < code.index(run)  # never unverified
+
+
+def test_setup_and_the_app_agree_on_the_runtimes_address():
+    from steno_dictation import _vcruntime
+
+    assert f"VCUrl = '{_vcruntime.VC_URL}'" in _installer_file("steno-dictation.iss")
+
+
+def test_setups_disk_check_counts_what_the_app_says_each_part_takes():
+    from steno_dictation.service import installer, recommend
+
+    iss = _installer_file("steno-dictation.iss")
+    disk = {k: int(v) for k, v in re.findall(r"^  (\w+)DiskGB = (\d+);", iss, re.M)}
+    for name, engine in (("Voices", "qwen3tts"), ("Pictures", "imagegen")):
+        size = installer.ENGINE_SIZES_GB[engine] + installer.MODEL_SIZES_GB[engine]
+        assert size <= disk[name] < size + 1, name
+    writers = dict(re.findall(r"Tag = '([^']+)' then\n    Result := (\d+)",
+                              _routine(iss, "WriterDiskGB")))  # fmt: skip
+    sizes = {n: s for n, s, _ in recommend.GEMMA_TIERS if n != "gemma4:31b"}
+    assert set(writers) == set(sizes)
+    assert all(sizes[n] <= int(gb) < sizes[n] + 1 for n, gb in writers.items())
+    next_click = _routine(iss, "NextButtonClick")
+    assert "not WizardSilent" in next_click and "not EnoughSpace" in next_click
 
 
 def test_setups_first_page_says_rented_gpus_make_recordings():

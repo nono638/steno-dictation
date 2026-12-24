@@ -498,6 +498,14 @@ def parse_job(text: str, where: str = "job") -> Job:
     index = job.draft_index()
     if len({n.casefold() for n in index}) != sum(d.count for d in job.drafts):  # as folders do
         raise JobError(f"{where}: two drafts have the same name")
+    sets = {d.name.casefold(): d.name for d in job.drafts}
+    for n, (d, _, _) in index.items():  # "qa-2" can't be both a set and qa's second script
+        if d.count > 1 and n.casefold() in sets:
+            raise JobError(
+                f"{where}: the set of scripts '{sets[n.casefold()]}' has the same name as one of "
+                f"the scripts in the set '{d.name}'. Give one of the two sets another name (in "
+                "step 2, Write script; More options shows the names)."
+            )
     job.variants = [y for i, v in enumerate(job.variants)
                     for x in _expand_variant(job, v, index, f"{where}.variants[{i}]")
                     for y in _expand_method(job, x)]  # fmt: skip

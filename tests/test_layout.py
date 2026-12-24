@@ -197,6 +197,16 @@ def test_a_recording_in_a_deep_folder_gets_a_shorter_media_name(tmp_path):
     assert claim_media_name(two, long_name) == f"{got} (2)"  # still unique
 
 
+@pytest.mark.parametrize("topic, short", [
+    ("Café fire", "Café Fire"), ("García boundary dispute", "García Boundary Dispute"),
+    ("Cafe\u0301 fire", "Café Fire"),  # the accent as a character of its own
+    ("driver’s license fraud", "Driver's License Fraud"), ("U.S. mail fraud", "U.S. Mail Fraud"),
+    ("a 3.5 percent raise", "A 3.5 Percent Raise"), ("fire.report_two", "Fire Report Two"),
+])  # fmt: skip
+def test_short_topics_keep_accents_apostrophes_and_abbreviations(topic, short):
+    assert short_topic(topic) == short
+
+
 def test_short_topics_keep_names_and_small_words_as_written():
     assert short_topic("fire in the hall") == "Fire in the Hall"
     assert short_topic("the case of the missing ledger, told slowly") == "The Case"

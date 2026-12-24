@@ -6,7 +6,7 @@ masked, to send to whoever is helping)."""
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QStandardPaths, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
@@ -101,11 +101,17 @@ class ProblemDialog(QDialog):
         save_report(self, self._job_dir, self._details)
 
 
+def desktop_dir() -> Path:
+    """The Desktop, wherever it is: OneDrive's backup moves it out of the user folder."""
+    place = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+    return Path(place) if place and Path(place).is_dir() else Path.home()
+
+
 def save_report(parent, job_dir: Path | None = None, extra: str = "") -> Path | None:
     """Ask where to save a problem report, write it, and show it in Explorer."""
     from steno_dictation.service.report import make_report
 
-    default = Path.home() / "Desktop" / f"steno-problem-{time.strftime('%Y%m%d-%H%M')}.zip"
+    default = desktop_dir() / f"steno-problem-{time.strftime('%Y%m%d-%H%M')}.zip"
     path, _ = QFileDialog.getSaveFileName(parent, "Save a problem report", str(default),
                                           "Zip files (*.zip)")  # fmt: skip
     if not path:

@@ -216,9 +216,11 @@ def test_record_rows_add_duplicate_and_remove(qtbot, tmp_path):
     assert len(win.state.job["drafts"]) == n + 1
     sets.duplicate(0)
     first = win.state.job["drafts"][0]["name"]
-    assert win.state.job["drafts"][1]["name"] == f"{first}-2"
-    sets.duplicate(0)  # "-2" is taken: the next free number
-    assert [d["name"] for d in win.state.job["drafts"][:3]] == [first, f"{first}-3", f"{first}-2"]
+    assert win.state.job["drafts"][1]["name"] == f"{first}-copy"  # "-2" is its second script
+    assert win.state.job["drafts"][0]["count"] > 1 and win.state.validate() == ""
+    sets.duplicate(1)  # a copy of the copy: the next free number
+    assert [d["name"] for d in win.state.job["drafts"][:3]] == [
+        first, f"{first}-copy", f"{first}-copy2"]  # fmt: skip
     sets.remove(1)
     sets.remove(1)
     assert len(win.state.job["drafts"]) == n + 1

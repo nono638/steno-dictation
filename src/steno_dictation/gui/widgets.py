@@ -4,6 +4,7 @@ row-based record editor, sparklines.
 """
 
 import html
+import re
 import sys
 from collections import deque
 from pathlib import Path, PureWindowsPath
@@ -634,11 +635,11 @@ class RecordList(QWidget):
         recs = self.records()
         copy = dict(recs[row])
         if copy.get("name"):
-            names = {r.get("name") for r in recs}
-            n = 2
-            while f"{copy['name']}-{n}" in names:
-                n += 1
-            copy["name"] = f"{copy['name']}-{n}"
+            # never "<name>-2": that's what a set of several scripts calls its second one
+            names = {str(r.get("name")).lower() for r in recs}
+            base = re.sub(r"-copy\d*$", "", str(copy["name"])) + "-copy"
+            copy["name"] = next(c for c in (base, *(f"{base}{n}" for n in range(2, 10_000)))
+                                if c.lower() not in names)  # fmt: skip
         recs.insert(row + 1, copy)
         self._write(recs)
 

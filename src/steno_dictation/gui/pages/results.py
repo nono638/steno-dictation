@@ -10,18 +10,19 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
     QLineEdit,
-    QSlider,
     QTableWidget,
     QTableWidgetItem,
     QWidget,
 )
 
+from steno_dictation.applog import log_problem
 from steno_dictation.grading.files import read_transcript
 from steno_dictation.gui.forms import rich_tip
-from steno_dictation.gui.inputs import ComboBox
+from steno_dictation.gui.inputs import ComboBox, Timeline
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.pages.base import Page, register
 from steno_dictation.gui.problems import show_problem
+from steno_dictation.gui.sounds import MEDIA_MISSING, NO_SPEAKERS, media_missing, no_speakers
 from steno_dictation.gui.theme import SPACE, THEME
 from steno_dictation.gui.widgets import (
     Banner,
@@ -37,9 +38,14 @@ from steno_dictation.layout import SUMMARY, Take, media_dir
 from steno_dictation.service.results import TakeResult, list_all_takes, list_takes
 
 COLUMNS = ("Recording", "Length", "Speed (WPM)", "Pace check", "Clarity", "Script", "Job")
-PLAY_TIP = "Play or pause the recording. Drag the slider to move through it."
+PLAY_TIP = ("Play or pause the recording. Drag the slider, or click on it, to move "
+            "through it.")  # fmt: skip
 PLAY_BUSY = ("This job's recordings are being made now, and playing one could stop the run from "
              "replacing it. Play it when the run is done.")  # fmt: skip
+OPEN_ELSEWHERE = " The recording itself is fine: another program can open it."
+CANT_OPEN = ("The app couldn't open this recording's sound file. It may have been moved or "
+             "deleted, or another program may be using it. Files shows its folder.")  # fmt: skip
+CANT_PLAY = "The app couldn't play this recording." + OPEN_ELSEWHERE
 COLUMN_TIPS = (
     "The recording's name: its speed, type, number of voices, and topic. Its video, MP3, and "
     "answer key have the same name.",
@@ -133,7 +139,7 @@ class Player:
     """Audio playback (QtMultimedia), created on first use."""
 
     def __init__(self, page):
-        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 
         self.player = QMediaPlayer(page)
         self.output = QAudioOutput(page)
@@ -141,6 +147,13 @@ class Player:
         self.player.positionChanged.connect(page._position)
         self.player.durationChanged.connect(page._duration)
         self.player.playbackStateChanged.connect(page._playback)
+        self.player.errorOccurred.connect(page._play_failed)
+        self.devices = QMediaDevices(page)
+        self.devices.audioOutputsChanged.connect(self._new_output)
+
+    def _new_output(self) -> None:
+        """Headphones plugged in or taken out: play where Windows plays now."""
+        self.output.setDevice(self.devices.defaultAudioOutput())
 
 
 @register
@@ -186,6 +199,7 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
         self._player = None
+        self._problem_with = None  # the recording the sound message is about
         self._takes: list[TakeResult] = []
         self.empty = Banner("No recordings yet. Make them in step 5, Generate audio/video (or "
                             "with Quick start).", "info")  # fmt: skip
@@ -235,8 +249,8 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         self.play_btn = button("Play", "primary", "ph.play",
                                tip=PLAY_TIP)  # fmt: skip
         self.play_btn.clicked.connect(self._toggle)
-        self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.sliderMoved.connect(self._seek)
+        self.slider = Timeline()
+        self.slider.seek.connect(self._seek)
         self.time = label("0:00 / 0:00", "caption", wrap=False)
         self.video_btn = button("Video", "ghost", "ph.film-strip")
         self.key_btn = button("Answer key", "ghost", "ph.file-text")
@@ -265,6 +279,14 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         player.body.addWidget(self.now)
         player.body.addWidget(self.pace)
         player.body.addLayout(hbox(self.play_btn, self.slider, self.time))
+        self.sound_problem = Banner("", "warn")  # why nothing is heard
+        self.open_sound = button("Open the recording", "ghost", "ph.arrow-square-out",
+                                 "Open the sound file in the program Windows uses for "
+                                 "it.")  # fmt: skip
+        self.open_sound.clicked.connect(lambda: self._open(lambda t: t.audio))
+        self.sound_problem.layout().addWidget(self.open_sound)
+        self.sound_problem.hide()
+        player.body.addWidget(self.sound_problem)
         files = QWidget()
         flow = FlowLayout(files, spacing=SPACE)  # a second line in a small window
         for b in (self.video_btn, self.key_btn, self.copy_btn, self.report_btn, self.folder_btn,
@@ -306,6 +328,7 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             "No recordings yet. Make them in step 5, Generate audio/video (or with Quick "
             "start).")  # fmt: skip
         self.table.setVisible(bool(self._takes))
+        self.table.blockSignals(True)  # no pick while the rows change: what's playing would stop
         self.table.setRowCount(len(self._takes))
         for r, t in enumerate(self._takes):
             target = wpm_cell(t)
@@ -328,12 +351,17 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             self.table.selectRow(again)
         elif self._takes and not self.table.selectedItems():
             self.table.selectRow(0)
+        self.table.blockSignals(False)
         self._selected()
 
-    def _job_reset(self) -> None:
-        if self._player is not None:
+    def _let_go(self) -> None:
+        """Stop playing, and close the recording's file."""
+        if self._player is not None and not self._player.player.source().isEmpty():
             self._player.player.stop()
             self._player.player.setSource(QUrl())
+
+    def _job_reset(self) -> None:
+        self._let_go()
         self.refresh()
 
     def _job_changed(self, *_) -> None:
@@ -341,11 +369,10 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             self.refresh()  # the job was renamed: its takes are in another folder
 
     def _run_changed(self, info) -> None:
-        if info.active and not self._was_active and self._player is not None:
+        if info.active and not self._was_active:
             # the player keeps its file open even when stopped, and Windows then won't let
             # the run replace that recording's MP3 (it would fail at export)
-            self._player.player.stop()
-            self._player.player.setSource(QUrl())
+            self._let_go()
         if self._was_active and not info.active:
             self.refresh()  # a run just ended: new takes may be there
         elif info.active != self._was_active:
@@ -372,6 +399,7 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         if t is None:
             self.now.setText("Pick a recording above.")
             self.pace.hide()
+            self._let_go()  # nothing on the page could stop it
             return
         self.now.setText(f"{t.title}" + (f": {t.caption}" if t.caption else ""))
         self.folder_btn.setToolTip(rich_tip(
@@ -390,6 +418,8 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         busy = self._being_made(t)
         self.play_btn.setEnabled(not busy)
         self.play_btn.setToolTip(rich_tip(PLAY_BUSY if busy else PLAY_TIP))
+        if t.folder != self._problem_with:
+            self.sound_problem.hide()  # it was about another recording
         source = QUrl() if busy else QUrl.fromLocalFile(str(t.audio))
         if self._player is not None and self._player.player.source() != source:
             # another recording; the same one (a refresh: page shown, autosave, run end,
@@ -402,21 +432,52 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         t = self._current()
         if t is None or self._being_made(t):
             return
-        if self._player is None:
-            self._player = Player(self)
-        if self._player.player.source().isEmpty():  # new, or let go of when a run started
-            self._player.player.setSource(QUrl.fromLocalFile(str(t.audio)))
-        from PySide6.QtMultimedia import QMediaPlayer
+        try:
+            from PySide6.QtMultimedia import QMediaPlayer
 
+            if self._player is None:
+                self._player = Player(self)
+        except ImportError:  # Windows without its media features
+            self._say_silent(MEDIA_MISSING + OPEN_ELSEWHERE)
+            return
         p = self._player.player
         if p.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             p.pause()
-        else:
-            p.play()
+            return
+        self.sound_problem.hide()
+        if media_missing(p):
+            self._say_silent(MEDIA_MISSING + OPEN_ELSEWHERE)
+            return
+        if no_speakers():
+            self._say_silent(NO_SPEAKERS, can_open=False)
+            return
+        if p.error() != QMediaPlayer.Error.NoError:
+            p.setSource(QUrl())  # it failed before: read the file again
+        if p.source().isEmpty():  # new, or let go of when a run started
+            p.setSource(QUrl.fromLocalFile(str(t.audio)))
+        p.play()
+
+    def _say_silent(self, text: str, can_open: bool = True, details: str = "") -> None:
+        """Say under the Play button why nothing is heard (and in the log)."""
+        t = self._current()
+        self._problem_with = t.folder if t is not None else None
+        self.open_sound.setVisible(can_open)
+        self.sound_problem.set_text(text)
+        log_problem("Can't play the recording", text, details)
+
+    def _play_failed(self, error, details: str = "") -> None:
+        from PySide6.QtMultimedia import QMediaPlayer
+
+        if error == QMediaPlayer.Error.NoError:
+            return
+        gone = error == QMediaPlayer.Error.ResourceError
+        self._say_silent(CANT_OPEN if gone else CANT_PLAY, not gone, details)
 
     def _seek(self, ms: int) -> None:
         if self._player is not None:
             self._player.player.setPosition(ms)
+        else:
+            self.slider.setValue(0)  # nothing is loaded yet: Play starts at the beginning
 
     def _position(self, ms: int) -> None:
         if not self.slider.isSliderDown():

@@ -7,7 +7,7 @@ file. App-level choices live in ``state.settings`` and are saved with the window
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -25,7 +25,9 @@ from steno_dictation.gui.inputs import SpinBox
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.pages.base import Page, register
 from steno_dictation.gui.theme import THEME
-from steno_dictation.gui.widgets import Card, button, hbox, label, tool_button
+from steno_dictation.gui.widgets import Banner, Card, button, hbox, label, tool_button
+
+CHIME_LOADS_MS = 1500  # the chime loads in the background; then ask if it could play
 
 
 class _MoveSignals(QObject):
@@ -167,6 +169,9 @@ for those steps."""
         test.clicked.connect(self._test_chime)
         sound = Card("Sounds")
         sound.body.addLayout(hbox(self.sounds, None, test))
+        self.sound_problem = Banner("", "warn")  # why Play it was silent
+        self.sound_problem.hide()
+        sound.body.addWidget(self.sound_problem)
 
         from steno_dictation.service.scripts import DEFAULT_KEEP_DAYS
 
@@ -731,6 +736,10 @@ for those steps."""
             self.state.settings["sounds"] = True
             win.chimes.play("done")
             self.state.settings["sounds"] = was
+            QTimer.singleShot(CHIME_LOADS_MS, self._chime_heard)
+
+    def _chime_heard(self) -> None:
+        self.sound_problem.set_text(self.window().chimes.trouble("done"))
 
     def shown_pictures(self) -> None:
         from steno_dictation.imagegen import availability, model_dir

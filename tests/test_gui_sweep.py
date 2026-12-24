@@ -104,6 +104,22 @@ def test_quick_start_asks_before_replacing_a_jobs_own_plans(qtbot, tmp_path, mon
     assert asked == []
 
 
+def test_one_undo_brings_back_the_plans_quick_start_replaced(qtbot, tmp_path, monkeypatch):
+    win = make_window(qtbot, tmp_path)
+    monkeypatch.setattr(win, "start_run", lambda **k: True)
+    before = yaml.safe_dump(win.state.job)
+    page = win.pages["quick"]
+    page.topic.setPlainText("a barn fire")
+    page.video.setChecked(True)
+    page.go.click()
+    after = yaml.safe_dump(win.state.job)
+    assert win.state.get("drafts")[0]["name"] == "quick" and win.state.get("video") is True
+    win.state.undo()
+    assert yaml.safe_dump(win.state.job) == before
+    win.state.redo()
+    assert yaml.safe_dump(win.state.job) == after
+
+
 def test_step_1_warnings_dont_carry_over_to_a_new_job(qtbot, tmp_path):
     win = make_window(qtbot, tmp_path)
     page = win.pages["idea"]

@@ -10,6 +10,7 @@ and everything installed: "local".
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 
 from steno_dictation import _paths
@@ -17,6 +18,8 @@ from steno_dictation import _paths
 CHOICES_FILE = "setup-choices.txt"
 COMPUTES = ("local", "runpod", "both")
 LOCAL_GPU_MODULES = ("torch", "faster_whisper")  # the local-gpu group (pyproject.toml)
+# in the app's environment while Set up adds those libraries, until they've been checked
+GPU_UNFINISHED = ".steno-gpu-unfinished"
 
 
 def choices_path() -> Path:
@@ -39,7 +42,10 @@ def setup_choices() -> dict[str, str]:
 
 
 def local_gpu_installed() -> bool:
-    """The libraries for this computer's graphics card are installed (not RunPod only)."""
+    """The libraries for this computer's graphics card are installed (not RunPod only). Not
+    yet, in an installed copy, while Set up's "Add" hasn't finished or they didn't load."""
+    if _paths.INSTALLED and (Path(sys.prefix) / GPU_UNFINISHED).exists():
+        return False
     return all(importlib.util.find_spec(m) is not None for m in LOCAL_GPU_MODULES)
 
 

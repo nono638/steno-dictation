@@ -51,6 +51,9 @@ def sample_pauses(kinds: list[PauseKind], cfg: PauseConfig, rng: np.random.Gener
     return np.clip(draws, cfg.min_s, cfg.max_s)
 
 
+NO_PAUSE_SLACK_S = 0.05  # one line only: this far off its length is on time (sample rounding)
+
+
 @dataclass(frozen=True)
 class FitResult:
     pauses: np.ndarray
@@ -61,7 +64,7 @@ def fit_pauses(pauses: np.ndarray, total_s: float, cfg: PauseConfig) -> FitResul
     """Scale pauses by one factor k (clipped to bounds) so they sum to ``total_s``."""
     n = len(pauses)
     if n == 0:
-        return FitResult(pauses, abs(total_s) < 1e-6)
+        return FitResult(pauses, abs(total_s) < NO_PAUSE_SLACK_S)
     lo_total, hi_total = n * cfg.min_s, n * cfg.max_s
     if total_s <= lo_total:
         return FitResult(np.full(n, cfg.min_s), total_s >= lo_total - 1e-6)

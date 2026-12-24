@@ -1,9 +1,24 @@
 """Steno Dictation Generator: court-reporting dictation audio at a controlled WPM."""
 
+import sys
+
 from steno_dictation import _paths  # noqa: F401  (sets project-local cache dirs before heavy imports)
 from steno_dictation._cuda import register_cuda12_dll_dirs
 
 register_cuda12_dll_dirs()
+if sys.platform == "win32":
+    try:  # before anything imports a library that needs the C++ runtime
+        from steno_dictation._vcruntime import use_bundled_runtime
+
+        use_bundled_runtime()
+    except ImportError:  # the rented-GPU image's few modules (tested on Windows too)
+        pass
+    try:
+        from steno_dictation._tls import use_windows_certificates
+
+        use_windows_certificates()
+    except ImportError:
+        pass
 
 
 def _read_version(root=_paths.APP_ROOT) -> str:

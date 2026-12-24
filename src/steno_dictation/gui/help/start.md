@@ -17,7 +17,7 @@ ready once each row has a check mark.
 |---|---|---|
 | **Graphics card** | Nothing to download. It shows your card and whether it's suitable. Without an NVIDIA graphics card, recordings are very slow to make. | |
 | **Disk space** | Nothing to download. It shows the free room where recordings are saved. | |
-| **Ollama (runs the script writer)** | A free program from ollama.com. The script writer runs inside it, on this computer, so your topics stay private. | small |
+| **Ollama (runs the script writer)** | A free program from ollama.com. The script writer runs inside it, on this computer, so your topics stay private. | about 2 GB |
 | **Script writer** | The AI that writes your scripts. Set up picks the one that suits your graphics card. | 4 to 18 GB |
 | **Voice engine** | The program that reads scripts aloud. | about 5 GB |
 | **Voice data** | What the voice engine needs to speak. Install the voice engine first. | about 4.5 GB |

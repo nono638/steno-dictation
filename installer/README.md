@@ -39,7 +39,8 @@ else `%USERPROFILE%\Steno Dictation Generator`, or, if even that is inside OneDr
 `OneDrive*` environment variables), `%LOCALAPPDATA%\Steno Dictation Generator\jobs`. Media
 names are shortened when the folder's path is long (`naming.fit_name`). Before
 installing, the wizard shows `before-install.txt` (what's downloaded during setup and later),
-and its disk check counts the environment (`ExtraDiskSpaceRequired`). The installer then runs
+and Next on the checklist compares what's ticked (and not there yet) with the free space
+(`EnoughSpace` in the `.iss`; `ExtraDiskSpaceRequired` is only the smallest install). The installer then runs
 `setup-env.cmd` (`uv sync --frozen --no-default-groups`: no Kokoro, so no GPL espeak-ng, and
 no development tools; then `uv cache prune`) without waiting on it: a progress page watches
 for `logs\install-exit.txt` and has a **Stop download** button, which kills this copy's
@@ -82,10 +83,10 @@ Packages and models are downloaded from PyPI, the PyTorch index, Hugging Face, a
 the user's computer; the installer itself contains only this project's files plus uv and
 Python.
 
-Before installing, Setup checks the Microsoft Visual C++ Runtime (14.40 or newer); if it's
+Before installing, Setup checks the Microsoft Visual C++ Runtime (14.44 or newer); if it's
 missing, it downloads it from Microsoft, checks the signature, and runs it (one permission
 prompt). It also offers to turn on long paths when `%LOCALAPPDATA%` is long. After `uv sync`,
-`setup-env.cmd` imports torch, ctranslate2, PySide6, and the app; exit code 2 means they don't
+`setup-env.cmd` imports the app and the libraries its runs use; exit code 2 means they don't
 load, and Setup says what to do. Setup's own log: `%TEMP%\Setup Log <date> #NNN.txt`.
 Unattended: `Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` (the runtime still needs an
 elevated prompt or an administrator).
@@ -122,13 +123,32 @@ uv and Python):
   `%APPDATA%\steno-dictation\keys.env`) and says that a writer model downloaded in Ollama stays there. It keeps the data folder's
   `jobs` (the OneDrive fallback) and `jobs-folder.txt`, and names the jobs folder it keeps.
 
+Clean-PC fixes (2026-12-24), tested in the same two files:
+
+- **No Visual C++ Runtime**: PySide6 brings its own copy, so the old check passed while runs
+  (which don't load PySide6) failed. The app now loads PySide6's copy when Windows has none
+  (`_vcruntime.py`), so a RunPod-only install needs no administrator rights, and the check imports
+  what a run needs. The voice engines' own environments still need the real runtime: Set up's
+  installs end by loading the engine (`installer.CHECKS`), and it isn't "installed" until that works.
+- **A download that fails is tried once more**, after uv's own 8 tries per file. If the output
+  names a certificate, the second try uses uv's own certificates (`UV_SYSTEM_CERTS=0`), and
+  `venv\.steno-own-certs` makes Set up's downloads do the same. **Stop** writes
+  `logs\install-stop.txt` before it ends uv, so nothing starts again.
+- **Signature checks** say whether the file is badly signed or the check couldn't run. Neither
+  is ever run. PowerShell, `find`, `more`, and `findstr` are called by their full paths.
+- **Ollama's installer** (2.1 GB) is deleted as soon as it has run. `OllamaDiskGB` counts it and
+  the 3.8 GB it installs.
+- **Windows 10 before 22H2**: Ollama doesn't run there, so its rows are off, with the reason.
+
 ## Before a public release
 
 - Sign the installer (unsigned installers trigger Windows SmartScreen warnings): build with
   `-SignCommand`. SignPath offers free code signing for open-source projects:
   https://signpath.org/
-- Test on a clean Windows user account (also one with a non-ASCII name), and on cards other
-  than the RTX 5090.
+- Try it on a clean PC: `.\installer\sandbox\test.ps1 <installer.exe> [-Voices]` installs it in
+  Windows Sandbox as José, who isn't an administrator, without the Visual C++ Runtime, opens it,
+  and with `-Voices` makes a recording. The sandbox has no graphics card.
+- Try it on cards other than the RTX 5090.
 - Check paths near Windows' 260-character limit (engine environments and model caches under a
   long user name); if they fail, document turning on long paths.
 - `en-core-web-sm` downloads from GitHub at install; networks that block GitHub's file host

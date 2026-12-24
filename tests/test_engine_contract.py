@@ -65,6 +65,14 @@ def test_qwen_provider_and_worker_agree(engine):
     assert call["language"] == ["English", "English"]
 
 
+def test_a_downloaded_model_is_loaded_from_its_folder_offline(engine, monkeypatch):
+    """An installed copy runs the engine offline once its model is there (tts/worker.py), and
+    transformers refuses a model's name then (the stub does too): 2026-12-24."""
+    monkeypatch.setattr(worker_mod, "_offline", lambda engine: {"HF_HUB_OFFLINE": "1"})
+    (result,) = _speak(clone.Qwen3TTSProvider())
+    assert len(result.audio) > 0
+
+
 def test_a_worker_gets_no_credentials(engine):
     """The real process's real environment, not just what _worker_env returns."""
     _speak(clone.Qwen3TTSProvider())

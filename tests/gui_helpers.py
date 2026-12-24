@@ -46,6 +46,7 @@ def isolated(tmp_path, monkeypatch):
 
     monkeypatch.setattr(updates, "check", lambda: updates.Update("1.0", "1.0", ""))  # no GitHub
     # Modal dialogs would block an offscreen test forever: answer Discard (or Yes).
+    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QMessageBox
 
     sb = QMessageBox.StandardButton
@@ -55,6 +56,13 @@ def isolated(tmp_path, monkeypatch):
 
     monkeypatch.setattr(QMessageBox, "question", answer)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: sb.Ok)
+    # An ordinary 1080p screen: the offscreen one is 800x800, too small for the window.
+    import steno_dictation.gui.app as app_mod
+
+    monkeypatch.setattr(app_mod, "available_area", lambda widget: QRect(0, 0, 1920, 1040))
+    import steno_dictation.gui.pages.results as results_mod
+
+    monkeypatch.setattr(results_mod, "no_speakers", lambda: False)  # not this computer's own
     # The window's startup clean-up (applog.clean_temp) looks here, not in the real folders.
     import steno_dictation.applog as applog
 

@@ -70,11 +70,12 @@ def _free_gb(path: Path) -> float | None:
 
 
 def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=None,
-          will_write: bool = False) -> Preflight:  # fmt: skip
+          will_write: bool = False, rerecord: bool = False) -> Preflight:  # fmt: skip
     """``job``: a parsed ``jobs.Job``. ``hardware`` (``system.Hardware``) and ``ollama``
     (``recommend.OllamaStatus``) can be passed in when the caller has them already.
     ``will_write``: scripts get written even if they're there now (Rewrite, or earlier
-    scripts moved away first), so the writer must be ready."""
+    scripts moved away first), so the writer must be ready. ``rerecord``: recordings are made
+    again even if they're there now."""
     from steno_dictation.jobs import is_copy, script_source, speed_mismatch, word_conflicts
     from steno_dictation.service import runpod
     from steno_dictation.service.recommend import ENGINE_SPECS, SETUP_ENGINES, engine_installed
@@ -123,7 +124,10 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
     if rented and not scripts_only and job.variants:
         from steno_dictation.service import rental
 
-        out.problems += rental.problems(job)
+        # scripts still to write: their recordings are made again too
+        stops, notes = rental.check(job, out_dir, remake=rerecord or needs_writing)
+        out.problems += stops
+        out.warnings += notes
     if not scripts_only and job.variants:
         engines = {v.engine or job.engine for v in job.variants}
         specs = {s.id: s for s in ENGINE_SPECS}
