@@ -7,8 +7,8 @@ keys file.
 The credential store (since 2026-11-17, ``keyring``) is Windows Credential Manager: Windows
 encrypts it with DPAPI, tied to the user's Windows login, so a copied file or another account
 can't read the keys. (macOS: Keychain; Linux: Secret Service, when one is running.) Keys are
-saved there. A key still in the older plain-text keys file moves to the store the first time
-it's read, and its line is removed from the file.
+saved there. A key put in the plain-text keys file moves to the store the next time the key is
+read, replacing the one stored before, and its line is removed from the file.
 
 The keys file is the fallback where no store works (e.g. a Linux box without one), and the
 only place used when ``STENO_KEYS_FILE`` is set (tests, and people who want a file). It lives
@@ -271,16 +271,19 @@ def key_status(provider: str) -> KeyStatus:
         secret, source = Secret(env), "environment"
         if spec.env_var in values:
             warnings.append(f"{spec.env_var} is set in the environment; the file's value is unused")
-    elif (stored := _vault_get(spec)) is not None:
-        secret, source = Secret(stored), VAULT_NAME
-    elif spec.env_var in values:
-        secret, source = Secret(values[spec.env_var]), str(path)
-        if _vault_set(spec, values[spec.env_var]):  # move it out of the plain-text file
+    elif value := values.get(spec.env_var):  # newer than a stored one: saving clears the file
+        secret, source = Secret(value), str(path)
+        if _vault_get(spec) == value or _vault_set(spec, value):  # move it out of the plain text
             try:
                 _remove_from_file(spec)
                 source = VAULT_NAME
             except OSError:
-                pass
+                warnings.append(
+                    f"{spec.env_var} couldn't be removed from {path}, so it's still there as "
+                    "plain text, and it's used instead of any other saved key. Delete its line."
+                )
+    elif (stored := _vault_get(spec)) is not None:
+        secret, source = Secret(stored), VAULT_NAME
     else:
         return KeyStatus(provider, None, "not set", warnings)
     if not secret.reveal().startswith(spec.prefix):
@@ -339,7 +342,8 @@ def init_keys_file() -> tuple[Path, bool]:
 
 def store_key(provider: str, value: str) -> str:
     """Save one key: in the credential store when there is one (and then remove any copy from
-    the plain-text file), else in the keys file. Returns where it went, in words."""
+    the plain-text file), else in the keys file. Returns where it went, in words. OSError if the
+    file can't be changed: a key left in it still wins (``key_status``), so this one isn't saved."""
     spec = KEY_SPECS[provider]
     value = value.strip()
     if not value or re.search(r"\s", value):

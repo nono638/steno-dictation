@@ -34,6 +34,8 @@ def _no_real_models(request, monkeypatch, tmp_path):
     monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:9")  # nothing listens: refused at once
     monkeypatch.setattr(worker.EngineWorker, "start", _guarded_start)
     monkeypatch.setattr(whisper, "import_whisper_model", _refuse("Whisper model"))
+    # tests' fake writers name their own people (test_names.py has the ones picked at random)
+    monkeypatch.setattr("steno_dictation.generate.names.pick", lambda *a, **k: None)
     monkeypatch.setattr(sources, "_sleep", lambda s: None)  # no pauses between fetch retries
     monkeypatch.setattr(worker, "RESTART_PAUSE_S", 0.0)  # nor before an engine starts again
     monkeypatch.setattr("steno_dictation.jobs.CHECK_RETRY_PAUSE_S", 0.0)  # ...a speech check

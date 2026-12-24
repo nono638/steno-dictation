@@ -84,9 +84,14 @@ class OllamaModel:
 
 
 def ollama_host() -> str:
-    """The server's address, reading ``OLLAMA_HOST`` as Ollama does: without a port it's 11434
-    (unless it starts with http:// or https://), and without a host it's this computer."""
-    value = os.environ.get("OLLAMA_HOST", "").strip().strip("\"'").strip() or DEFAULT_HOST
+    """The server's address from ``OLLAMA_HOST``, else this computer's."""
+    return full_address(os.environ.get("OLLAMA_HOST", "").strip().strip("\"'"))
+
+
+def full_address(value: str) -> str:
+    """A server address as Ollama reads one: without a port it's 11434 (unless it starts with
+    http:// or https://), and without a host it's this computer."""
+    value = value.strip() or DEFAULT_HOST
     scheme, sep, rest = value.rpartition("://")
     m = re.fullmatch(r"(\[[^\]]*\]|[^:/]*)(?::(\d*))?(/.*)?", rest)
     host, port, path = m.groups() if m else (f"[{rest}]", None, None)  # a bare IPv6 address
@@ -109,7 +114,9 @@ class OllamaProvider:
         allow_cloud: bool = False,
         read_timeout_s: float = 600.0,
     ):
-        self.host = (host or ollama_host()).rstrip("/")
+        host = (host or "").strip() or ollama_host()
+        # typed without http:// ("192.168.1.5:11434"): complete it; a full address stays as given
+        self.host = (host if "://" in host else full_address(host)).rstrip("/")
         self.requested_model = model
         self.num_ctx = num_ctx
         self.think = think

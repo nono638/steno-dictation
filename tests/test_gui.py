@@ -601,6 +601,23 @@ def test_renaming_a_draft_set_renames_the_takes_that_use_it(qtbot, tmp_path):
     assert win.state.validate() == ""
 
 
+def test_changing_a_set_leaves_recordings_of_another_set_named_like_its_scripts(qtbot, tmp_path):
+    """A set called qa-2 isn't the second script of the set qa."""
+    win = make_window(qtbot, tmp_path)
+    page, state = win.pages["scripts"], win.state
+    sets = [{"name": "qa", "count": 1, "wpm": 225}, {"name": "qa-2", "count": 1, "wpm": 180}]
+    state.set(("drafts",), sets)
+    state.set(("variants",), [{"draft": "qa", "wpm": 225}, {"draft": "qa-2", "wpm": 225}])
+    page.sets.refresh()
+    page.sets._changed(0, "wpm", 200.0)
+    assert state.job["variants"] == [{"draft": "qa", "wpm_locked": True},
+                                     {"draft": "qa-2", "wpm": 225}]  # fmt: skip
+    page.sets._changed(0, "name", "lit")
+    assert [v["draft"] for v in state.job["variants"]] == ["lit", "qa-2"]
+    page.sets._changed(1, "name", "alt")  # its own recordings still follow it
+    assert [v["draft"] for v in state.job["variants"]] == ["lit", "alt"]
+
+
 def test_validation_messages_say_what_to_do_and_where(qtbot, tmp_path):
     win = make_window(qtbot, tmp_path)
     win.state.set(("variants",), [{"draft": "gone"}])
@@ -1241,7 +1258,7 @@ def test_a_failed_install_says_so_and_can_be_tried_again(qtbot, tmp_path, monkey
         qtbot.waitUntil(lambda: page._proc is None, timeout=20000)
     finally:
         _kill_install(page)
-    assert row.bar.isHidden() and row.action.text() == "Install"
+    assert row.bar.isHidden() and row.action.text() == "Try again"
     assert "stopped, code 3" in row.status.text() and "Try again" in row.status.text()
     assert not (tmp_path / "qwen3tts.ok").exists()  # a failed install isn't finished
     text = (tmp_path / "logs" / "setup.log").read_text(encoding="utf-8")  # the whole output
@@ -1266,7 +1283,7 @@ def test_cancelling_an_install_stops_it_and_leaves_it_unfinished(qtbot, tmp_path
     finally:
         _kill_install(page)
     assert "Cancelled before it finished" in row.status.text()  # 2026-11-03: not "Installed"
-    assert row.action.text() == "Install" and not done.exists()
+    assert row.action.text() == "Try again" and not done.exists()
 
 
 def test_a_finished_install_is_marked_done_and_offers_the_model(qtbot, tmp_path, monkeypatch):
@@ -1387,7 +1404,7 @@ def test_setup_downloads_the_writer_only_when_clicked_and_cancel_stops_it(
     assert row.bar.value() == 500 and row.action.text() == "Cancel" and pulls == [name]
     row.action.click()  # Cancel
     qtbot.waitUntil(lambda: page._pull is None, timeout=5000)
-    assert row.bar.isHidden() and row.status.text() == "Checking…"
+    assert row.bar.isHidden() and "Cancelled before it finished" in row.status.text()
 
 
 def test_a_failed_writer_download_offers_to_try_again_or_a_cloud_writer(

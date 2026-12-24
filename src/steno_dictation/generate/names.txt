@@ -1,0 +1,414 @@
+# Names for generated scripts. The app picks from this list at random and gives the names to the
+# script writer, which otherwise calls nearly everyone the same few things.
+# One full name per line, under a [heading]. Lines starting with # are ignored.
+# Last names are one word (O'Brien and Smith-Jones are fine) and appear once in the first two
+# lists together. [well-known] is for people from history, all long dead: they're only mentioned
+# in passing, never put in a case.
+
+[women]
+Nicole Greene
+Abigail Thornbury
+Adriana Castillo
+Agnes Kowalczyk
+Aisha Rahman
+Alice Pemberton
+Amanda Fitzgerald
+Amy Nakamura
+Andrea Kowalski
+Angela DiMarco
+Anita Deshpande
+Annette Boudreaux
+Audrey Whitfield
+Beatrice Lindholm
+Bernadette Gallagher
+Beth Yoder
+Bonnie McAllister
+Brenda Washburn
+Bridget O'Malley
+Camille Fontaine
+Carla Esposito
+Carmen Villanueva
+Caroline Ashworth
+Cassandra Wheeler
+Cecilia Montoya
+Celeste Arceneaux
+Charlotte Pruitt
+Cheryl Dombrowski
+Christine Haverford
+Claire Beaumont
+Colleen Doherty
+Constance Whitaker
+Cynthia Bradshaw
+Daniela Restrepo
+Deborah Finkelstein
+Denise Holloway
+Diane Petrosky
+Dolores Figueroa
+Donna Schaefer
+Dorothy Applegate
+Edith Mortensen
+Eileen Cavanaugh
+Elaine Rosenthal
+Eleanor Huxtable
+Ellen Bjornstad
+Erica Stapleton
+Esther Goldfarb
+Evelyn Tremblay
+Farah Hosseini
+Faye Culpepper
+Felicia Broussard
+Fiona Mackenzie
+Frances Delacroix
+Gabriela Escobar
+Gail Hutchinson
+Geraldine Potts
+Gina Lombardi
+Glenda Tillman
+Gloria Zamora
+Grace Abernathy
+Greta Vandenberg
+Gwendolyn Pryor
+Hannah Birnbaum
+Hazel Crutchfield
+Heather Sinclair
+Helen Papadopoulos
+Hilary Prescott
+Holly Winslow
+Imani Okonkwo
+Ingrid Sorensen
+Irene Kaczmarek
+Isabel Quintero
+Jacqueline Mercier
+Janet Oberholtzer
+Janice Stubblefield
+Jennifer Rutledge
+Jillian Trask
+Joan Haggerty
+Josephine Bellamy
+Joyce Applebaum
+Judith Weatherby
+Julia Marchetti
+Karen Swenson
+Katherine Ellsworth
+Keisha Dandridge
+Kelly Brannigan
+Kristin Halvorsen
+Lakshmi Venkataraman
+Laura Satterfield
+Leticia Barrientos
+Lillian Farnsworth
+Linda Czerny
+Lorraine Budzinski
+Louise Tetreault
+Lucille Hargrove
+Lydia Karamanlis
+Mabel Snodgrass
+Margaret Dunleavy
+Maria Santangelo
+Marianne Ostrowski
+Marjorie Peabody
+Martha Zimmerman
+Maureen Flaherty
+Megan Lockwood
+Mei-Ling Chang
+Melissa Granger
+Michelle Theriault
+Mildred Oglesby
+Miriam Adler
+Monica Saldana
+Nadia Petrov
+Nancy Birdsong
+Naomi Feldman
+Natalie Rousseau
+Noreen Mulcahy
+Olga Ivanova
+Olivia Carmichael
+Pamela Strickland
+Patricia Kessler
+Paula Gutierrez
+Pearl Ledbetter
+Phyllis Grabowski
+Priya Chaudhary
+Rachel Lieberman
+Ramona Baca
+Rebecca Stoddard
+Renee Guidry
+Rhonda Tidwell
+Rosalind Ferncliff
+Rosemary Tuttle
+Ruth Eisenberg
+Sabrina Colangelo
+Sandra Wojcik
+Sharon Blankenship
+Sheila Quigley
+Shirley Hathaway
+Simone Duchamp
+Sonia Bhattacharya
+Stephanie Krause
+Susan Rademacher
+Sylvia Pacheco
+Tamara Goodwin
+Teresa Maldonado
+Thelma Rucker
+Tiffany Mayfield
+Trudy Eberhardt
+Ursula Hoffmann
+Valerie Sandoval
+Veronica Trujillo
+Virginia Loomis
+Wanda Stankiewicz
+Wendy Fairbanks
+Winifred Lathrop
+Yolanda Cisneros
+Yvonne Baptiste
+Zoe Kaplan
+
+[men]
+Aaron Birch
+Adam Lipinski
+Alan Prendergast
+Albert Mancuso
+Alejandro Rios
+Amir Farahani
+Andrew Tolliver
+Anthony Scarpelli
+Arnold Peebles
+Arthur Digby
+Barry Klein
+Benjamin Strand
+Bernard Lachance
+Bill Hendershot
+Bradley Upchurch
+Brian Tennyson
+Bruce Haldane
+Byron Tate
+Calvin Ruffin
+Carl Nordstrom
+Cedric Boykin
+Charles Whitlock
+Chester Pickett
+Christopher Lund
+Clarence Mabry
+Clifford Beasley
+Craig Donovan
+Curtis Hightower
+Dale Yarborough
+Darnell Simmons
+Darryl Coffey
+Dennis Kilpatrick
+Derek Vanhorn
+Desmond Achebe
+Dominic Ricci
+Douglas Everhart
+Duane Purcell
+Dwight Overstreet
+Earl Fennimore
+Edgar Salinas
+Eduardo Cordero
+Edwin Marsh
+Eric Dahlgren
+Ernest Poindexter
+Eugene Trimble
+Felix Arroyo
+Floyd Hankins
+Francis Delaney
+Fred Zielinski
+Gareth Llewellyn
+Gary Stallworth
+George Kostas
+Gerald McNamara
+Gilbert Ochoa
+Glenn Rasmussen
+Gordon Pike
+Graham Nesbitt
+Gregory Shapiro
+Harold Eastman
+Harvey Blum
+Hector Ibarra
+Henry Cartwright
+Herbert Voss
+Hiroshi Tanaka
+Howard Spangler
+Hugh Kincaid
+Ian Drummond
+Ibrahim Sesay
+Isaac Teitelbaum
+Ivan Dragovic
+Jack Rafferty
+Jacob Lindemann
+Jamal Whitehead
+James Ballard
+Jeffrey Osgood
+Jerome Dupree
+Jesse Cantrell
+Joel Ackerman
+John Buckley
+Jonathan Frye
+Jorge Benavides
+Joseph Pellegrino
+Joshua Garland
+Juan Olivares
+Keith Bannister
+Kenneth Stroud
+Kevin McGrath
+Kwame Asante
+Lamar Gaines
+Lawrence Pfeiffer
+Leon Dubois
+Leroy Mosley
+Lester Crabtree
+Lloyd Gunderson
+Louis Fontenot
+Luis Cardenas
+Malcolm Reddick
+Mark Sorrell
+Martin Keller
+Matthew Conway
+Maurice Toussaint
+Melvin Shuler
+Michael Brandt
+Miguel Alvarado
+Mitchell Hargis
+Morris Silverstein
+Nathan Lockhart
+Neil Cavendish
+Nelson Pagan
+Nicholas Stavros
+Norman Weller
+Oliver Humphries
+Omar Haddad
+Oscar Fuentes
+Otis Bledsoe
+Patrick Shaughnessy
+Paul Ziegler
+Pedro Carrasco
+Percy Middlebrook
+Peter Hawthorne
+Philip Dorsey
+Quentin Marlowe
+Rajesh Iyer
+Ralph Buchanan
+Randall Skaggs
+Raymond Leclerc
+Reginald Fairweather
+Ricardo Navarro
+Richard Oakes
+Robert Hensley
+Rodney Pettigrew
+Roger Lindstrom
+Roland Hebert
+Ronald Swanson
+Roy Tillery
+Russell Kemp
+Salvatore Bianchi
+Samuel Eubanks
+Scott Drexler
+Seamus Kearney
+Sergio Ledesma
+Stanley Wozniak
+Stephen Archer
+Terrence Gilliam
+Theodore Pappageorge
+Thomas Radcliffe
+Timothy Brewer
+Tobias Reinhardt
+Troy Hendricks
+Tyrone Bagley
+Vernon Stokes
+Victor Moreau
+Vincent Tedesco
+Walter Hornsby
+Warren Pulaski
+Wayne Tackett
+Wendell Crump
+Wesley Barlow
+Xavier Cortez
+Zachary Holt
+
+[well-known]
+Abraham Lincoln
+Adam Smith
+Albert Einstein
+Alexander Graham Bell
+Alexander Hamilton
+Alexander the Great
+Alfred Nobel
+Amelia Earhart
+Antonio Vivaldi
+Archimedes
+Aristotle
+Benjamin Franklin
+Catherine the Great
+Charles Darwin
+Charles Dickens
+Christopher Columbus
+Clara Barton
+Clarence Darrow
+Claude Monet
+Cleopatra
+Confucius
+Daniel Webster
+Edgar Allan Poe
+Eleanor Roosevelt
+Emily Dickinson
+Ferdinand Magellan
+Florence Nightingale
+Franklin Delano Roosevelt
+Franz Kafka
+Frederic Chopin
+Frederick Douglass
+Friedrich Nietzsche
+Fyodor Dostoevsky
+Galileo Galilei
+Genghis Khan
+George Washington
+Harriet Beecher Stowe
+Harriet Tubman
+Henry David Thoreau
+Henry Ford
+Hippocrates
+Immanuel Kant
+Isaac Newton
+Jane Austen
+Jean-Jacques Rousseau
+Joan of Arc
+Johann Sebastian Bach
+Johannes Gutenberg
+John Quincy Adams
+Julius Caesar
+Karl Marx
+Leo Tolstoy
+Leonardo da Vinci
+Louis Pasteur
+Ludwig van Beethoven
+Mahatma Gandhi
+Marco Polo
+Marie Curie
+Mark Twain
+Michelangelo
+Napoleon Bonaparte
+Niccolo Machiavelli
+Nicolaus Copernicus
+Nikola Tesla
+Oliver Wendell Holmes
+Pyotr Tchaikovsky
+Queen Victoria
+Ralph Waldo Emerson
+Rembrandt
+Rene Descartes
+Robert Louis Stevenson
+Sacagawea
+Sigmund Freud
+Socrates
+Sojourner Truth
+Susan B. Anthony
+Theodore Roosevelt
+Thomas Edison
+Thomas Jefferson
+Ulysses S. Grant
+Vincent van Gogh
+Voltaire
+Walt Whitman
+William Shakespeare
+Winston Churchill
+Wolfgang Amadeus Mozart

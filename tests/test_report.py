@@ -5,6 +5,7 @@ import time
 import zipfile
 
 import pytest
+import yaml
 
 from steno_dictation.service.recommend import OllamaStatus
 
@@ -213,6 +214,21 @@ a_setting_added_later: some new private text
     assert "provider: anthropic" in out and "model: claude-x" in out and "category: qa" in out
     assert "(hidden: 14 characters)" in out  # how much was there can matter; what it said can't
     assert "couldn't be read" in settings_only("a: [unclosed")
+
+
+def test_settings_only_numbers_the_speakers_instead_of_naming_them():
+    from steno_dictation.service.report import settings_only
+
+    out = settings_only("""voices: {MS. ROE: irish_f, THE COURT: judge}
+variants:
+  - {wpm: 225, voices: {DR. DOE: bm_x}}
+  - {wpm: 200, voices: {}}
+""")
+    data = yaml.safe_load(out)
+    assert "ROE" not in out and "DOE" not in out and "COURT" not in out
+    assert list(data["voices"]) == ["speaker 1", "speaker 2"]  # how many still shows
+    assert list(data["variants"][0]["voices"]) == ["speaker 1"]
+    assert data["variants"][0]["wpm"] == 225 and data["variants"][1]["voices"] == {}
 
 
 def test_a_report_scrubs_the_user_and_hides_the_persons_words(tmp_path, monkeypatch):

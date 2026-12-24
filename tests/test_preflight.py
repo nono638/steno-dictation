@@ -1,5 +1,7 @@
 """Checks before a run say what would stop it (2026-11-01)."""
 
+import json
+
 import pytest
 
 import steno_dictation.service.preflight as pf
@@ -465,3 +467,19 @@ def test_a_recordings_own_script_thats_written_again_needs_the_writer(ready, tmp
     assert pf.check(job, tmp_path, hardware=RTX, ollama=down).ok
     got = pf.check(job, tmp_path, hardware=RTX, ollama=down, will_write=True)
     assert any("isn't running" in p for p in got.problems)
+
+
+def test_a_copied_script_doesnt_count_as_the_recordings_own(ready, tmp_path):
+    """The run writes a new one, so the writer must be there (``jobs.is_copy``)."""
+    from steno_dictation import layout
+    from steno_dictation.jobs import _script_hash, read_script
+
+    job = parse_job(JOB)
+    take = layout.Take(layout.recording_dir(tmp_path, job.variants[0].label()))
+    take.details.mkdir(parents=True)
+    take.script.write_text("Q. Yes?\nA. No.\n", encoding="utf-8")
+    down = OllamaStatus(False, "http://127.0.0.1:11434")
+    assert not pf.check(job, tmp_path, hardware=RTX, ollama=down).problems
+    mark = json.dumps({"text": _script_hash(read_script(take.script))})
+    take.copied.write_text(mark, encoding="utf-8")
+    assert "isn't running" in " ".join(pf.check(job, tmp_path, hardware=RTX, ollama=down).problems)

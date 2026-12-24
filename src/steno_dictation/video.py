@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from steno_dictation.layout import Take as TakeFiles
+from steno_dictation.pipeline import ALIASES
 
 W, H = 1920, 1080
 FPS = 12
@@ -67,6 +68,8 @@ def take_info(take_dir: Path, title: str | None = None) -> TakeInfo:
     files = TakeFiles(take_dir)
     tl = json.loads(files.timeline.read_text(encoding="utf-8"))
     speakers = sorted({u["speaker"] for u in tl["utterances"]})
+    # voices as the recording's name counts them ("A" and "THE WITNESS" share one)
+    voices = {u.get("voice") or ALIASES.get(u["speaker"], u["speaker"]) for u in tl["utterances"]}
     if speakers == ["NARRATOR"]:
         category = "literary"
     elif speakers == ["THE COURT"]:
@@ -82,7 +85,7 @@ def take_info(take_dir: Path, title: str | None = None) -> TakeInfo:
         wpm=tl["target_wpm"],
         words=tl["words"],
         duration_s=duration,
-        speakers=len(speakers),
+        speakers=len(voices),
         ai_written=bool(meta.get("llm")),
         intro_s=float(tl.get("intro_s", 0.0)),
     )

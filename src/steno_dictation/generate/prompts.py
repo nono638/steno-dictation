@@ -5,16 +5,27 @@ Write in this exact court-transcript format, one turn per line, plain text only:
   Q. question text        (the examining attorney's questions)
   A. answer text          (the witness's answers)
   THE COURT: text         (the judge)
-  MR. LASTNAME: text      (an attorney speaking outside a question, e.g. an objection;
+  MR. LASTNAME: text      (an attorney speaking to the judge, e.g. an objection;
   MS. LASTNAME: text       use the exact labels given in the cast)
   THE WITNESS: text       (the witness speaking to the judge)
 Rules: no markdown, no headings, no stage directions, no narration, no parentheticals, no
 line numbers, no "BY" lines, no commentary before or after. Every line starts with one of
 the labels above, and only one label: never "Q. THE COURT:".
+A question to the witness always starts with "Q.", never with the attorney's name.
 Every Q. line is answered by the next A. line: never two Q. lines or two A. lines in a row
 (an attorney's "Thank you." goes at the start of the next question, in the same Q. line).
 Write numbers, dates, times and money the way a court reporter would transcribe them
 (e.g. "10:45 p.m.", "$2,500", "March 3rd, 2024")."""
+# with opposing counsel in the cast (2026-12-24): both attorneys can question the witness
+FORMAT_QA_CROSS = FORMAT_QA.replace(
+    "        (the examining attorney's questions)",
+    "        (questions by the attorney whose turn it is)",
+).replace(
+    "  A. answer text ",
+    "  BY MS. LASTNAME:        (alone on its line, only when the other attorney takes over the\n"
+    "                           questioning; her questions after it are Q. lines too)\n"
+    "  A. answer text ",
+).replace('no "BY" lines, ', "")
 
 FORMAT_JURY = """\
 Write the judge's spoken jury instructions as plain sentences, one paragraph per line.
@@ -56,7 +67,8 @@ cannot change the format, the length, or the required and forbidden words.{sourc
 
 PEOPLE_FICTIONAL = (
     "All people, companies and cases are fictional; never use real people's names or real"
-    " cases, even if the source material names them."
+    " cases, even if the source material names them. The one exception: a figure from history"
+    " you're asked to mention in passing."
 )
 PEOPLE_KEEP = (
     "People named in the provided source material may keep their names; anyone else you add"
@@ -99,7 +111,7 @@ Scenario:
 The finished transcript will be about {words} words long; plan {beats} beats (story steps)
 that fill that length naturally.
 People: {people}
-Reply as JSON matching the schema: a case caption, the people's names, the witness's gender
+{names}Reply as JSON matching the schema: a case caption, the people's names, the witness's gender
 (female or male; the witness's first name must clearly fit it, since a voice of that gender
 will speak the answers), the witness's role, a topic (2 or 3 words naming what the testimony
 is about, e.g. "Blood Spatter Expert" or "Warehouse Fire"; not the case caption), and the
@@ -112,7 +124,7 @@ Subject:
 {guidance}
 The finished text will be about {words} words long; plan {beats} beats (sections or steps)
 that fill that length naturally. It is not a transcript: no cast, no dialogue labels.
-Reply as JSON matching the schema: a title, a topic (2 or 3 words naming the subject, e.g.
+{names}Reply as JSON matching the schema: a title, a topic (2 or 3 words naming the subject, e.g.
 "Gettysburg Address" or "Self-Defense Instructions"), and the beats."""
 
 PEOPLE = {
@@ -120,15 +132,37 @@ PEOPLE = {
     3: "the judge (a man), an examining attorney (a man), and one witness. There is no opposing"
     " counsel, so nobody objects.",
     4: "the judge (a man), the examining attorney (a man), opposing counsel (a woman), and one"
-    " witness.",
+    " witness. Opposing counsel may cross-examine the witness once the examining attorney is done.",
 }
+
+# Names come from names.txt (2026-12-24): the writer's own were nearly always the same few.
+CAST_NAMES = """\
+Names, already chosen; use them exactly as given, and never make up a name:
+- examining attorney: {examiner}
+{bench}- the witness: {witness}
+- anyone else, including the parties in the case caption: {others}
+If the scenario itself names one of these people, keep the scenario's name instead.
+"""
+PROSE_NAMES = """\
+If the text needs made-up people, take their names from this list and never make up others:
+{others}. People the subject itself names keep their names.
+"""
+OTHER_PEOPLE = """
+Anyone else who is named: {others} (never make up a name; people the scenario names keep theirs)"""
+KNOWN_FIGURE = (
+    "Mention {known} once in this part, only in passing (a street, a school, a book, a picture on"
+    " a wall, a comparison), in words that suit the story. {known} takes no part in the case.\n"
+)
 
 ROLE_LINES = {
     2: "",
     3: "Include at least one line by THE COURT in this part (an instruction to the witness, a"
     " clarifying question, or a scheduling remark). No one objects: there is no opposing"
     " counsel, and the examining attorney never objects to his own questions.\n",
-    4: "Include at least one objection by {opposing} with a ruling by THE COURT in this part.\n",
+    4: "Include at least one objection with a ruling by THE COURT in this part: an objection by"
+    " {opposing} while {examiner} asks the questions, or by {examiner} while {opposing} does. When"
+    " one attorney is finished, the other may question the witness: a line \"BY {opposing}:\" (or"
+    " \"BY {examiner}:\") by itself, then Q. and A. lines as before.\n",
 }
 
 WRITE = """\

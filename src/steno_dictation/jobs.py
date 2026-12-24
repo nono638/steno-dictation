@@ -11,6 +11,7 @@ ranges come from here for the CLI now and the UI later.
 """
 
 import contextlib
+import hashlib
 import json
 import re
 import shutil
@@ -620,6 +621,7 @@ def cast_voices(script, engine: str, overrides: dict[str, str],
     ``pipeline.cast.gender_problems`` reports any that don't match."""
     from steno_dictation.pipeline import ALIASES, voices_for
     from steno_dictation.pipeline.cast import speaker_genders, voice_gender
+    from steno_dictation.pipeline.script import NARRATOR
     from steno_dictation.tts import get_provider
 
     genders = speaker_genders(script, cast)
@@ -651,11 +653,15 @@ def cast_voices(script, engine: str, overrides: dict[str, str],
             role_voice = _CLONE_ROLE_VOICES.get(s)
             me = ALIASES.get(s, s)
             free = picked.get(role_voice, me) == me
+            if s == NARRATOR and role_voice in out.values():
+                free = False  # a woman attorney has it (2026-12-24)
             if role_voice and free and want in (None, voice_gender(engine, role_voice)):
                 out[s] = role_voice
             else:
                 if s in ("A", "THE WITNESS"):
                     pool = _WITNESSES.get(want) or _WITNESSES["female"] + _WITNESSES["male"]
+                elif s == NARRATOR:
+                    pool = _MALE_SPARES + _FEMALE_SPARES
                 else:
                     pool = _FEMALE_SPARES if want == "female" else _MALE_SPARES
                 out[s] = next((v for v in pool if v not in used), pool[0])
@@ -668,14 +674,16 @@ def cast_voices(script, engine: str, overrides: dict[str, str],
 def load_job_sources(job: Job, out_dir: Path, log=print) -> list:
     """Load each source once and save its extracted text to ``out_dir/sources/`` so users
     can see exactly what the LLM was given."""
-    from steno_dictation.generate.sources import load_source, read_file
+    from steno_dictation.generate.sources import load_source, pasted_text, read_file
 
     docs = []
     for i, spec in enumerate(job.sources, 1):
         if spec.file:
             doc = read_file(Path(spec.file))
-        else:
-            doc = load_source(spec.url or spec.text or "")
+        elif spec.url:
+            doc = load_source(spec.url)
+        else:  # only ever text, even if it starts with a web address or names a file
+            doc = pasted_text(spec.text or "")
         sdir = Path(out_dir) / layout.SOURCES
         sdir.mkdir(parents=True, exist_ok=True)
         (sdir / f"{i:02d}.txt").write_text(f"# {doc.title}\n# {doc.origin}\n\n{doc.text}\n",
@@ -843,11 +851,59 @@ _SCRIPT_INPUTS = ("idea", "guidance", "include", "exclude", "sources", "source_m
                   "instructions")  # fmt: skip
 
 
+def _nameless(speaker: str) -> str:
+    """A speaker for the log, which goes into problem reports: "MR. ROE" -> "MR."."""
+    return re.sub(r"^((?:MR|MRS|MS|MISS|DR|JUDGE)\b\.?) .+", r"\1", speaker, flags=re.I)
+
+
+def _script_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def is_copy(files: layout.Take) -> bool:
+    """Is the script in a recording's folder a copy of a draft or of a script file, and not one
+    written for the recording? Only if the run that copied it said so (``Take.copied``) and
+    nobody has changed it since: anything else counts as the recording's own."""
+    mark = layout.read_json(files.copied).get("text")
+    return bool(mark) and files.script.is_file() and mark == _script_hash(
+        read_script(files.script))  # fmt: skip
+
+
+def _copy_script(job: Job, v: Variant, out_dir: Path, files: layout.Take, text: str) -> bool:
+    """Put the script a recording reads from elsewhere (a draft, a script file, or its NCRA
+    twin's) in its folder, with that script's own ``script.json`` (caption, topic, cast) or
+    none: an earlier script's would name and introduce the wrong case. True if the text is new
+    there. A script of the recording's own that it replaces goes to ``earlier-scripts/``."""
+    source = script_source(job, v, out_dir)
+    if source.resolve() == files.script.resolve():
+        return False
+    twins = not v.draft and not v.script
+    new = not files.script.is_file() or read_script(files.script) != text
+    if new and not twins and not is_copy(files):
+        _OldScript(files.folder, out_dir, time.strftime("%Y%m%d-%H%M%S"))
+    if not twins:  # before the text: a copy never lies there unmarked
+        atomic_write_text(files.copied, json.dumps({"text": _script_hash(text)}))
+    if new:
+        atomic_write_text(files.script, text)
+    copies = [(layout.script_meta(source), files.meta)]
+    if twins:  # written for this recording too: it keeps the script if the NCRA half goes
+        copies.append((source.parent / layout.MADE_FROM, files.folder / layout.MADE_FROM))
+        files.copied.unlink(missing_ok=True)
+    for src, dest in copies:
+        if src.is_file():
+            atomic_write_text(dest, src.read_text(encoding="utf-8-sig"))
+        else:
+            dest.unlink(missing_ok=True)
+    return new
+
+
 def own_script_fits(job: Job, v: Variant, out_dir: Path) -> bool:
     """Was the script this recording wrote for itself made from the job as it is now? True if
     nothing says otherwise (no ``made-from.yaml``, or one from before a setting existed), so a
-    finished recording is never replaced on a guess."""
+    finished recording is never replaced on a guess. A copy of another script isn't its own."""
     path = script_source(job, v, out_dir).parent / layout.MADE_FROM
+    if is_copy(layout.Take(path.parent)):
+        return False
     try:
         was = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, yaml.YAMLError):
@@ -1074,7 +1130,7 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
         vdir = layout.recording_dir(out_dir, v.label())
         if script_source(job, v, out_dir).parent != vdir:
             continue  # reads its NCRA twin's script
-        if regenerate or not (vdir / layout.SCRIPT).exists():
+        if regenerate or not (vdir / layout.SCRIPT).exists() or is_copy(layout.Take(vdir)):
             seed = job.seed if v.seed is None else v.seed
             needs.append((v.label(), vdir, v.category, v.length() * v.wpm, v.speakers,
                           v.temperature, seed))  # fmt: skip
@@ -1181,16 +1237,9 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
         engine = v.engine or job.engine
         files = layout.Take(layout.recording_dir(out_dir, v.label()))
         text = recording_text(job, v, out_dir)
-        source = script_source(job, v, out_dir)
-        if not v.script and source != files.script:
-            # a draft's (or an NCRA twin's) script: a copy, trimmed if `minutes` asks, goes in
-            # the take's folder with its caption and provenance
-            if not files.script.is_file() or read_script(files.script) != text:
-                atomic_write_text(files.script, text)
-                emit("script", label=v.label(), path=str(files.script))
-            meta = layout.script_meta(source)
-            if meta.exists():
-                atomic_write_text(files.meta, meta.read_text(encoding="utf-8"))
+        # a draft's (trimmed if `minutes` asks), a script file's, or an NCRA twin's script
+        if _copy_script(job, v, out_dir, files, text) and not v.script:
+            emit("script", label=v.label(), path=str(files.script))
         script = parse_script(text)
         voices = cast_voices(script, engine, {**job.voices, **v.voices},
                              script_cast(job, v, out_dir))  # fmt: skip
@@ -1225,7 +1274,7 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
                 if hasattr(tts, "seed"):
                     tts.seed = job.seed + REMAKE_SEED_STEP * remakes
                 log(f"[{v.label()}] rendering with {engine}: "
-                    + ", ".join(f"{s}={x}" for s, x in voices.items()))  # fmt: skip
+                    + ", ".join(f"{_nameless(s)}={x}" for s, x in voices.items()))  # fmt: skip
                 take = pace_take(script, voices, cfg, tts=tts, log=log, progress=lambda f: emit(
                     "progress", phase="tts", fraction=round(f, 3)),
                     **({} if job.auto_retry else {"retry": False}))  # fmt: skip

@@ -35,10 +35,23 @@ _MORE_NAMES = r"(?:\s+[A-Z][A-Za-z'\-]*\.?){0,3}"
 _TITLE = rf"(?i:(?:mr|ms|mrs|dr|miss)\.?\s+[a-z][a-z'\-]*)\.?{_MORE_NAMES}"
 _COURT_ROLE = (r"court\s+reporter|court|witness|clerk|bailiff|reporter|defendant|plaintiff|"
                r"interpreter|juror|videographer|foreperson|marshal|deputy")  # fmt: skip
+# an attorney by whose side they're on: "PLAINTIFF'S COUNSEL", "ATTORNEY FOR THE DEFENDANT",
+# "THE PROSECUTOR" (2026-12-24)
+_SIDE = (r"(?:plaintiff|defendant|defen[sc]e|prosecution|state|government|people|petitioner|"
+         r"respondent|appellant|appellee|opposing|examining|cross[ -]examining)(?:'?s'?)?")
+_COUNSEL = (r"(?i:(?:the\s+)?(?:" + _SIDE + r"\s+)?(?:counsel|attorney|lawyer|prosecutor)"
+            r"(?:\s+(?:for|of)\s+(?:the\s+)?" + _SIDE + r")?)")
 _JUROR = r"(?i:(?:prospective\s+)?juror(?:\s+(?:no\.?\s*|number\s+)?\d+)?)"
 _LABEL = re.compile(
     _START + rf"(?P<d>(?:(?i:by)\s+)?(?:THE\s+[A-Z]+(?:\s+[A-Z]+)?|(?i:the\s+(?:{_COURT_ROLE}))|"
-    rf"{_TITLE}|{_JUROR}))[*_]*\s*(?P<m>:)"
+    rf"{_TITLE}|{_COUNSEL}|{_JUROR}))[*_]*\s*(?P<m>:)"
+)
+# a byline alone on its line, with or without its colon: "BY MR. SMITH", "By plaintiff's counsel",
+# "BY JONES:" (a bare name needs the colon, and capitals)
+_BYLINE = re.compile(
+    _START + rf"(?P<d>(?i:by)\s+(?:(?:{_TITLE}|{_COUNSEL})(?=[*_)\]]*\s*:?[*_)\]]*\s*$)|"
+    r"[A-Z][A-Z'\-]+(?:\s+[A-Z][A-Z'\-]+){0,2}(?=[*_)\]]*\s*:[*_)\]]*\s*$)))"
+    r"[*_)\]]*\s*(?P<m>:?)[*_)\]]*\s*$"
 )
 # the same in the middle of a line: only as CAT software writes them, in capitals
 _LABEL_INLINE = re.compile(
@@ -89,6 +102,15 @@ class Token:
 def _label_name(text: str) -> str:
     """ "Mr. Smith" and "MR SMITH" -> "MR SMITH": one speaker however the label is written."""
     return " ".join(text.upper().replace(".", " ").split())
+
+
+_ATTORNEY = re.compile(r"BY |(?:MR|MS|MRS|DR|MISS) |.*\b(?:COUNSEL|ATTORNEY|LAWYER|PROSECUTOR)\b")
+
+
+def names_an_attorney(label: str) -> bool:
+    """Whether a label (as in ``Token.key``) is a byline or says which attorney is speaking, by
+    name or by side: "BY MR HARRIS", "MS OKAFOR", "PLAINTIFF'S COUNSEL"."""
+    return bool(_ATTORNEY.match(label))
 
 
 _PERIOD = re.compile(r"\.(?!(?<=\d\.)\d)")  # a period, unless it's a decimal point
@@ -315,7 +337,7 @@ def tokenize(text: str) -> list[Token]:
     for n_line, line in enumerate(lines):
         body, before = 0, len(out)
         m = _line_designation(line)
-        if m and m.re is _LABEL:
+        if m and m.re in (_LABEL, _BYLINE):
             ended = (
                 not prev_line or _SENTENCE_END.search(prev_line) or prev_line.rstrip()[-1] == ":"
             )
@@ -378,7 +400,7 @@ def tokenize(text: str) -> list[Token]:
 
 def _line_designation(line: str) -> re.Match | None:
     """The Q, A, or speaker label a line starts with, or could."""
-    return (_LABEL.match(line) or _QA.match(line) or _QA_WORD.match(line)
+    return (_LABEL.match(line) or _BYLINE.match(line) or _QA.match(line) or _QA_WORD.match(line)
             or _QA_LOOSE.match(line))  # fmt: skip
 
 

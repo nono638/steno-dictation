@@ -413,6 +413,11 @@ class AppState(QObject):
             mtime = path.stat().st_mtime
         except OSError:
             return "missing"
+        from steno_dictation.jobs import is_copy
+
+        if path.parent.parent == layout.recording_dir(self.output_dir(), "x").parent and is_copy(
+                layout.Take(path.parent)):  # fmt: skip
+            return "earlier"  # a draft's or a file's: a recording never takes it for its own
         if mtime >= self.session_start or path.resolve() in self._opened():
             return "session"
         return "session" if self._own_script_fits(path) else "earlier"

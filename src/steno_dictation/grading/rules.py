@@ -36,6 +36,12 @@ class Rules:
     variants: bool = True  # accept Miss / Ms. / Mrs. and OK / okay for each other
     splits: bool = True  # "everyday" for "every day" is an error (else either way is right)
     pass_percent: float = 95.0
+    # bylines (BY MR. JONES:) and which attorney a label names are graded; "BY PLAINTIFF'S
+    # COUNSEL:" is as good otherwise (2026-12-24). Part of ``speakers``: off whenever that is.
+    names: bool = True
+
+    def __post_init__(self):
+        object.__setattr__(self, "names", bool(self.names and self.speakers))
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -69,7 +75,8 @@ class Rules:
         bits.append("contractions must match" if self.contractions else
                     "contractions either way")  # fmt: skip
         bits.append("numbers must match" if self.numbers else "numbers either way")
-        bits.append("Q/A and speakers" if self.speakers else "no Q/A or speakers")
+        bits.append("no Q/A or speakers" if not self.speakers else "Q/A and speakers"
+                    + ("" if self.names else " (any byline or attorney name)"))  # fmt: skip
         bits.append("joined or split words count" if self.splits else
                     "joined or split words either way")  # fmt: skip
         if not self.variants:
@@ -90,17 +97,20 @@ PRESET_NAMES = {"exam": "Certification exam", "balanced": "Balanced", "words": "
 
 def _strictness(r: Rules) -> int:
     return (r.capitals + ("none", "sentence", "all").index(r.punctuation) + r.contractions
-            + r.numbers + r.speakers + (not r.variants) + r.splits)  # fmt: skip
+            + r.numbers + r.speakers + r.names + (not r.variants) + r.splits)  # fmt: skip
+
+
+_SPEAKERS = ((True, True), (True, False), (False, False))  # (speakers, names)
 
 
 def all_rules() -> tuple[Rules, ...]:
-    """Every combination of rules (192), strictest first, always in the same order."""
+    """Every combination of rules (288), strictest first, always in the same order."""
     yes_no = (True, False)
     combos = [
-        Rules(capitals, punctuation, contractions, numbers, speakers, variants, splits)
-        for punctuation, capitals, speakers, contractions, splits, numbers, variants in product(
-            ("all", "sentence", "none"), yes_no, yes_no, yes_no, yes_no, yes_no, (False, True)
-        )
+        Rules(capitals, punctuation, contractions, numbers, speakers, variants, splits, names=names)
+        for punctuation, capitals, (speakers, names), contractions, splits, numbers, variants
+        in product(("all", "sentence", "none"), yes_no, _SPEAKERS, yes_no, yes_no, yes_no,
+                   (False, True))
     ]
     return tuple(sorted(combos, key=_strictness, reverse=True))
 
@@ -112,7 +122,8 @@ def column_name(rules: Rules) -> str:
         (rules.capitals, "wrong capital letters"),
         (rules.punctuation != "none", "missing or wrong periods and question marks"),
         (rules.punctuation == "all", "missing commas"),
-        (rules.speakers, "missing or wrong Q, A, and speaker names"),
+        (rules.speakers, "missing or wrong Q, A, and speakers"),
+        (rules.names, "missing or wrong bylines and attorney names (BY MR. JONES:)"),
         (rules.contractions, 'contractions written out or the reverse ("do not" for "don\'t")'),
         (rules.splits, 'words joined or split ("everyday" for "every day")'),
         (rules.numbers, 'numbers as digits or words ("5" for "five")'),

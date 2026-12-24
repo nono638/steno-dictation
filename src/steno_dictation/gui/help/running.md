@@ -61,7 +61,7 @@ recording is reused only if its script and settings haven't changed.
 Normally the app doesn't redo what's already made. In **Generate audio/video**, tick **Make them again even
 if nothing changed** to make every recording afresh, for example when a voice skipped some
 words. The app asks first, and the box unticks itself once the run starts. In **Write script**,
-**Rewrite existing scripts** does the same for scripts (the old ones can't be recovered).
+**Rewrite existing scripts** does the same for scripts (the old ones are kept in the job's *earlier-scripts* folder).
 
 ## When it finishes
 

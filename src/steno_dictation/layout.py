@@ -19,7 +19,8 @@ media output needs to be saved to one folder" with descriptive names)::
                                 report.md, script.txt (the text recorded)
           pictures/             the video's pictures (scene_NN.png) and illustrations.json
           details/              timeline.json, result.json, windows.csv, script.json,
-                                media.json (its name in media/), overlay.png, card.png
+                                media.json (its name in media/), overlay.png, card.png,
+                                copied-script.json (if script.txt is a copy of a draft or file)
       sources/NN.txt            source material as the writer saw it
       earlier-scripts/<stamp>/  drafts from earlier sessions, moved aside before a run
       logs/                     each run's job file and log
@@ -224,6 +225,12 @@ class Take:
     @property
     def meta(self) -> Path:
         return self.details / SCRIPT_META
+
+    @property
+    def copied(self) -> Path:
+        """Says ``script`` is a copy of a draft or a script file (a hash of the copied text),
+        not a script written for this recording."""
+        return self.details / "copied-script.json"
 
     @property
     def overlay(self) -> Path:

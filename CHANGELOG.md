@@ -4,6 +4,50 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 0.16.0 (2026-12-24)
+
+### Added
+- **Names come from a list in the app**, picked at random before the script is written: about 315
+  made-up names, so the witness isn't called Vance every time. Q&A scripts longer than a minute or two also
+  mention somebody from history (Karl Marx, Abraham Lincoln) in passing, for your dictionary.
+  Names in your own topic are kept.
+- **Opposing counsel can question the witness** in four-voice Q&A, with their own *BY MS. OKAFOR:*
+  line and then Q. and A.
+- Grading: a box for **Bylines and attorney names**. Not ticked, *BY PLAINTIFF'S COUNSEL:* for *BY
+  MR. JONES:* isn't an error. (`steno grade --any-attorney-name`)
+
+### Changed
+- *BY PLAINTIFF'S COUNSEL:* and the like are read as a speaker line, so a different byline is one
+  error at most, not one for each word.
+- The exported spreadsheet has a column for each of the 288 combinations of rules (it was 192).
+
+### Fixed
+- Some Q&A scripts showed the attorney's name (*MR. STERLING:*) on every question instead of *Q.*
+- When the script writer misspelled a speaker's name, that line was left out, and two answers could
+  run together.
+- A recording switched to your own script file no longer keeps the old case's name, title, and
+  introductions. One switched from a draft to "a new script" gets a new one, not the old text.
+- Source material: pasted text that starts with a web address is used as text; files saved by
+  Notepad or older Windows programs are read correctly; tables in Word files are included; an empty
+  file is refused with an explanation; copied wording is noticed with curly apostrophes too.
+- Script writing: a lettered heading in a jury charge no longer stops the run, a rewritten sentence
+  keeps a number it starts with (*10:45*), and a script never ends on an objection with no answer.
+- Required and forbidden words with an initial or a title (*Susan B. Anthony*, *Dr. Bell*) are found.
+- The narrator has their own voice and introduces themselves as the narrator. Videos no longer
+  count the witness as two voices.
+- Ollama on another computer works without typing http:// in its address.
+- Rented GPU: a run that goes past the end of a month counts towards the new month's limit too.
+  Cancel while a RunPod key is being checked no longer saves it.
+- A new key pasted into keys.env replaces the one saved before. It used to be ignored.
+- Problem reports no longer include the speaker names you picked voices for.
+- Track progress and the exported spreadsheet agree about results saved by an earlier version.
+- Set up: when an install or download stops, its row keeps saying why, with a Try again button. A
+  script writer's download can be cancelled during a run.
+- Renaming a script set no longer changes recordings of another set with a similar name (*qa* and
+  *qa-2*), and a script with a no-break space no longer counts as edited.
+- Editing a saved result's tags or note no longer rounds its speed (187.5 WPM stays 187.5).
+- Help said rewritten scripts can't be recovered. They're kept in the job's *earlier-scripts* folder.
+
 ## 0.15.0 (2026-12-24)
 
 ### Added

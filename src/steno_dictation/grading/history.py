@@ -26,6 +26,7 @@ import shutil
 import uuid
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 
 from steno_dictation import naming
@@ -124,7 +125,7 @@ class Attempt:
     note: str = ""
     discarded: bool = False  # kept, but left out of the chart and the numbers
     # the three named grades: {"exam": {"errors", "accuracy", "passed"}, "balanced": ...,
-    # "words": ...}; empty if saved before 2026-12-24 (``scores_of`` works them out)
+    # "words": ...}; empty if saved by a version with other rules (``scores_of`` works them out)
     scores: dict = field(default_factory=dict)
 
     @property
@@ -257,7 +258,7 @@ def _attempt(folder: Path, d: dict) -> Attempt:
                    d.get("preset", "custom"), d.get("by_kind") or {},
                    float((d.get("rules") or {}).get("pass_percent", 95.0)),
                    tuple(u.get("tags") or ()), _feeling(u.get("feeling")), u.get("note") or "",
-                   bool(u.get("discarded")), d.get("scores") or {})  # fmt: skip
+                   bool(u.get("discarded")), d["scores"] if _up_to_date(d) else {})  # fmt: skip
 
 
 def attempts(root: Path | None = None) -> list[Attempt]:
@@ -395,6 +396,11 @@ _WRONG_RECORDING = (
     "More than half the words differ from the answer key: it may have been graded against "
     "a different recording."
 )
+_REGRADED = (
+    "Graded by an earlier version of the app, which counted errors differently. The columns for "
+    "the rules the student chose show the grade as it was saved (errors: {then}); the other "
+    "grades were worked out by this version (errors with the same rules: {now})."
+)
 
 
 @dataclass(frozen=True)
@@ -406,13 +412,25 @@ class _Full:
     rules: Rules
 
 
+@cache
+def _rule_ids() -> frozenset[str]:
+    return frozenset(r.id for r in all_rules())
+
+
+def _up_to_date(d: dict) -> bool:
+    """Whether a saved ``grade.json`` has every grade this version gives. If not, it came from
+    a version with other rules, which may also have read the transcript differently."""
+    saved, scores = d.get("all_grades") or {}, d.get("scores") or {}
+    return all(p in scores for p in PRESETS) and _rule_ids() <= saved.keys()
+
+
 def _full(a: Attempt) -> _Full:
     """Every grade of an attempt: as saved, or (saved by an older version) graded now from
     the saved transcript and key. Reads only."""
     d = json.loads((a.folder / GRADE_FILE).read_text(encoding="utf-8"))
     rules = Rules.from_dict(d.get("rules"))
-    saved, scores = d.get("all_grades") or {}, d.get("scores") or {}
-    if not (all(r.id in saved for r in all_rules()) and all(p in scores for p in PRESETS)):
+    saved, scores = d.get("all_grades"), d.get("scores")
+    if not _up_to_date(d):
         grade = Grade.from_dict(d)
         fresh = _graded(grade, _analyze(grade, _raw_transcript(a.folder)))
         saved, scores = fresh["all_grades"], fresh["scores"]
@@ -423,7 +441,7 @@ def _full(a: Attempt) -> _Full:
 
 def scores_of(attempt: Attempt) -> dict:
     """The three named grades (see ``Attempt.scores``), worked out now for an attempt saved
-    before they were kept; {} if its files can't be read."""
+    by a version with other rules; {} if its files can't be read."""
     if attempt.scores:
         return attempt.scores
     full = _try_full(attempt)
@@ -467,6 +485,9 @@ def _csv_row(a: Attempt) -> list:
     r, full = a.recording, _try_full(a)
     basis = _basis_text(a, full.words_basis) if full else ""
     warning = _WRONG_RECORDING if full and full.mismatched else ""
+    now = next((n for r, n, _ in full.grades if r.id == full.rules.id), None) if full else None
+    if now is not None and now != a.errors:
+        warning = f"{warning} {_REGRADED.format(now=now, then=a.errors)}".strip()
     if not full:
         warning = "The saved files couldn't be read, so the other grades are missing."
     row = [a.when.isoformat(sep=" ", timespec="minutes"), r.title, r.job,

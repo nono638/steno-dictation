@@ -800,3 +800,45 @@ def test_unreadable_proxy_settings_mean_a_direct_connection(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "getproxies", broken)
     assert REAL_SYSTEM_PROXY("https://example.com/") is None
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "cp1252", "utf-8-sig"])
+@pytest.mark.parametrize("name", ["a.txt", "a.md"])
+def test_text_files_from_any_windows_program_are_read_as_written(tmp_path, name, encoding):
+    text = "Ann’s car was at the café.\n\nShe said “no”."
+    (tmp_path / name).write_bytes(text.encode(encoding))
+    assert read_file(tmp_path / name).text == text
+
+
+def test_a_word_files_tables_are_read_where_they_stand(tmp_path):
+    import docx
+
+    d = docx.Document()
+    d.add_paragraph("Before the table.")
+    table = d.add_table(rows=1, cols=2)
+    table.cell(0, 0).text, table.cell(0, 1).text = "Exhibit 4", "a brass key"
+    d.add_paragraph("After the table.")
+    d.save(str(tmp_path / "t.docx"))
+    assert read_file(tmp_path / "t.docx").text == (
+        "Before the table.\n\nExhibit 4 a brass key\n\nAfter the table.")  # fmt: skip
+
+
+@pytest.mark.parametrize("name", ["empty.txt", "empty.md", "empty.docx", "empty.rtf"])
+def test_a_file_without_text_is_refused(tmp_path, name):
+    path = tmp_path / name
+    if name.endswith(".docx"):
+        import docx
+
+        docx.Document().save(str(path))
+    else:
+        path.write_text(r"{\rtf1\ansi \par}" if name.endswith(".rtf") else " \n\n")
+    with pytest.raises(SourceError, match=f"{name} has no text in it.*paste the text"):
+        read_file(path)
+
+
+def test_copied_wording_is_noticed_whichever_apostrophes_it_has():
+    said = "I didn't see the driver's face because he'd turned away before I'd looked up"
+    source = SourceDoc("s", said.replace("'", "’"), "pasted text")
+    (run,) = verbatim_runs(said, [source])
+    assert run == said.lower()
+    assert contains_run(said.replace("'", "’"), run)

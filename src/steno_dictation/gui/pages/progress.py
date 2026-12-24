@@ -330,7 +330,7 @@ on this computer, in the *practice* folder (link above)."""
         return a.scores or self._scores.get(a.folder, {})
 
     def _work_out_scores(self) -> None:
-        """Results saved before 2026-12-24 have only one grade: grade them the other ways, off
+        """Results saved by a version with other rules: grade them with today's, off
         the GUI thread (a tenth of a second each)."""
         old = [a for a in self._all if not a.scores and a.folder not in self._scores]
         if not self.score_as.currentData() or not old or self._working:

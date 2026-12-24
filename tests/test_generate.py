@@ -14,6 +14,7 @@ from steno_dictation.generate.script_gen import (
     clean_chunk,
     merge_same_turns,
     prompt_preview,
+    questions_as_q,
     render_text,
     script_words,
     system_prompt,
@@ -1017,7 +1018,8 @@ def _cast_run(speakers, chunk=CHUNK, **plan):
 def test_the_cast_header_tells_the_writer_who_asks_and_who_answers():
     llm, res = _cast_run(2, witness_role="doctor")
     part1 = llm.by_kind["write"][0]
-    assert '  Q. = questions by MR. HARRIS (Mr. Harris); "MR. HARRIS:" when he speaks' in part1
+    assert '  Q. = every question Mr. Harris asks the witness (never "MR. HARRIS:")' in part1
+    assert "MR. HARRIS: =" not in part1  # he has nobody else to speak to
     assert "  A. = answers by Ann Lee (doctor, a woman)" in part1
     assert not [n for n in res.notes if "never speaks" in n]  # nobody else was cast
 
@@ -1434,3 +1436,37 @@ def test_q_and_a_with_colons_are_turns_too():
     assert lines == ["Q. Where were you?", "A. At home."] and not dropped
     prose = parse_script(render_text(["A: That the act was his."], "literary"))
     assert prose.speakers == ["NARRATOR"]
+
+
+# --- 2026-12-24: questions under the attorney's name -----------------------------------------
+def test_questions_labeled_with_the_examiners_name_become_q():
+    lines = ["BY MR. HARRIS:", "MR. HARRIS: Where were you?", "A. At home.",
+             "MR. HARRIS: Alone?", "MS. OKAFOR: Objection.", "THE COURT: Overruled.", "A. Yes.",
+             "MR. HARRIS: Your Honor, may I approach?", "THE COURT: You may.",
+             "Q. Is this yours?", "MS. OKAFOR: Objection. Leading.",
+             "MR. HARRIS: Is it?", "THE COURT: Overruled.", "A. It is.",
+             "MR. HARRIS: No further questions."]  # fmt: skip
+    assert questions_as_q(lines, "MR. HARRIS") == [
+        "BY MR. HARRIS:", "Q. Where were you?", "A. At home.",
+        "Q. Alone?", "MS. OKAFOR: Objection.", "THE COURT: Overruled.", "A. Yes.",
+        "MR. HARRIS: Your Honor, may I approach?", "THE COURT: You may.",
+        "Q. Is this yours?", "MS. OKAFOR: Objection. Leading.",
+        "MR. HARRIS: Is it?", "THE COURT: Overruled.", "A. It is.",
+        "MR. HARRIS: No further questions."]  # fmt: skip
+
+
+def test_a_misspelled_name_is_the_cast_member_it_resembles():
+    text = "MR. STRELING: How does it work?\nMS. STERLING: Hello.\nMR. SMITH: Objection.\n"
+    lines, dropped = clean_chunk(text, "qa", {"MR. STERLING", "A", "MS. OKAFOR"})
+    assert lines == ["MR. STERLING: How does it work?"] and dropped == 2
+
+
+def test_a_writer_that_never_uses_q_still_makes_a_q_and_a_script():
+    class NamesOnly(FakeLLM):
+        def chat(self, messages, **kw):
+            reply = super().chat(messages, **kw)
+            return ChatResult(reply.text.replace("Q. ", "MR. HARRIS: "), self.model, seconds=0.1)
+
+    req = ScriptRequest("a stairwell assault", "qa", 150, CountMethod.ACTUAL, 2)
+    text = ScriptGenerator(NamesOnly(), log=lambda s: None).generate(req).text
+    assert text.count("\nQ. ") >= 5 and "\nMR. HARRIS: " not in text

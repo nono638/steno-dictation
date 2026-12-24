@@ -186,6 +186,7 @@ def cmd_grade(args) -> int:
         "contractions": False if args.contractions_either_way else None,
         "numbers": True if args.numbers_must_match else None,
         "speakers": False if args.no_speakers else None,
+        "names": False if args.any_attorney_name else None,
         "splits": False if args.splits_either_way else None,
         "pass_percent": args.pass_percent,
     }.items() if v is not None}  # fmt: skip
@@ -599,6 +600,9 @@ def main(argv: list[str] | None = None) -> int:
     gr.add_argument("--splits-either-way", action="store_true",
                     help="\"everyday\" for \"every day\" is fine")  # fmt: skip
     gr.add_argument("--no-speakers", action="store_true", help="don't grade Q/A and speakers")
+    gr.add_argument("--any-attorney-name", action="store_true",
+                    help="bylines and attorney names don't count (\"BY PLAINTIFF'S COUNSEL:\" "
+                    "for \"BY MR. JONES:\")")  # fmt: skip
     gr.add_argument("--pass-percent", type=float, help="passing accuracy (default 95)")
     gr.add_argument("--save", action="store_true", help="keep it in the progress history")
     gr.set_defaults(func=cmd_grade)

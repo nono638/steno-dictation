@@ -136,6 +136,24 @@ def test_script_viewer_follows_the_file_on_disk_and_asks_before_overwriting(
     assert path.read_text(encoding="utf-8") == "Z. Changed again.\n" and len(asked) == 3
 
 
+def test_script_viewer_doesnt_take_a_no_break_space_for_an_edit(qtbot, tmp_path):
+    """The editor gives U+00A0 back as an ordinary space."""
+    viewer = _viewer(qtbot, tmp_path)
+    path = _script(tmp_path / "s", "Q. Mr.\u00a0Jones?\n")
+    viewer.set_path(path)
+    assert not viewer.modified and not viewer.save_btn.isEnabled()
+    assert viewer.status.text() == ""
+    path.write_text("Q. Mr. Jones?\n", encoding="utf-8")  # only that space changed on disk
+    viewer.state.scripts_changed.emit()
+    assert viewer._disk == "Q. Mr. Jones?\n"
+    path.write_text("Q. Mr.\u00a0Smith?\n", encoding="utf-8")
+    viewer.state.scripts_changed.emit()
+    assert "Smith" in viewer.text.toPlainText() and not viewer.modified
+    viewer.text.setPlainText("Q. Edited?\n")
+    assert viewer.modified and viewer.save() and not viewer.modified
+    assert path.read_text(encoding="utf-8") == "Q. Edited?\n"
+
+
 def test_script_viewer_saves_nothing_while_locked_and_switches_after_discarding(qtbot, tmp_path):
     viewer = _viewer(qtbot, tmp_path)
     path = _script(tmp_path / "s", "Q. One?\n")

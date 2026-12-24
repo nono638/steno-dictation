@@ -494,3 +494,17 @@ def test_asking_again_during_a_check_of_the_computer_starts_no_second_one(qtbot,
     assert not info.busy
     info.refresh()
     assert len(started) == 2
+
+
+def test_a_copy_of_a_draft_written_today_isnt_the_recordings_own_script(state):
+    from steno_dictation.jobs import _script_hash, read_script
+
+    state.job.update(drafts=[], variants=[{"category": "qa", "wpm": 200}])
+    ((_, own),) = state.planned_scripts()
+    take = layout.Take(own.parent)
+    take.details.mkdir(parents=True)
+    own.write_text("Q. Hi?\nA. Hi.\n", encoding="utf-8")
+    assert state.script_status(own) == "session"
+    layout.Take(own.parent).copied.write_text(
+        f'{{"text": "{_script_hash(read_script(own))}"}}', encoding="utf-8")
+    assert state.script_status(own) == "earlier"

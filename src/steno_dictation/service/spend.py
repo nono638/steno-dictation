@@ -3,9 +3,10 @@
 Two small files in the data folder's ``runpod/`` (``folder()``), both written atomically, since
 a Stop can kill a run at any moment:
 
-- ``spend.json``: one entry per run that rented a GPU (when, job, seconds, dollars). Counted by
-  the app (``rental.Rental``), because RunPod's billing history lags by hours and the monthly
-  limit can't wait for it. It's an estimate on the high side; RunPod's figures are the bill.
+- ``spend.json``: one entry per run that rented a GPU, and per calendar month it spent in (when,
+  job, seconds, dollars), so each month's limit counts its own spending. Counted by the app
+  (``rental.Rental``), because RunPod's billing history lags by hours and the monthly limit can't
+  wait for it. It's an estimate on the high side; RunPod's figures are the bill.
 - ``open-jobs.json``: jobs sent to RunPod and not yet finished. An entry is written *before* the
   job is sent, so whatever kills the run, the next one to look (the app after a Stop, the app's
   next start, the next run) knows what to cancel (``rental.cancel_leftovers``).
@@ -89,24 +90,35 @@ def add(run: str, job: str, seconds: float, dollars: float) -> None:
         except LedgerUnreadable:
             log.error("$%.4f of rented GPU time couldn't be added to the damaged record", dollars)
             return
-        entry = next((r for r in runs if r.get("run") == run), None)
+        now = time.time()
+        entry = next((r for r in runs if r.get("run") == run and _month(r["when"]) == _month(now)),
+                     None)  # fmt: skip
         if entry is None:
-            entry = {"run": run, "when": time.time(), "job": job, "seconds": 0.0, "dollars": 0.0}
+            entry = {"run": run, "when": now, "job": job, "seconds": 0.0, "dollars": 0.0}
             runs.append(entry)
         entry["seconds"] = round(entry["seconds"] + seconds, 1)
         entry["dollars"] = round(entry["dollars"] + dollars, 5)
         atomic_write_text(ledger_path(), json.dumps({"runs": runs}, indent=1))
 
 
+def _month(when: float | None) -> tuple:
+    return time.localtime(when)[:2]
+
+
 def month_spent(now: float | None = None) -> float:
     """Dollars spent in this calendar month (this computer's clock, this copy of the app)."""
-    this = time.localtime(now)[:2]
-    return sum(r["dollars"] for r in _ledger() if time.localtime(r["when"])[:2] == this)
+    return sum(r["dollars"] for r in _ledger() if _month(r["when"]) == _month(now))
 
 
 def last_run() -> dict | None:
+    """The newest run's entry, with what it spent in all its months."""
     runs = _ledger()
-    return max(runs, key=lambda r: r["when"]) if runs else None
+    if not runs:
+        return None
+    last = max(runs, key=lambda r: r["when"])
+    parts = [r for r in runs if r is last or r.get("run") == last.get("run") is not None]
+    return {**last, "seconds": round(sum(r.get("seconds", 0.0) for r in parts), 1),
+            "dollars": round(sum(r["dollars"] for r in parts), 5)}  # fmt: skip
 
 
 # --- open jobs -----------------------------------------------------------------------------------

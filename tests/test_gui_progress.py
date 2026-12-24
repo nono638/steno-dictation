@@ -256,6 +256,21 @@ def test_edit_result_says_the_speed_is_not_known_for_a_key_file(qtbot, tmp_path)
     assert dlg.speed.value() == 0 and dlg.speed.text() == "Not known"
 
 
+def test_editing_a_result_keeps_a_speed_the_box_cant_show(qtbot, tmp_path):
+    from steno_dictation.gui.grading_widgets import EditResult
+
+    for i, wpm in enumerate((187.5, 450)):
+        dlg = EditResult(_save(datetime(2026, 10, 1 + i, 9, 0), wpm=wpm))
+        qtbot.addWidget(dlg)
+        dlg.note.setPlainText("tired")
+        saved = dlg.save()
+        assert (saved.recording.wpm, saved.note) == (wpm, "tired")
+        dlg.speed.setValue(200)
+        assert dlg.save().recording.wpm == 200
+        dlg.speed.setValue(0)
+        assert dlg.save().recording.wpm is None
+
+
 # --- Grade ------------------------------------------------------------------------------------
 def test_grade_picking_a_recording_opens_no_file_dialog_and_saves_once(qtbot, tmp_path,
                                                                       monkeypatch):  # fmt: skip

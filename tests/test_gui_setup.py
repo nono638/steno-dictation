@@ -102,7 +102,7 @@ def test_setup_voices_install_ends_while_the_writer_downloads(qtbot, tmp_path, m
     finally:
         page._cancel_pull = True
         _kill_install(page)
-    assert writer.status.text() == "Checking…" and len(pulls) == 1
+    assert "Cancelled before it finished" in writer.status.text() and len(pulls) == 1
 
 
 def test_setup_writer_download_cancelled_while_the_voices_install(qtbot, tmp_path, monkeypatch):
@@ -136,8 +136,93 @@ def test_setup_writer_download_cancelled_while_the_voices_install(qtbot, tmp_pat
     finally:
         page._cancel_pull = True
         _kill_install(page)
-    assert "stopped, code 4" in voices.status.text() and voices.action.text() == "Install"
+    assert "stopped, code 4" in voices.status.text() and voices.action.text() == "Try again"
     assert len(pulls) == 1
+
+
+def test_setup_keeps_why_an_install_stopped_until_the_next_try(qtbot, tmp_path, monkeypatch):
+    """2026-12-24: the check that follows a failed install wiped its reason at once."""
+    code = {"qwen3tts": "import sys; sys.exit(4)"}
+    _fake_sync(monkeypatch, tmp_path, code)
+    _win, page, installed = _setup_page(qtbot, tmp_path, monkeypatch)
+    row = page.rows["voices"]
+
+    def install():
+        row.action.click()
+        busy = row.status.text()
+        try:
+            qtbot.waitUntil(lambda: page._proc is None, timeout=20000)
+        finally:
+            _kill_install(page)
+        return busy
+
+    install()
+    for _ in range(2):
+        page.refresh()  # the check that follows, and every later one
+        assert "stopped, code 4" in row.status.text() and row.action.text() == "Try again"
+    assert "stopped" not in page.rows["pictures"].status.text()  # its own row only
+    assert "stopped" not in install()  # the next try starts clean, and fails too
+    installed["qwen3tts"] = True  # installed some other way
+    page.refresh()
+    assert row.ok and row.status.text() == "Installed."
+    installed["qwen3tts"] = False
+    page.refresh()
+    assert "stopped" not in row.status.text() and row.action.text() == "Install"
+
+
+def test_setup_keeps_why_a_writer_download_stopped(qtbot, tmp_path, monkeypatch):
+    from steno_dictation.llm.base import LLMUnavailable
+    from steno_dictation.service import installer
+    from steno_dictation.service.recommend import OllamaStatus
+
+    def fail(*a, **k):
+        raise LLMUnavailable("Ollama isn't running. Start it, then try again.")
+
+    win, page, _ = _setup_page(qtbot, tmp_path, monkeypatch)
+    monkeypatch.setattr(installer, "pull_model", fail)
+    _ollama_running(win, page)
+    row = page.rows["writer"]
+    row.action.click()
+    qtbot.waitUntil(lambda: page._pull is None, timeout=5000)
+    page.refresh()
+    assert "Ollama isn't running" in row.status.text() and row.action.text() == "Try again"
+    win.state.system.ollama = OllamaStatus(False, "http://127.0.0.1:11434", error="stopped")
+    page.refresh()  # the check found out too
+    assert "Ollama isn't running" in row.status.text() and row.action.text() == "Try again"
+
+    _slow_pull(monkeypatch)
+    _ollama_running(win, page)
+    row.action.click()
+    try:
+        assert "isn't running" not in row.status.text()
+        row.action.click()  # Cancel
+        qtbot.waitUntil(lambda: page._pull is None, timeout=5000)
+    finally:
+        page._cancel_pull = True
+    page.refresh()
+    assert "Cancelled before it finished" in row.status.text()
+    _big_card_with_ollama(win, "gemma4:e4b")
+    page.refresh()
+    assert row.ok and row.status.text() == "Downloaded: gemma4:e4b."
+
+
+def test_setup_can_cancel_a_writer_download_during_a_run(qtbot, tmp_path, monkeypatch):
+    pulls = _slow_pull(monkeypatch)
+    win, page, _ = _setup_page(qtbot, tmp_path, monkeypatch)
+    _ollama_running(win, page)
+    row = page.rows["writer"]
+    row.action.click()
+    try:
+        run = SimpleNamespace(active=True)
+        page._run_changed(run)
+        assert row.action.text() == "Cancel" and row.action.isEnabled()
+        assert not page.rows["voices"].action.isEnabled()
+        monkeypatch.setattr(type(win.state), "run", run)
+        row.action.click()
+        qtbot.waitUntil(lambda: page._pull is None, timeout=5000)
+    finally:
+        page._cancel_pull = True
+    assert len(pulls) == 1 and not row.action.isEnabled()  # Try again waits for the run
 
 
 # --- Settings -----------------------------------------------------------------------------------

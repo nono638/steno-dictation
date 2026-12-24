@@ -211,7 +211,8 @@ line above the button says which one that is."""
         self.capitals = QCheckBox("Capitals (smith for Smith)")
         self.contractions = QCheckBox("Contractions (do not for don't)")
         self.numbers = QCheckBox("Numbers (5 for five)")
-        self.speakers = QCheckBox("Q, A, and speaker names")
+        self.speakers = QCheckBox("Q, A, and speakers")
+        self.names = QCheckBox("Bylines and attorney names")
         self.splits = QCheckBox("Joined or split words (everyday)")
         self.titles = QCheckBox("Miss for Ms. or Mrs., OK for okay")
         self.punctuation = ComboBox()
@@ -231,8 +232,11 @@ line above the button says which one that is."""
                                 "ticked: “do not” and “don't” are the same."),
             (self.numbers, "Ticked: write numbers the way the answer key has them. Not ticked: "
                            "“5” and “five” are the same."),
-            (self.speakers, "Ticked: a missing or wrong Q, A, or speaker name (THE COURT:) is "
-                            "one error. Not ticked: only what was said counts."),
+            (self.speakers, "Ticked: a missing or wrong Q, A, or speaker (THE COURT:) is one "
+                            "error. Not ticked: only what was said counts."),
+            (self.names, "Ticked: a missing byline (BY MR. JONES:) or the wrong attorney's name "
+                         "on a line is one error. Not ticked: “BY PLAINTIFF'S COUNSEL:” is as "
+                         "good as “BY MR. JONES:”. Names said out loud always count."),
             (self.splits, "Ticked: “everyday” for “every day” is an error. Not ticked: a word "
                           "joined or split is the same word."),
             (self.titles, "Ticked: “Miss” for “Ms.” and “OK” for “okay” are errors. Not ticked: "
@@ -242,8 +246,11 @@ line above the button says which one that is."""
                                 "50 errors."),
         ):  # fmt: skip
             w.setToolTip(rich_tip(tip))
-        ticks = (self.capitals, self.contractions, self.numbers, self.speakers, self.splits,
-                 self.titles)  # fmt: skip
+        ticks = (self.capitals, self.contractions, self.numbers, self.speakers, self.names,
+                 self.splits, self.titles)  # fmt: skip
+        self._names_off = False  # the user unticked names themselves
+        self.names.toggled.connect(self._names_ticked)
+        self.speakers.toggled.connect(self._speakers_ticked)  # before the grade is updated
         for w in ticks:
             w.toggled.connect(self._rule_changed)
         self.punctuation.currentIndexChanged.connect(self._rule_changed)
@@ -530,6 +537,7 @@ line above the button says which one that is."""
             contractions=self.contractions.isChecked(),
             numbers=self.numbers.isChecked(),
             speakers=self.speakers.isChecked(),
+            names=self.names.isChecked(),
             variants=not self.titles.isChecked(),
             splits=self.splits.isChecked(),
             pass_percent=self.pass_percent.value(),
@@ -537,7 +545,8 @@ line above the button says which one that is."""
 
     def _apply_rules(self, rules: Rules) -> None:
         widgets = (self.capitals, self.punctuation, self.contractions, self.numbers,
-                   self.speakers, self.titles, self.splits, self.pass_percent)  # fmt: skip
+                   self.speakers, self.names, self.titles, self.splits,
+                   self.pass_percent)  # fmt: skip
         for w in widgets:
             w.blockSignals(True)
         self.capitals.setChecked(rules.capitals)
@@ -545,15 +554,27 @@ line above the button says which one that is."""
         self.contractions.setChecked(rules.contractions)
         self.numbers.setChecked(rules.numbers)
         self.speakers.setChecked(rules.speakers)
+        self.names.setChecked(rules.names)
         self.titles.setChecked(not rules.variants)
         self.splits.setChecked(rules.splits)
         self.pass_percent.setValue(rules.pass_percent)
         for w in widgets:
             w.blockSignals(False)
+        self._names_off = rules.speakers and not rules.names
         self._rule_changed()
+
+    def _names_ticked(self, on: bool) -> None:
+        self._names_off = not on
+
+    def _speakers_ticked(self, on: bool) -> None:
+        """Names go off with the speakers, so they come back with them (rules with no speakers
+        always say no names), unless the user had unticked names."""
+        if on and not self._names_off:
+            self.names.setChecked(True)
 
     def _rule_changed(self, *_) -> None:
         """A rule was ticked: these are now one of the grades' rules, or My rules."""
+        self.names.setEnabled(self.speakers.isChecked())  # no speakers graded: no names either
         r = self.rules()
         self._tile = r.preset
         if self._tile == MINE:

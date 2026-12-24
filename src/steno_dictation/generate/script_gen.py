@@ -4,6 +4,7 @@ reads, so generated scripts flow into ``pace_take`` like hand-written ones, and 
 is the answer key.
 """
 
+import difflib
 import json
 import math
 import re
@@ -11,6 +12,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from steno_dictation.generate import names as people
 from steno_dictation.generate import prompts
 from steno_dictation.generate.sources import SourceDoc, contains_run, verbatim_runs
 from steno_dictation.llm import ChatResult, LLMError, LLMProvider, LLMUnavailable, TruncatedOutput
@@ -29,6 +31,7 @@ from steno_dictation.wordcount import CountMethod, count_words
 CATEGORIES = ("qa", "jury_charge", "literary")
 CHUNK_WORDS = 450  # actual words per LLM call: long enough for flow, short enough to stay on task
 MAX_REVISION_ROUNDS = 2
+KNOWN_FROM_WORDS = 300  # a Q&A script this long mentions somebody from history (names.txt)
 INSERT_TRIES = 3  # per missing occurrence, when rewriting lines didn't add a required word
 # Automatic second tries (2026-11-11), all off when ``ScriptGenerator.auto_retry`` is False.
 JSON_TRIES = 2  # a structured reply (a revision, picture descriptions) that does not parse
@@ -66,6 +69,7 @@ class WriterReplyError(LLMError):
 SOURCE_DIRECT_WORDS = 4000  # sources up to this size go into prompts whole
 DIGEST_CHUNK_WORDS = 2500  # larger sources are digested in chunks of this size
 DIGEST_NOTE_WORDS = 300  # notes per chunk
+SAME_NAME = 0.8  # how alike a misspelled last name must be to a cast member's (difflib)
 _QA_LINE = re.compile(rf"^(?:Q\.|A\.|BY {NAME}:|THE COURT:|THE WITNESS:|{NAME}:)")
 _DOUBLE_LABEL = re.compile(  # a Q./A. stuck before another speaker's label
     rf"^(?:Q\.|A\.)\s+(?=(?:THE COURT|THE WITNESS|{NAME}):)"
@@ -182,28 +186,37 @@ def _last_name(name: str, fallback: str) -> str:
     return (words[-1] if words else fallback).upper()
 
 
+def _written(name: str) -> str:
+    """The last name as it's written, for prose: "McGrath", but "Harris" for "HARRIS"."""
+    words = re.findall(r"[^\W\d_](?:[^\W\d_]|['\-])*", _plain(name))
+    last = words[-1] if words else ""
+    return last.title() if last.isupper() or last.islower() else last
+
+
 def build_cast(plan: dict, speakers: int) -> list[dict]:
     """Designations are built here, never taken from the model (it may ignore the format).
     Each person's gender is kept so voices can match it: the attorneys' and judge's come with
     their titles and the prompt, the witness's from the plan (with the name)."""
     ex = _last_name(plan.get("examiner_last_name", ""), "HARRIS")
+    ex_shown = _written(plan.get("examiner_last_name", "")) or ex.title()
     witness_gender = str(plan.get("witness_gender", "")).lower()
     cast = [
-        {"designation": f"MR. {ex}", "name": f"Mr. {ex.title()}", "role": "examining attorney",
+        {"designation": f"MR. {ex}", "name": f"Mr. {ex_shown}", "role": "examining attorney",
          "gender": "male"},
         {"designation": "A", "name": plan.get("witness_name", "the witness"),
          "role": plan.get("witness_role", "witness"),
          **({"gender": witness_gender} if witness_gender in ("female", "male") else {})},
     ]  # fmt: skip
     if speakers >= 3:
-        judge = _last_name(plan.get("judge_last_name", ""), "MORENO").title()
+        judge = _written(plan.get("judge_last_name", "")) or "Moreno"
         cast.insert(0, {"designation": "THE COURT", "name": f"Judge {judge}", "role": "judge",
                         "gender": "male"})  # fmt: skip
     if speakers >= 4:
         opp = _last_name(plan.get("opposing_last_name", ""), "OKAFOR")
+        shown = _written(plan.get("opposing_last_name", ""))
         if opp == ex:
-            opp = "OKAFOR" if ex != "OKAFOR" else "LINDQVIST"
-        cast.append({"designation": f"MS. {opp}", "name": f"Ms. {opp.title()}",
+            shown, opp = "", "OKAFOR" if ex != "OKAFOR" else "LINDQVIST"
+        cast.append({"designation": f"MS. {opp}", "name": f"Ms. {shown or opp.title()}",
                      "role": "opposing counsel", "gender": "female"})  # fmt: skip
     return cast
 
@@ -213,8 +226,14 @@ def _cast_header(caption: str, cast: list[dict]) -> str:
     for c in cast:
         d = c["designation"]
         if c["role"] == "examining attorney":
-            rows.append(f"  Q. = questions by {d} ({c['name']}); \"{d}:\" when he speaks outside"
-                        " a question")  # fmt: skip
+            rows.append(f"  Q. = every question {c['name']} asks the witness (never \"{d}:\")")
+            if len(cast) > 2:  # somebody besides the witness to speak to
+                rows.append(f"  {d}: = {c['name']} (examining attorney), only when he speaks to"
+                            " the judge or the other attorney")  # fmt: skip
+        elif c["role"] == "opposing counsel":
+            rows.append(f"  {d}: = {c['name']} (opposing counsel), when she speaks to the judge or"
+                        f" the other attorney; if she questions the witness, a line \"BY {d}:\""
+                        " and then Q. lines")  # fmt: skip
         elif d == "A":
             who = {"female": ", a woman", "male": ", a man"}.get(c.get("gender", ""), "")
             rows.append(f"  A. = answers by {c['name']} ({c['role']}{who})")
@@ -228,7 +247,7 @@ _NEXT_TURN = re.compile(r"[.?!][\"')\]]*\s+(?=[QA]\.\s+\S)")
 # Words that end in a period without ending the sentence before a "Q."/"A." (initials are
 # checked apart): "Mr. Q. Lee". "p.m." and the like do end sentences ("at 6 p.m. Q. Why?").
 _NOT_AN_END = {"mr", "mrs", "ms", "dr", "st", "no", "vs", "mt", "fig", "e.g", "i.e", "approx"}
-_BY_THEN_TURN = re.compile(rf"^(BY {NAME}:)\s+(?=[QA]\.)")
+_BY_THEN_TURN = re.compile(rf"^(BY {NAME}:)\s+(?=\S)")
 _TIGHT_QA = re.compile(r"^([QA])\.(?=[^\s.])(?![A-Za-z]\.)")  # "Q.Where?", not "A.M."
 
 
@@ -240,7 +259,8 @@ def _split_turns(line: str) -> list[str]:
     same kind ("A. ... A. Jones agreed": an answer never follows an answer), stays put."""
     m = _BY_THEN_TURN.match(line)
     if m:
-        return [m.group(1), *_split_turns(line[m.end() :])]
+        rest = line[m.end() :]  # "BY MS. OKAFOR: Good morning." is her question
+        return [m.group(1), *_split_turns(rest if starts_turn(rest) else f"Q. {rest}")]
     out, start = [], 0
     for m in _NEXT_TURN.finditer(line):
         before = line[start : m.start() + 1].split()
@@ -257,12 +277,157 @@ def _split_turns(line: str) -> list[str]:
 
 def _cast_label(label: str, designations: set[str]) -> str:
     """The cast's label a writer's label stands for: "MS. GARCÍA" or "MS. DE LA GARCIA" for
-    MS. GARCIA (the cast's labels are a title and one plain word), or ``label`` unchanged."""
+    MS. GARCIA (the cast's labels are a title and one plain word), a misspelling like
+    "MR. STRELING" for MR. STERLING (2026-12-24: the question was dropped, and the answers
+    around it ran together), or ``label`` unchanged."""
     words = _plain(label).upper().split()
     if label in designations or len(words) < 2:
         return label
     short = f"{words[0]} {words[-1]}"
-    return short if short in designations else label
+    if short in designations:
+        return short
+    close = [d for d in designations if d.startswith(f"{words[0]} ") and difflib.SequenceMatcher(
+        None, d.split()[-1], words[-1]).ratio() >= SAME_NAME]  # fmt: skip
+    return close[0] if len(close) == 1 else label
+
+
+# An attorney done with the witness, and what isn't a question though the witness speaks next.
+_DONE = re.compile(
+    # the whole remark: "nothing further on this exhibit" or "you saw nothing else" isn't one
+    r"(?:\bno (?:(?:further|more|other|additional) )?questions"
+    r"|(?:^|[.!?,;:]\s*|\b(?:have|has|had|got|with|is|'s) |'ve )nothing (?:further|more|else))"
+    r"(?:,? (?:at this (?:time|point)|at present|right now|for now|from me|judge|your honor"
+    r"|(?:for|of) (?:(?:this|the|that) witness|you|(?:mr|mrs|ms|dr)\. [\w'\-]+)))*"
+    r"\s*(?:[.,;!?—-]|$)"
+    r"|\b(?:(?:pass|tender) the witness|your witness|no (?:redirect|recross|cross))\b",
+    re.I)  # fmt: skip
+_TO_THE_JUDGE = re.compile(
+    r"your honor|^(?:\w+ )?objection|^i(?:'ll| will|'d| must)? object\b|^move to strike"
+    r"|^withdrawn"
+    r"|^(?:leading|relevance|hearsay|foundation|lacks foundation|speculation|calls for"
+    r"|asked and answered|argumentative|compound|vague|beyond the scope|assumes facts"
+    r"|non-?responsive|badgering|cumulative)\b[^?]*$", re.I)  # fmt: skip
+
+
+def question_lines(lines: list[str], attorneys: list[str]) -> list[list[str]]:
+    """Who asks what, the way a transcript shows it: for each line of ``lines``, what stands in
+    its place. ``attorneys``: the examining attorney's label, then opposing counsel's if there is
+    one.
+
+    - Their questions are Q. lines. Writers sometimes label every one "MR. STERLING:"
+      (2026-12-24), which is only for speaking to the judge or the other side. What the witness
+      answers is a question: the attorney's line right before an A., or, when an objection and
+      its ruling come between, the last question in that exchange.
+    - "BY MS. OKAFOR:" goes before the first Q. each time the questioning passes to the other
+      attorney, whether the writer put that line, named her on the question, or only had the
+      one before say "No further questions." Any other BY line goes.
+    """
+    attorneys = [a for a in attorneys if a]
+    out = [[ln] for ln in lines]
+    if not attorneys:
+        return out
+    now = attorneys[0]  # who is asking
+    shown = ""  # whose BY line was last
+    done = False  # ``now`` has no more questions: the next one is the other attorney's
+    start = 0  # the first line after the last answer
+
+    def said(i: int, who: str) -> str:
+        """What ``who`` says to the witness on line i ("" = the line isn't that)."""
+        text = lines[i].removeprefix(f"{who}:").strip()
+        return "" if text == lines[i] or _TO_THE_JUDGE.search(text) else text
+
+    def asked_by(i: int) -> tuple[int, str] | None:
+        """The line that the answer on line i answers, if it's labeled with a name."""
+        between = range(start, i)
+        others = [a for a in attorneys if a != now]
+        if i and said(i - 1, now):
+            return i - 1, now
+        if any(lines[k].startswith("Q.") for k in between):
+            return None
+        for who in others:
+            if i and said(i - 1, who).endswith("?"):
+                return i - 1, who
+        for k in reversed(between):
+            if said(k, now).endswith("?"):
+                return k, now
+        for who in others:
+            if i and said(i - 1, who):
+                return i - 1, who
+            for k in reversed(between):
+                if said(k, who).endswith("?"):
+                    return k, who
+        return None
+
+    def finished(i: int) -> bool:
+        """Whether the Q. on line i is really its attorney saying there are no more."""
+        after = lines[i + 1] if i + 1 < len(lines) else "Q."
+        return bool(_DONE.search(lines[i])) and not lines[i].endswith("?") and not (
+            after.startswith(("Q.", "A.")) or "objection" in after.lower())  # fmt: skip
+
+    def hands_over(i: int) -> bool | None:
+        """What an attorney's own line does to ``done`` (None: nothing)."""
+        if lines[i].startswith(f"{now}:"):
+            return True if _DONE.search(lines[i]) else None
+        by_other = any(lines[i].startswith(f"{a}:") for a in attorneys)
+        return False if by_other and _DONE.search(lines[i]) else None  # they have none
+
+    # the named questions first, so the second pass sees every Q.
+    named: dict[int, str] = {}
+    for i, line in enumerate(lines):
+        if line.startswith("BY ") and line[3:].rstrip(":") in attorneys:
+            now, done = line[3:].rstrip(":"), False
+        elif line.startswith("Q."):
+            if done:
+                now = next((a for a in attorneys if a != now), now)
+            done = finished(i)
+        elif line.startswith("A."):
+            if found := asked_by(i):
+                named[found[0]] = now = found[1]
+            start, done = i + 1, False
+        elif (then := hands_over(i)) is not None:
+            done = then
+
+    now, done = attorneys[0], False
+    for i, line in enumerate(lines):
+        if line.startswith("BY "):
+            who = line[3:].rstrip(":")
+            if who in attorneys:
+                now, done = who, False
+            if i == 0 and who == attorneys[0]:
+                shown = who  # the script's first line, even when the judge speaks first
+            else:
+                out[i] = []
+            continue
+        if i in named or line.startswith("Q."):
+            if i in named:
+                now = named[i]
+                line = f"Q. {line[len(now) + 1 :].strip()}"
+            elif done:
+                now = next((a for a in attorneys if a != now), now)
+            done = False
+            if now != shown:
+                out[i] = [f"BY {now}:", line]
+                shown = now
+            else:
+                out[i] = [line]
+            if i not in named and finished(i):
+                done = True
+                out[i][-1] = f"{now}: {line[2:].strip()}"  # to the judge, not a question
+        elif line.startswith("A."):
+            done = False
+        elif (then := hands_over(i)) is not None:
+            done = then
+    return out
+
+
+def questions_as_q(lines: list[str], examiner: str, opposing: str = "") -> list[str]:
+    """``question_lines``, as one list."""
+    return [ln for group in question_lines(lines, [examiner, opposing]) for ln in group]
+
+
+def who_asks(lines: list[str]) -> str:
+    """The attorney asking the questions at the end of ``lines``: the last BY line's."""
+    return next((ln[3:].rstrip(":") for ln in reversed(lines) if ln.startswith("BY ")), "")
 
 
 def clean_chunk(text: str, category: str, designations: set[str]) -> tuple[list[str], int]:
@@ -284,14 +449,17 @@ def clean_chunk(text: str, category: str, designations: set[str]) -> tuple[list[
                 dropped += 1
                 continue
             label = line.split(":", 1)[0].removeprefix("BY ") if ":" in line[:40] else ""
-            if label and not line.startswith(("Q.", "A.", "BY ")):
+            if label and not line.startswith(("Q.", "A.")):
                 known = _cast_label(label, designations)
-                line, label = known + line[len(label) :], known
+                line, label = line.replace(label, known, 1), known
             if label and label not in designations and label not in ("THE COURT", "THE WITNESS"):
                 if not line.startswith(("Q.", "A.")):
                     dropped += 1
                     continue
         else:
+            if ":" not in line and _DESIGNATION.match(line) and line.isupper():
+                dropped += 1  # a heading: "A. PRESUMPTION OF INNOCENCE"
+                continue
             if _DESIGNATION.match(line) and line.split(":", 1)[0].isupper():
                 line = line.split(":", 1)[1].strip()  # labels aren't wanted here
             if len(line.split()) < 3:
@@ -346,6 +514,13 @@ def trim_to_target(lines: list[str], category: str, target: float, method: Count
     words = [count_words(b).words(method) if (b := _spoken(u, category)) else 0.0 for u in units]
 
     def answered(keep: int) -> int:
+        if category == "qa":  # an objection and its ruling don't answer the question
+            last = keep
+            while last and _is_talk(units[last - 1]) and not units[last - 1].startswith(
+                    "THE WITNESS:"):  # fmt: skip
+                last -= 1
+            if last and units[last - 1].startswith("Q."):
+                keep = last
         while (
             category == "qa"
             and keep
@@ -449,16 +624,115 @@ FORMATS = {"qa": prompts.FORMAT_QA, "jury_charge": prompts.FORMAT_JURY,
            "literary": prompts.FORMAT_LITERARY}  # fmt: skip
 
 
+def _format_rules(req: "ScriptRequest") -> str:
+    both = req.category == "qa" and req.speakers >= 4  # opposing counsel can ask questions too
+    return prompts.FORMAT_QA_CROSS if both else FORMATS[req.category]
+
+
 def system_prompt(req: "ScriptRequest") -> str:
     """The system prompt for a request: the role, what to write (the brief, editable), the
     fixed format rules (the parser depends on them), and source rules."""
     sources = bool(req.sources)
     return prompts.SYSTEM.format(
         brief=f"What to write: {req.effective_brief}\n\n",
-        format=FORMATS[req.category],
+        format=_format_rules(req),
         people=prompts.PEOPLE_KEEP if sources and req.keep_names else prompts.PEOPLE_FICTIONAL,
         source_rules=prompts.SOURCE_RULES.format(n=req.max_verbatim) if sources else "",
     )
+
+
+def script_names(req: "ScriptRequest") -> "people.Names | None":
+    """The people in this script, from names.txt. The same settings pick the same people, so a
+    job can be repeated; another topic, seed, or draft gets others."""
+    seed = f"{req.seed}|{req.category}|{req.idea.strip()}|{req.guidance.strip()}"
+    never = [r.family() for r in req.keywords if r.exclude]
+    return people.pick(seed, avoid=" ".join((req.idea, req.guidance, *req.others)),
+                       banned=lambda name: any(f.find(name) for f in never))  # fmt: skip
+
+
+def _name_list(names: "people.Names") -> str:
+    return f"{', '.join(names.men)} (men); {', '.join(names.women)} (women)"
+
+
+def _plan_names(names: "people.Names | None", category: str, speakers: int) -> str:
+    """The planning request's names."""
+    if names is None:
+        return ""
+    if category != "qa":
+        return prompts.PROSE_NAMES.format(others=_name_list(names))
+    bench = ""
+    if speakers >= 3:
+        bench += f"- judge: Judge {people.last_name(names.judge)}\n"
+    if speakers >= 4:
+        bench += f"- opposing counsel: Ms. {people.last_name(names.opposing)}\n"
+    woman, man = f"{names.woman} (a woman)", f"{names.man} (a man)"
+    if names.witness_is == "male":
+        witness = f"{man}. If the scenario calls for a woman: {names.woman}"
+    else:
+        witness = f"{woman}. If the scenario calls for a man: {names.man}"
+    return prompts.CAST_NAMES.format(examiner=f"Mr. {people.last_name(names.examiner)}",
+                                     bench=bench, witness=witness,
+                                     others=_name_list(names))  # fmt: skip
+
+
+_NOBODY = ("none", "null", "court", "judge", "unknown", "unnamed", "n/a")  # not a name
+_SUFFIX = re.compile(r"(?:,?\s+(?:Jr|Sr|II|III|IV|Esq|Ph\.?D|M\.?D|R\.?N|D\.?D\.?S|D\.?O)\.?)+$")
+
+
+def settle_names(plan: dict, names: "people.Names | None", given: str) -> dict:
+    """The plan with the chosen names in it. A writer that made up its own anyway has them
+    replaced, in the caption and the story too; a name from ``given`` (the scenario, and the
+    source material when its names are kept) stays."""
+    if names is None:
+        return plan
+    plan = dict(plan)
+    swaps: list[tuple[str, str]] = []
+
+    def is_given(surname: str, full: str = "") -> bool:
+        """Whether ``given`` has it, as a name: "Baker", "mr. baker", or all of ``full``
+        ("elena baker"), not "a baker"."""
+        text, s = re.sub(r"'s\b", "", _plain(given)), re.escape(surname)
+        full = " ".join(_plain(full).split())
+        if " " in full and re.search(rf"\b{re.escape(full)}\b", text, re.I):
+            return True
+        capitals = {w.lower() for w in re.findall(r"\b[A-Z][\w'\-]+", text)}
+        return surname.lower() in capitals or bool(
+            re.search(rf"\b(?:mr|ms|mrs|miss|dr|judge)\.? {s}\b", text, re.I))  # fmt: skip
+
+    def swap(old: str, new: str) -> None:
+        if len(old) > 2 and old.lower() not in (new.lower(), *_NOBODY):
+            swaps.append((old, new))
+
+    for key, name in (("examiner_last_name", names.examiner), ("judge_last_name", names.judge),
+                      ("opposing_last_name", names.opposing)):  # fmt: skip
+        chosen, own = people.last_name(name), _written(str(plan.get(key, "")))
+        if own and own.lower() != chosen.lower():
+            if is_given(own):
+                continue
+            swap(own, chosen)
+        plan[key] = chosen
+    own = _SUFFIX.sub("", str(plan.get("witness_name", "")).strip())
+    words = _plain(own).lower().split()
+    if people.last_name(names.woman).lower() in words:
+        plan["witness_gender"] = "female"
+    elif people.last_name(names.man).lower() in words:
+        plan["witness_gender"] = "male"
+    elif not is_given(_written(own), own):
+        new = names.man if str(plan.get("witness_gender")).lower() == "male" else names.woman
+        swap(own, new)
+        swap(_written(own), people.last_name(new))
+        plan["witness_name"] = new
+
+    new_for = dict(reversed(swaps))
+    old_names = "|".join(re.escape(old) for old in sorted(new_for, key=len, reverse=True))
+
+    def fixed(text: str) -> str:  # all at once: a new name may be another one's old name
+        return re.sub(rf"\b(?:{old_names})\b", lambda m: new_for[m[0]], text) if swaps else text
+
+    for key in ("caption", "witness_role"):
+        plan[key] = fixed(str(plan.get(key, "")))
+    plan["beats"] = [fixed(str(b)) for b in plan.get("beats", [])]
+    return plan
 
 
 def prompt_preview(req: "ScriptRequest") -> list[tuple[str, str]]:
@@ -469,7 +743,9 @@ def prompt_preview(req: "ScriptRequest") -> list[tuple[str, str]]:
     parts = max(1, math.ceil(actual / CHUNK_WORDS))
     guidance = f"<guidance>{req.guidance.strip()}</guidance>\n" if req.guidance.strip() else ""
     common = {"kind": req.effective_brief, "idea": req.idea.strip() or "(your idea)",
-              "guidance": guidance, "words": round(actual), "beats": max(3, parts * 2)}  # fmt: skip
+              "guidance": guidance, "words": round(actual), "beats": max(3, parts * 2),
+              "names": _plan_names(script_names(req), req.category,
+                                   min(max(req.speakers, 2), 4))}  # fmt: skip
     if req.category == "qa":
         speakers = min(max(req.speakers, 2), 4)
         plan = prompts.PLAN_QA.format(people=prompts.PEOPLE[speakers], **common)
@@ -586,6 +862,8 @@ class ScriptGenerator:
         # 1. plan
         qa = req.category == "qa"
         speakers = min(max(req.speakers, 2), 4) if qa else 1
+        names = script_names(req)
+        given = "\n".join([idea, req.guidance, *(d.text for d in sources if req.keep_names)])
         plan_temp = min(1.0, max(0.4, req.temperature * 0.8))
         distinct = (prompts.DISTINCT.format(others="\n".join(f"- {o}" for o in req.others))
                     if req.others else "")  # fmt: skip
@@ -595,12 +873,14 @@ class ScriptGenerator:
             "guidance": guidance,
             "words": round(actual_target),
             "beats": max(3, parts * 2),
+            "names": _plan_names(names, req.category, speakers),
         }
         if qa:
             plan = self._json(system, source_block + prompts.PLAN_QA.format(
                               people=prompts.PEOPLE[speakers], **common) + distinct,
                               PLAN_QA_SCHEMA, req.seed, temperature=plan_temp,
                               tries=PLAN_TRIES)  # fmt: skip
+            plan = settle_names(plan, names, given)
             caption, cast = plan["caption"], build_cast(plan, speakers)
             header = _cast_header(caption, cast)
         else:
@@ -609,13 +889,17 @@ class ScriptGenerator:
                               temperature=plan_temp, tries=PLAN_TRIES)  # fmt: skip
             caption, cast = plan["title"], []
             header = f"Title: {caption}"
+        known = names.known if names and qa and req.target_words >= KNOWN_FROM_WORDS else ""
+        if names:
+            header += prompts.OTHER_PEOPLE.format(others=_name_list(names))
         topic = short_topic(plan.get("topic", "")) or short_topic(caption if not qa else "")
         beats = [b for b in plan["beats"] if str(b).strip()] or [req.idea or "the source"]
         self.progress(0.15)
         designations = {c["designation"] for c in cast}
         examiner = next((c["designation"] for c in cast if c["role"] == "examining attorney"), "")
         opposing = next((c["designation"] for c in cast if c["role"] == "opposing counsel"), "")
-        roles = prompts.ROLE_LINES[speakers].format(opposing=opposing) if qa else ""
+        roles = prompts.ROLE_LINES[speakers].format(
+            opposing=opposing, examiner=examiner) if qa else ""  # fmt: skip
         self.log(f"generate: {req.category} plan with {len(beats)} beats, {parts} parts")
 
         # 2. chunked writing
@@ -638,7 +922,10 @@ class ScriptGenerator:
             text_so_far = " ".join(_spoken(ln, req.category) for ln in lines)
             required = _required_now(rules, text_so_far, math.ceil(remaining / max(per_part, 1)))
             spoken = lines[1:] if qa else lines
-            prev = "\n".join(spoken[-25:])
+            recent = spoken[-25:]
+            if opposing and recent and not recent[0].startswith("BY "):  # who is asking there
+                recent = [f"BY {who_asks(lines[: len(lines) - len(recent)])}:", *recent]
+            prev = "\n".join(recent)
             user = prompts.WRITE.format(
                 header=header,
                 beats="\n".join(f"{i + 1}. {b}" for i, b in enumerate(beats)),
@@ -646,7 +933,8 @@ class ScriptGenerator:
                 words=round(min(CHUNK_WORDS, remaining / 1.05) if part > parts else CHUNK_WORDS),
                 previous=f"The text so far ends with:\n{prev}\nContinue from there.\n"
                 if prev else "",
-                roles=roles,
+                roles=roles + (prompts.KNOWN_FIGURE.format(known=known)
+                               if known and part == (parts + 1) // 2 else ""),
                 required="Use each of these words naturally (any form of the word counts): "
                 + ", ".join(f"{t} ({n}x)" for t, n in required) + ".\n" if required else "",
                 forbidden=forbidden, guidance=guidance,
@@ -663,17 +951,21 @@ class ScriptGenerator:
                 notes.append(f"part {part}: the reply was cut off twice")
                 continue
             new, dropped = clean_chunk(text, req.category, designations)
-            new = [ln for ln in new if not ln.startswith("BY ")]  # the code owns the BY line
+            if qa:  # with the lines before: a part can start with the last one's answer
+                both = question_lines(lines + new, [examiner, opposing])
+                new = [ln for group in both[len(lines) :] for ln in group]
+                lines = [ln for group in both[: len(lines)] for ln in group]
             new, repeats = _drop_repeats(lines, new)
             if repeats:
                 notes.append(f"part {part}: dropped {repeats} repeated line(s)")
             if dropped:
                 notes.append(f"part {part}: dropped {dropped} malformed line(s)")
-            if not new:
+            if all(ln.startswith("BY ") for ln in new):
                 notes.append(f"part {part}: no usable lines")
                 continue
             lines += new
             if qa:
+                lines = questions_as_q(lines, examiner, opposing)  # a repeat took its BY line
                 lines, joined = merge_same_turns(lines)
                 if joined:
                     notes.append(f"part {part}: joined {joined} back-to-back Q. or A. line(s)")
@@ -690,6 +982,10 @@ class ScriptGenerator:
             lines = self._revise_verbatim(system, lines, req, sources, rules, notes)
         lines = self._revise_keywords(system, lines, req, rules, notes)
         lines = self._insert_keywords(system, header, designations, lines, req, rules, notes)
+        if known:  # writers often leave the mention out; a question that has it goes in
+            header += f"\n{prompts.KNOWN_FIGURE.format(known=known).strip()}"
+            asked = [*(r for r in rules if r.exclude), KeywordRule(known)]
+            lines = self._insert_keywords(system, header, designations, lines, req, asked, notes)
         # Revisions tend to lengthen lines; re-trim if that overshot, unless it would undo them.
         if script_words(render_text(lines, req.category), req.method) > 1.1 * req.target_words:
             shorter = trim_to_target(lines, req.category, req.target_words, req.method, rules)
@@ -869,7 +1165,8 @@ class ScriptGenerator:
                 except LLMError as e:  # one word's line: never worth losing the script for
                     notes.append(f"adding '{rule.term}' failed: {getattr(e, 'reason', e)}")
                     continue
-                new = _new_lines(text, req.category, designations)
+                new = _new_lines(text, req.category, designations,
+                                 who_asks(lines[: spot + 1]) if qa else "")  # fmt: skip
                 body = " ".join(_DESIGNATION.sub("", ln) if qa else ln for ln in new or [])
                 if new and fam.find(body) and not any(b.family().find(body) for b in banned):
                     break
@@ -884,13 +1181,13 @@ class ScriptGenerator:
         return lines
 
 
-def _new_lines(text: str, category: str, designations: set[str]) -> list[str] | None:
+def _new_lines(text: str, category: str, designations: set[str],
+               examiner: str = "") -> list[str] | None:  # fmt: skip
     """The lines an insertion reply adds, or None if it isn't the requested shape: a Q. and
     its A. for Q&A, one or two sentences (under 70 words) otherwise."""
     new, _ = clean_chunk(text, category, designations)
-    new = [ln for ln in new if not ln.startswith("BY ")]
     if category == "qa":
-        new = new[:2]
+        new = [ln for ln in questions_as_q(new, examiner) if not ln.startswith("BY ")][:2]
         if len(new) != 2 or not new[0].startswith("Q.") or not new[1].startswith("A."):
             return None
     else:
@@ -917,7 +1214,9 @@ def _apply_edits(lines: list[str], targets: dict[int, str], edits: list, categor
     changed = rejected = 0
     for e in edits:
         i = e.get("index")
-        new = re.sub(r"^\s*\d+\s*[:.)\-]\s*", "", str(e.get("text", ""))).strip()
+        # the line number it was shown with; prose can start with a number of its own ("10:45")
+        shown = r"\d+\s*[:.)\-]\s*" if category == "qa" else rf"{i}\s*[:.)]\s+"
+        new = re.sub(rf"^\s*{shown}", "", str(e.get("text", ""))).strip()
         if i not in targets or not new:
             continue
         if category == "qa":
@@ -958,7 +1257,7 @@ def _drop_repeats(lines: list[str], new: list[str]) -> tuple[list[str], int]:
 
     groups: list[list[str]] = []
     for ln in new:
-        if ln.startswith("Q.") or not groups or not groups[-1][0].startswith("Q."):
+        if ln.startswith(("Q.", "BY ")) or not groups or not groups[-1][0].startswith("Q."):
             groups.append([ln])
         else:
             groups[-1].append(ln)

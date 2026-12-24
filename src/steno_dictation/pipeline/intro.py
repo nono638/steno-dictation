@@ -9,6 +9,7 @@ import numpy as np
 
 from steno_dictation.audio.vad import detect_speech
 from steno_dictation.pipeline import mix
+from steno_dictation.pipeline.script import NARRATOR
 
 INTRO_SPEED = 0.85  # engine speed: slower than natural
 LEAD_S, GAP_S, BEFORE_CUE_S, AFTER_CUE_S = 0.6, 0.9, 1.2, 2.5
@@ -26,6 +27,8 @@ def _role(speaker: str, cast_by_designation: dict, examiner: str | None) -> tupl
     if speaker in ("A", "THE WITNESS"):
         return "witness", f"I'm the witness, {name}." if name and name != "the witness" else (
             "I'm the witness.")  # fmt: skip
+    if speaker == NARRATOR:
+        return "other", "I'm the narrator."
     if speaker.startswith("THE "):  # THE CLERK, THE INTERPRETER, ...: not counsel
         return "other", f"I'm {speaker.lower()}."
     if speaker == "Q" and not name:  # Q./A. with no BY MR. X: line: no name to give

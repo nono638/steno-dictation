@@ -374,6 +374,7 @@ class EditResult(QDialog):
         self.speed.setSpecialValueText("Not known")
         self.speed.setSuffix(" WPM")
         self.speed.setValue(int(round(r.wpm)) if r.wpm else 0)
+        self._speed_shown = self.speed.value()  # rounded, and 400 at most
         self.method = ComboBox()
         self.method.addItem("NCRA (syllables)", "syllabic")
         self.method.addItem("Actual words", "actual")
@@ -416,15 +417,17 @@ class EditResult(QDialog):
         lay.addWidget(box)
 
     def save(self) -> history.Attempt:
+        speed = self.speed.value()
+        changed = {"wpm": speed or None} if speed != self._speed_shown else {}
         return history.update(
             self.attempt.folder,
             tags=self.tags.selected(),
             feeling=self.feeling.currentData(),
             note=self.note.toPlainText().strip(),
             discarded=self.discarded.isChecked(),
-            wpm=self.speed.value() or None,
             method=self.method.currentData(),
             category=self.kind.currentData(),
+            **changed,
         )
 
     def accept(self) -> None:

@@ -519,3 +519,22 @@ def test_a_remote_ollama_from_the_environment_is_not_local(monkeypatch):
     monkeypatch.setenv("OLLAMA_HOST", "gpu-box:11434")
     p = fresh(server(models=[("gemma4:26b", 18e9)], shows={"gemma4:26b": TEXT}))
     assert p.local is False
+
+
+@pytest.mark.parametrize(
+    ("typed", "host"),
+    [("192.168.1.5:11434", "http://192.168.1.5:11434"), (" gpu-box ", "http://gpu-box:11434"),
+     ("http://gpu-box:8080/", "http://gpu-box:8080"),
+     ("https://me:pw@ollama.example", "https://me:pw@ollama.example")],  # full: as given
+)  # fmt: skip
+def test_a_server_address_works_without_http(typed, host):
+    asked = []
+    p = ol.OllamaProvider(host=typed)
+    assert p.host == host
+
+    def answer(request):
+        asked.append(str(request.url))
+        return httpx.Response(200, json={"version": "1"})
+
+    p._client = httpx.Client(base_url=p.host, transport=httpx.MockTransport(answer))
+    assert p.version() == "1" and asked == [f"{host}/api/version"]

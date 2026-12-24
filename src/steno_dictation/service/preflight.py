@@ -14,6 +14,7 @@ import socket
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from steno_dictation import layout
 from steno_dictation._paths import CACHE_DIR
 
 MB_PER_MINUTE = 40  # a recording's files per minute of audio: WAV, MP3, video, pictures
@@ -74,7 +75,7 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
     (``recommend.OllamaStatus``) can be passed in when the caller has them already.
     ``will_write``: scripts get written even if they're there now (Rewrite, or earlier
     scripts moved away first), so the writer must be ready."""
-    from steno_dictation.jobs import script_source, speed_mismatch, word_conflicts
+    from steno_dictation.jobs import is_copy, script_source, speed_mismatch, word_conflicts
     from steno_dictation.service import runpod
     from steno_dictation.service.recommend import ENGINE_SPECS, SETUP_ENGINES, engine_installed
 
@@ -90,7 +91,8 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
     ))  # fmt: skip
     # recordings that write their own script (a run that only writes scripts writes these too)
     needs_writing = needs_writing or any(
-        not v.script and not v.draft and (will_write or not script_source(job, v, out_dir).exists())
+        not v.script and not v.draft and (will_write or not (
+            own := script_source(job, v, out_dir)).exists() or is_copy(layout.Take(own.parent)))
         for v in job.variants
     )
     if needs_writing and job.llm.provider == "ollama":

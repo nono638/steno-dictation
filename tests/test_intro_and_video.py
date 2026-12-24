@@ -236,3 +236,21 @@ def test_a_failed_ffmpeg_run_leaves_no_video(tmp_path, monkeypatch):
         video.make_video(take, log=lambda s: 0)
     assert not Take(take).video.exists()
     assert not [p for p in Take(take).video.parent.iterdir() if p.suffix == ".mp4"]
+
+
+def test_the_narrator_is_introduced_as_the_narrator():
+    lines = intro_lines(parse_script("The hearing opened.\nBY MS. REED:\nQ. Ready?\nA. Yes.\n"))
+    assert ("NARRATOR", "I'm the narrator.") in lines
+
+
+@pytest.mark.parametrize("with_voices", [True, False])  # False: a timeline that names none
+def test_the_video_counts_the_witness_once_under_both_labels(tmp_path, with_voices):
+    from steno_dictation.video import take_info
+
+    files = Take(_fake_take(tmp_path / "t", seconds=30))
+    tl = json.loads(files.timeline.read_text())
+    who = [("MR. X", "prosecutor"), ("A", "witness"), ("THE WITNESS", "witness")]
+    for u, (speaker, voice) in zip(tl["utterances"], who, strict=True):
+        u.update(speaker=speaker, **({"voice": voice} if with_voices else {}))
+    files.timeline.write_text(json.dumps(tl))
+    assert take_info(files.folder).speakers == 2

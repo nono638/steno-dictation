@@ -121,23 +121,29 @@ def read_file(path: Path) -> SourceDoc:
             f"{path.name} is larger than {MAX_BYTES // 1_000_000} MB, too big for a source. Use a "
             "smaller file, or paste in the part you want."
         )
+    from steno_dictation.grading.files import _docx_text, decode_text
+
     title = path.stem.replace("_", " ")
     if suffix in (".txt", ".md"):
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        text = decode_text(path.read_bytes())  # Notepad's "Unicode" and older Windows files too
     elif suffix in (".html", ".htm"):
         t, text = _html_to_text(path.read_text(encoding="utf-8", errors="replace"), "")
         title = t or title
     elif suffix == ".pdf":
         text = _pdf_to_text(path)
     elif suffix == ".docx":
-        import docx
-
-        text = "\n\n".join(p.text for p in docx.Document(str(path)).paragraphs)
+        text = _docx_text(path).replace("\n", "\n\n")  # tables too; paragraphs stay apart
     else:  # .rtf
         from striprtf.striprtf import rtf_to_text
 
         text = rtf_to_text(path.read_text(encoding="utf-8", errors="replace"))
-    return SourceDoc(title, normalize_text(text), str(path))
+    text = normalize_text(text)
+    if not text:
+        raise SourceError(
+            f"{path.name} has no text in it. Check that it's the right file (if its pages are "
+            "pictures, the app can't read them), or paste the text in as the source."
+        )
+    return SourceDoc(title, text, str(path))
 
 
 def _public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -356,6 +362,12 @@ def _fetch_once(url: str, allow_private: bool, timeout_s: float, limit: float):
     return body, ctype, encoding, final
 
 
+def pasted_text(text: str) -> SourceDoc:
+    if not text.strip():
+        raise SourceError("A source is empty. Add its text, file, or web address, or remove it.")
+    return SourceDoc("pasted text", normalize_text(text), "pasted text")
+
+
 def load_source(item: str, allow_private: bool = False) -> SourceDoc:
     """A URL, an existing file path, or (otherwise) pasted text."""
     item = item.strip()
@@ -365,9 +377,7 @@ def load_source(item: str, allow_private: bool = False) -> SourceDoc:
         p = Path(item).expanduser()
         if p.suffix.lower() in FILE_TYPES and p.exists():
             return read_file(p)
-    if not item:
-        raise SourceError("A source is empty. Add its text, file, or web address, or remove it.")
-    return SourceDoc("pasted text", normalize_text(item), "pasted text")
+    return pasted_text(item)
 
 
 # --- originality ---------------------------------------------------------------------------
@@ -375,7 +385,8 @@ _TOKEN = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 
 
 def _tokens(text: str) -> list[str]:
-    return _TOKEN.findall(text.lower())
+    # curly and straight apostrophes are the same word: "didn’t" is "didn't"
+    return _TOKEN.findall(re.sub("[‘’ʼ]", "'", text.lower()))
 
 
 def verbatim_runs(text: str, sources: list[SourceDoc], n: int = 12) -> list[str]:

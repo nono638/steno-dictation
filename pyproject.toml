@@ -1,6 +1,6 @@
 [project]
 name = "steno-dictation"
-version = "0.15.0"
+version = "0.16.0"
 description = "Court-reporting dictation practice recordings at an exact speed, with AI-written scripts."
 readme = "README.md"
 license = "Apache-2.0"

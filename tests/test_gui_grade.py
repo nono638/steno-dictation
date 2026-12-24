@@ -242,6 +242,33 @@ def test_three_grades_and_my_rules_update_the_score_and_the_marks(two):
     assert p.tiles["exam"].isChecked()
 
 
+def test_bylines_and_attorney_names_have_a_box_that_follows_the_speakers_box(two):
+    p = two.page
+    p.select_tile("exam")
+    assert p.names.isChecked() and p.names.isEnabled() and p.rules().names
+    p.names.setChecked(False)
+    assert p._tile == "custom" and p.rules().speakers and not p.rules().names
+    p.speakers.setChecked(False)  # nothing about speakers is graded: no names either
+    assert not p.names.isEnabled()
+    p.speakers.setChecked(True)
+    assert p.names.isEnabled() and not p.rules().names  # as it was
+
+
+def test_ticking_speakers_again_brings_the_names_back(two):
+    p = two.page
+    p.select_tile("exam")
+    p.speakers.setChecked(False)
+    p.select_tile("balanced")
+    p.select_tile("custom")  # rules without speakers never have names
+    assert not p.speakers.isChecked() and not p.names.isChecked()
+    p.speakers.setChecked(True)
+    assert p.rules().names and p._tile == "exam"  # what unticking took away
+    p.select_tile("words")
+    assert not p.names.isChecked()  # picking a grade ticks nothing by itself
+    p._apply_rules(history.Rules(names=False))
+    assert p.speakers.isChecked() and not p.names.isChecked()
+
+
 def test_the_pass_mark_is_for_every_grade_and_the_last_grade_is_remembered(two, qtbot):
     p = two.page
     assert p._tile == "exam"  # the first time

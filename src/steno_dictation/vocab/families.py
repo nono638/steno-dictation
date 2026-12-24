@@ -71,9 +71,17 @@ class WordFamily:
         if not self.forms:
             return []
         heads = "|".join(sorted(map(re.escape, self.forms), key=len, reverse=True))
-        lead = "".join(rf"{re.escape(w)}[\s-]+" for w in self.prefix)
+        lead = "".join(rf"{re.escape(w)}{_DOT if _short(w) else ''}[\s-]+" for w in self.prefix)
         pattern = re.compile(rf"(?<![\w'’-]){lead}(?:{heads})(?:['’]s)?(?![\w'’-])", re.I)
         return [m.span() for m in pattern.finditer(text)]
+
+
+_DOT = r"\.?"
+
+
+def _short(word: str) -> bool:
+    """An initial or a title, often written with a period: "Ulysses S. Grant", "Dr. Bell"."""
+    return len(word) == 1 or word in ("dr", "jr", "mr", "mrs", "ms", "sr", "st")
 
 
 def _wordnet():

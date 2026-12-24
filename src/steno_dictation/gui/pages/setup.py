@@ -28,6 +28,8 @@ from steno_dictation.service import installer
 from steno_dictation.service.recommend import DRIVER_URL
 
 OLLAMA_URL = "https://ollama.com/download"
+CANCELLED = ("Cancelled before it finished. Press the button again: it continues where it "
+             "left off.")  # fmt: skip
 SETUP_LOG_MAX = 2_000_000  # bytes; then the old one becomes setup.log.1
 
 log = logging.getLogger("steno.setup")
@@ -85,11 +87,17 @@ class SetupRow(QFrame):
         grid.setColumnStretch(1, 1)
         self.ok = False
         self.busy = False  # installing or downloading: checks leave the row alone
+        self.problem = ""  # why the last try stopped: shown until the next one, or it's there
 
     def set(self, ok: bool | None, status: str, action: str = "", extra: str = "") -> None:
         """``ok``: True (ready), False (needed and missing), None (optional or just info)."""
         if self.busy:
             return
+        if ok:
+            self.problem = ""
+        elif self.problem:
+            status = f"{status} {self.problem}"
+            action = action and "Try again"
         self.ok = bool(ok)
         mark = {True: "ph.check-circle-fill", False: "ph.warning-circle", None: "ph.info"}[ok]
         tone = {True: "success", False: "warn_text", None: "text2"}[ok]
@@ -297,7 +305,10 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
             )
         else:
             r["writer"].set(
-                False, "Get Ollama first. Or use a cloud writer.", "", "Use a cloud writer…"
+                False,
+                "Get Ollama first. Or use a cloud writer.",
+                "Try again" if r["writer"].problem else "",  # Ollama stopped mid-download, say
+                "Use a cloud writer…",
             )
         self._fill_writer_pick(name, show=bool(st and st.running and not gemmas))
         specs = {s.id: s for s in ENGINE_SPECS}
@@ -386,8 +397,9 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
 
     def _run_changed(self, info) -> None:
         for key, row in self.rows.items():
-            installing = self._proc is not None and key == self._busy_row  # its button is Cancel
-            row.action.setEnabled(not info.active or installing)
+            cancel = ((self._proc is not None and key == self._busy_row)
+                      or (self._pull is not None and key == "writer"))  # fmt: skip
+            row.action.setEnabled(not info.active or cancel)
 
     # --- installing ------------------------------------------------------------------------
     def _run(self, key: str, cmd: installer.Command) -> None:
@@ -411,6 +423,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         proc.finished.connect(self._finished)
         proc.errorOccurred.connect(self._process_error)
         self._proc = proc
+        row.problem = ""
         row.set(None, f"{cmd.what}… this can take a while.", "Cancel")
         row.busy = True
         row.action.clicked.disconnect()
@@ -461,15 +474,12 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         row.busy = False
         row.bar.hide()
         self._reconnect(key)
+        if self._cancelled:
+            row.problem = CANCELLED
+        elif not ok:
+            row.problem = (f"The last try stopped, code {code}. Try again: it continues "
+                           "where it left off.")  # fmt: skip
         self.refresh()
-        if not ok and not row.ok:
-            if self._cancelled:
-                note = " Cancelled before it finished. Press the button again: it "
-                note += "continues where it left off."
-            else:
-                note = (f" The last try stopped, code {code}. Try again: it continues "
-                        "where it left off.")  # fmt: skip
-            row.status.setText(row.status.text() + note)
         self.state.system.refresh()
 
     def _reconnect(self, key: str) -> None:
@@ -489,6 +499,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
             row.action.clicked.connect(self._pull_writer)
         elif key == "gpu_libs":
             row.action.clicked.connect(self._add_gpu_libs)
+        self._run_changed(self.state.run)  # no longer Cancel: off again during a run
 
     def _add_gpu_libs(self) -> None:
         from steno_dictation.service.compute import save_compute
@@ -517,6 +528,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         pull.progress.connect(self._pull_progress)
         pull.finished.connect(self._pull_done)
         self._pull = pull
+        row.problem = ""
         row.set(None, f"Downloading {name}…", "Cancel")
         log.info("downloading the script writer %s: started", name)
         row.busy = True
@@ -552,15 +564,20 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         row.busy = False
         row.bar.hide()
         self._reconnect("writer")
-        self.state.system.refresh()
         if error is not None:
             from steno_dictation.applog import log_problem
             from steno_dictation.errors import explain
 
             why = explain(error)
             log_problem("Downloading the script writer", why.message, why.details)
-            row.set(False, why.message, "Try again", "Use a cloud writer…")
+            row.problem = f"The last try didn't finish. {why.message}"
         else:
             log.info("downloading the script writer: %s",
                      "cancelled" if self._cancel_pull else "finished")  # fmt: skip
+            if self._cancel_pull:
+                row.problem = CANCELLED
+        if row.problem:
+            self.refresh()
+        else:
             row.status.setText("Checking…")
+        self.state.system.refresh()

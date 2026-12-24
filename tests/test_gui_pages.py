@@ -478,12 +478,12 @@ def test_the_write_plan_warns_before_replacing_and_mentions_required_words(qtbot
     _draft(win, "qa-1")
     page = win.pages["scripts"]
     tip = page.write_btn.toolTip()
-    assert "be recovered" not in tip and "required words" not in tip
+    assert "Replace the existing" not in tip and "required words" not in tip
     win.state.set(("include",), [{"term": "cranium"}])
     page._update_action()
     assert "revised until it uses your words" in page.write_btn.toolTip()
     page.rewrite.setChecked(True)
-    assert "be recovered" in page.write_btn.toolTip()
+    assert "kept under Earlier scripts" in page.write_btn.toolTip()
 
     scripts = [(f"s{i}", tmp_path / f"s{i}") for i in range(9)]
     assert "s7 …" not in page._plan_text(scripts[:8], "x", False) and "s7" in page._plan_text(

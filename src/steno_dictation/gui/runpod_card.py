@@ -74,6 +74,7 @@ class ConnectDialog(QDialog):
         self.setWindowTitle("Connect your RunPod account")
         self.setMinimumWidth(560)
         self.saved = False
+        self._checking = None  # the key RunPod is being asked about; None once closed
         lay = QVBoxLayout(self)
         lay.setSpacing(12)
         lay.addWidget(label(
@@ -134,10 +135,18 @@ class ConnectDialog(QDialog):
                       "again, whole.", "danger")  # fmt: skip
             return
         self.check.setEnabled(False)
+        self._checking = value
         self._say("Checking the key with RunPod…", None)
         run_in_background(lambda: runpod.check_account(value), self._checked)
 
+    def done(self, result: int) -> None:
+        self._checking = None  # Cancel, Esc, or the X: an answer still to come saves nothing
+        super().done(result)
+
     def _checked(self, account, error) -> None:
+        value = self._checking
+        if value is None:
+            return
         self.check.setEnabled(True)
         if error is not None:
             self._say(str(error) if isinstance(error, runpod.RunPodError) else
@@ -146,7 +155,7 @@ class ConnectDialog(QDialog):
         try:
             from steno_dictation.credentials import store_key
 
-            store_key("runpod", self.entry.text().strip())
+            store_key("runpod", value)
         except (OSError, ValueError):
             self._say("The key works, but it couldn't be saved on this computer.", "danger")
             return

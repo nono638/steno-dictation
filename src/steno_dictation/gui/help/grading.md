@@ -44,7 +44,8 @@ choose **Another answer key file…** at the bottom of the list.
 |---|---|---|---|
 | Wrong, dropped, added, and misplaced words | counts | counts | counts |
 | Periods and question marks | counts | counts | |
-| Q, A, and speaker names | counts | counts | |
+| Q, A, and speakers | counts | counts | |
+| Bylines and attorney names (*BY MR. JONES:*) | counts | counts | |
 | Capital letters | counts | | |
 | Contractions (*do not* for *don't*) | counts | | |
 | Words joined or split (*everyday* for *every day*) | counts | | |
@@ -68,7 +69,8 @@ NVRA's:
 | A contraction written as two words, or the reverse | Numbers as digits or words (*25* or *twenty-five*) |
 | A missing period, or a missing or added question mark | |
 | A missing capital letter | |
-| A missing Q, A, or speaker name (THE COURT:) | |
+| A missing Q, A, or speaker (THE COURT:) | |
+| A missing byline (BY MR. JONES:), or another attorney's name on a line | |
 | A word joined or split (*everyday* for *every day*) | |
 
 Under **What counts as an error**, in the result, there's a box for each rule. Tick one and it
@@ -78,7 +80,11 @@ rules**, next to the other three.
 - **Contractions.** Not ticked, *can't*, *cannot*, and *can not* (or *don't* and *do not*) are
   all right.
 - **Numbers.** Ticked, *5* for *five* is an error.
-- **Q, A, and speaker names.**
+- **Q, A, and speakers.** Who is speaking on each line.
+- **Bylines and attorney names.** Not ticked, *BY PLAINTIFF'S COUNSEL:* is as good as *BY MR.
+  JONES:*, a byline can be left out, and it doesn't matter which attorney a line names. A line
+  that leaves out that an attorney is speaking is still an error, and so is a wrong name said
+  out loud in a question or an answer.
 - **Joined or split words.** Ticked, *everyday* for *every day* is an error.
 - **Miss for Ms. or Mrs., OK for okay.** Exams accept these for each other.
 - **Punctuation**: ignore it, grade periods and question marks, or also grade missing commas.
@@ -185,6 +191,6 @@ folder per result with your transcript, the score and your tags
   added, and moved words that explains the difference. A human grader does the same by eye.
 - **What is read.** Line numbers from your CAT software are ignored. Speaker labels (Q, A,
   THE COURT:) are recognized. Numbers are understood as numbers, so *25* and *twenty-five*
-  match unless you turn on **Numbers must match**.
+  match unless you tick **Numbers (5 for five)**.
 - **Nothing is corrected.** Your transcript is graded exactly as written, and it stays on
   this computer.

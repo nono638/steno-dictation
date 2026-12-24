@@ -41,7 +41,7 @@ def _looser(a: Rules, b: Rules) -> bool:
     return (
         all(
             getattr(b, f) <= getattr(a, f)
-            for f in ("capitals", "contractions", "numbers", "speakers", "splits")
+            for f in ("capitals", "contractions", "numbers", "speakers", "names", "splits")
         )
         and _LEVEL[b.punctuation] <= _LEVEL[a.punctuation]
         and b.variants >= a.variants
@@ -50,7 +50,7 @@ def _looser(a: Rules, b: Rules) -> bool:
 
 # --- the rules -------------------------------------------------------------------------------
 def test_every_combination_of_rules_once_strictest_first():
-    assert len(ALL) == len(set(ALL)) == len({r.id for r in ALL}) == 192
+    assert len(ALL) == len(set(ALL)) == len({r.id for r in ALL}) == 288
     assert ALL == all_rules()
     assert ALL[0] == Rules(punctuation="all", numbers=True, variants=False)
     assert ALL[-1] == WORDS
@@ -62,14 +62,15 @@ def test_every_combination_of_rules_once_strictest_first():
 
 def test_column_names_are_unique_and_say_what_counts():
     names = [column_name(r) for r in ALL]
-    assert len(set(names)) == 192
+    assert len(set(names)) == 288
     assert [n.split(" rules: ")[0] for n in names if " rules: " in n] == [
         "Certification exam", "Balanced", "Most lenient"]  # fmt: skip
     counts, ignored = column_name(BALANCED).split(" -- ")
     assert counts == (
         "Balanced rules: accuracy % when these count as errors: wrong, missing, added, "
         "misspelled, or out-of-order words; missing or wrong periods and question marks; "
-        "missing or wrong Q, A, and speaker names"
+        "missing or wrong Q, A, and speakers; "
+        "missing or wrong bylines and attorney names (BY MR. JONES:)"
     )
     assert ignored.startswith("and these don't: wrong capital letters; missing commas; ")
     assert names[0].endswith("nothing on this list is excused")
@@ -88,6 +89,15 @@ def test_rules_saved_before_splits_was_a_rule():
     assert Rules.from_dict({**old, "numbers": True}).splits  # a custom set: as it was graded
     assert Rules.from_dict({**old, "splits": True}).preset == "custom"
     assert Rules.from_dict({"capitals": True}) == EXAM
+
+
+def test_names_are_graded_only_when_speakers_are():
+    assert Rules().names and not Rules(speakers=False).names and not WORDS.names
+    assert Rules(speakers=False, names=True) == Rules(speakers=False, names=False)
+    old = Rules().to_dict()
+    del old["names"]  # saved before it was a rule: speakers' names were graded with the rest
+    assert Rules.from_dict(old) == EXAM
+    assert Rules.from_dict({**old, "speakers": False}).names is False
 
 
 # --- one comparison, every grade -------------------------------------------------------------
@@ -121,7 +131,7 @@ def _random_pair(rnd):
 
 def test_relaxing_a_rule_never_adds_an_error():
     rnd = random.Random(24)
-    looser = [(x, y) for x, y in itertools.product(range(192), repeat=2) if _looser(ALL[x], ALL[y])]
+    looser = [(x, y) for x, y in itertools.product(range(288), repeat=2) if _looser(ALL[x], ALL[y])]
     for n in range(400):
         key, attempt = _random_pair(rnd)
         a = analyze(key, attempt)
@@ -168,6 +178,47 @@ def test_a_designation_written_as_a_word_with_speakers_off_is_an_added_word():
     assert (m.kind, m.expected, m.written) == ("added", "", "So")
     (m,) = grade(attempt, key, WORDS).marks
     assert (m.kind, m.expected, m.written) == ("dropped", "So", "")
+
+
+ANY_NAME = replace(EXAM, names=False)
+BY_KEY = ("BY MR. JONES:\nQ. Where were you?\nA. Home.\nMS. OKAFOR: Objection.\n"
+          "THE COURT: Overruled.\nBY MS. OKAFOR:\nQ. Mr. Jones asked you?\nA. Yes.\n")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "byline",
+    ["BY PLAINTIFF'S COUNSEL:", "BY PLAINTIFF’S COUNSEL", "By plaintiff's counsel:",
+     "BY THE PROSECUTOR:", "BY COUNSEL FOR THE PLAINTIFF:", "BY MR. SMITH", "BY SMITH:",
+     "BY PLAINTIFFS COUNSEL:", "PLAINTIFF'S COUNSEL:", "BY ATTORNEY FOR THE STATE:", ""],
+)  # fmt: skip
+def test_another_byline_is_one_error_or_none(byline):
+    """2026-12-24: "BY PLAINTIFF'S COUNSEL" for "BY MR. JONES", as one of the choices."""
+    attempt = BY_KEY.replace("BY MR. JONES:", byline)
+    assert kinds(BY_KEY, attempt) == ["speaker"]
+    assert kinds(BY_KEY, attempt, ANY_NAME) == kinds(BY_KEY, attempt, WORDS) == []
+
+
+def test_any_attorney_name_will_do_but_who_speaks_still_counts():
+    def loose(old, new):
+        return kinds(BY_KEY, BY_KEY.replace(old, new, 1), ANY_NAME)
+
+    assert loose("MS. OKAFOR: Obj", "DEFENSE COUNSEL: Obj") == []
+    assert loose("MS. OKAFOR: Obj", "MS. OKAFER: Obj") == []
+    assert loose("A. Home", "BY MR. JONES:\nA. Home") == []  # one too many
+    assert loose("MS. OKAFOR: Obj", "Obj") == ["speaker"]
+    assert loose("MS. OKAFOR: Obj", "THE COURT: Obj") == ["speaker"]
+    assert loose("MS. OKAFOR: Obj", "Q. Obj") == ["speaker"]
+    assert loose("THE COURT:", "MS. OKAFOR:") == ["speaker"]
+    assert loose("Q. Where", "Where") == ["speaker"]
+    assert loose("Q. Mr. Jones asked", "Q. Mr. Smith asked") == ["wrong"]  # said out loud
+
+
+def test_words_that_only_look_like_a_byline_stay_words():
+    key = "THE COURT: The fire was seen\nby Mr. Lee and by counsel for the state. It burned.\n"
+    for attempt in (key, key.replace("\n", " "), key.replace("Lee and", "Lee\nand"),
+                    key.replace("by counsel", "\nby counsel").replace("state.", "state.\n"),
+                    key.upper()):  # fmt: skip
+        assert kinds(key, attempt, replace(EXAM, capitals=False)) == [], attempt
 
 
 def test_miss_ms_and_mrs_only_when_they_must_match():
@@ -347,7 +398,7 @@ def test_saved_grades_are_read_not_worked_out_again(tmp_path, monkeypatch):
     a = _save(tmp_path)
     monkeypatch.setattr(history, "analyze", lambda *a, **k: pytest.fail("graded again"))
     history.scores_of(a)
-    assert len(history.all_grades_of(a)) == 192
+    assert len(history.all_grades_of(a)) == 288
 
 
 def test_an_older_attempt_is_graded_again_without_changing_its_files(tmp_path):
@@ -358,6 +409,19 @@ def test_an_older_attempt_is_graded_again_without_changing_its_files(tmp_path):
     assert history.scores_of(old) == new.scores
     assert history.all_grades_of(old) == history.all_grades_of(new)
     assert (old.folder / history.GRADE_FILE).read_bytes() == before
+
+
+def test_an_attempt_saved_with_fewer_rules_gets_the_same_grade_everywhere(tmp_path):
+    """0.15.0 had 192 combinations: its grades aren't mixed with this version's."""
+    new = _save(tmp_path, words=20)
+    path = new.folder / history.GRADE_FILE
+    d = json.loads(path.read_text(encoding="utf-8"))
+    d["all_grades"].popitem()
+    d["scores"]["exam"]["errors"] = 99
+    path.write_text(json.dumps(d), encoding="utf-8")
+    old = history.attempts(tmp_path)[0]
+    assert old.scores == {}  # Track progress works them out, as the export does
+    assert history.scores_of(old) == new.scores
 
 
 def test_an_older_attempts_text_is_not_cleaned_twice(tmp_path):
@@ -464,3 +528,21 @@ def test_the_spreadsheet_flags_a_wrong_recording_and_missing_files(tmp_path):
     assert rows[2]["Errors with the rules the student chose"] == str(gone.errors)
     assert history.scores_of(replace(gone, scores={})) == {}
     assert history.all_grades_of(gone) == []
+
+
+def test_the_spreadsheet_says_when_an_older_grade_no_longer_adds_up(tmp_path):
+    """The student's own columns show the grade as saved; the others are graded today."""
+    same = _strip_to_old_format(_save(tmp_path / "same", words=20, rules=EXAM))
+    old = _strip_to_old_format(_save(tmp_path / "old", words=20, rules=EXAM))
+    path = old.folder / history.GRADE_FILE
+    d = json.loads(path.read_text(encoding="utf-8"))
+    d["errors"] += 3  # that version counted three more
+    path.write_text(json.dumps(d), encoding="utf-8")
+    (old,) = history.attempts(tmp_path / "old")
+    row, unchanged = _export(tmp_path, [old, same])
+    assert row["Errors with the rules the student chose"] == str(same.errors + 3)
+    assert row["Certification exam grade: errors"] == str(same.errors)
+    assert "earlier version" in row["Warning"]
+    assert f"saved (errors: {same.errors + 3})" in row["Warning"]
+    assert f"same rules: {same.errors})" in row["Warning"]
+    assert unchanged["Warning"] == ""

@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import sys
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -516,6 +517,21 @@ def test_last_months_spending_doesnt_count(fake):
     spend.ledger_path().write_text(json.dumps(data))
     spend.add("b", "x", 60, 1.0)
     assert spend.month_spent() == 1.0 and spend.last_run()["run"] == "b"
+
+
+def test_a_run_over_the_end_of_a_month_counts_in_both_months(fake, monkeypatch):
+    clock = [time.mktime((2026, 11, 30, 23, 50, 0, 0, 0, -1))]
+    monkeypatch.setattr(spend.time, "time", lambda: clock[0])
+    spend.add("night", "x", 60, 3.0)
+    spend.add("night", "x", 60, 1.0)
+    november = clock[0]
+    clock[0] += 1200  # 00:10 on December 1
+    spend.add("night", "x", 30, 0.5)
+    spend.add("night", "x", 30, 0.25)
+    assert spend.month_spent(november) == 4.0 and spend.month_spent(clock[0]) == 0.75
+    assert len(json.loads(spend.ledger_path().read_text())["runs"]) == 2  # one a month
+    last = spend.last_run()  # still the whole run
+    assert (last["run"], last["dollars"], last["seconds"]) == ("night", 4.75, 180.0)
 
 
 def test_a_damaged_record_of_spending_stops_renting_and_says_which_file(fake, tmp_path):

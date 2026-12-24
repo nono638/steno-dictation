@@ -115,7 +115,8 @@ class ScriptViewer(QWidget):
         super().__init__(parent)
         self.state = state
         self.path: Path | None = None
-        self._disk = ""
+        self._disk = ""  # the script as its file has it
+        self._shown = ""  # the same as the editor gives it back (no-break spaces become spaces)
         self._locked = state.locked
         self.title = label("", "h2")
         self.meta = label("", "caption", selectable=True)
@@ -160,7 +161,7 @@ class ScriptViewer(QWidget):
 
     @property
     def modified(self) -> bool:
-        return self.path is not None and self.text.toPlainText() != self._disk
+        return self.path is not None and self.text.toPlainText() != self._shown
 
     def set_path(self, path: Path | None) -> bool:
         """Show another script. Returns False if the user kept unsaved edits instead."""
@@ -196,6 +197,7 @@ class ScriptViewer(QWidget):
                                 + ".")  # fmt: skip
         self.text.blockSignals(True)
         self.text.setPlainText(self._disk)
+        self._shown = self.text.toPlainText()
         self.text.blockSignals(False)
         # an empty script file shows as empty, not as "pick one"
         self.text.setPlaceholderText("Pick a script on the left." if self.path is None else "")
@@ -232,7 +234,7 @@ class ScriptViewer(QWidget):
         except OSError as e:
             show_problem(self, "Can't save the script", e)
             return False
-        self._disk = self.text.toPlainText()
+        self._disk = self._shown = self.text.toPlainText()
         self._update()
         self.saved.emit()
         self.state.scripts_changed.emit()  # other viewers showing it reload

@@ -2,7 +2,7 @@
 
 ``analyze`` compares the two once and keeps every ``Difference`` with the rule that makes it an
 error; ``Analysis.grade(rules)`` counts the ones those rules count. The alignment never depends
-on the rules, so all 192 combinations cost no more than one, and turning a rule off can't lower
+on the rules, so all 288 combinations cost no more than one, and turning a rule off can't lower
 a score.
 
 Alignment: the longest common word sequence of the whole texts (``_matches``), then a small
@@ -32,6 +32,7 @@ from steno_dictation.grading.tokens import (
     is_numeric,
     maybe_contraction,
     mostly_capitals,
+    names_an_attorney,
     number_values,
     reconcile,
     same_whole_hour,
@@ -206,6 +207,7 @@ def _gates(rules: Rules, all_capitals: bool) -> dict[str, bool]:
         "contractions": rules.contractions,
         "numbers": rules.numbers,
         "speakers": rules.speakers,
+        "names": rules.names,
         "variants": not rules.variants,
         "splits": rules.splits,
     }
@@ -743,6 +745,17 @@ def _classify(ops: list[_Op], kt: list[Token], at: list[Token]) -> list[Differen
         if found := _punctuation(kt, at, i, j, k_next, a_next):
             add(found)
 
+    def label_gate(i=None, j=None):
+        """The rule that counts a label that's wrong (key token i, transcript token j), missing
+        (only i), or extra (only j). Who is named is a rule of its own: another attorney's name,
+        or a byline missing or extra. An attorney's label left out altogether isn't: nothing
+        then says that someone else is speaking."""
+        labels = [t.key[1:] for t in ([kt[i]] if i is not None else [])
+                  + ([at[j]] if j is not None else [])]  # fmt: skip
+        if len(labels) == 2:
+            return "names" if all(map(names_an_attorney, labels)) else "speakers"
+        return "names" if labels[0].startswith("BY ") else "speakers"
+
     for op in ops:
         if op.tag == "equal":
             k, a = kt[op.i[0]], at[op.j[0]]
@@ -773,12 +786,12 @@ def _classify(ops: list[_Op], kt: list[Token], at: list[Token]) -> list[Differen
         elif op.tag == "sub":
             k, a = kt[op.i[0]], at[op.j[0]]
             if k.designation and a.designation:
-                add(("speakers", mark("speaker", op.i, op.j)))
+                add((label_gate(op.i[0], op.j[0]), mark("speaker", op.i, op.j)))
             elif k.designation:  # "So" for "Q.": one error; with speakers not graded, a word added
-                add(("speakers", mark("speaker", op.i, op.j)),
+                add((label_gate(i=op.i[0]), mark("speaker", op.i, op.j)),
                     ("", mark("added", op.i, op.j, key=False)))  # fmt: skip
             elif a.designation:
-                add(("speakers", mark("speaker", op.i, op.j)),
+                add((label_gate(j=op.j[0]), mark("speaker", op.i, op.j)),
                     ("", mark("dropped", op.i, op.j, written=False)))  # fmt: skip
             else:
                 add(("", mark(_word_kind(k.text, a.text), op.i, op.j)))
@@ -790,13 +803,13 @@ def _classify(ops: list[_Op], kt: list[Token], at: list[Token]) -> list[Differen
                 m.attempt_span = (at[op.j[0]].start, at[op.j[0]].start)
             if not k.designation:
                 dropped.append((len(out), op.i[0], m))
-            add(("speakers" if k.designation else "", m))
+            add((label_gate(i=op.i[0]) if k.designation else "", m))
         else:
             a = at[op.j[0]]
             m = mark("speaker" if a.designation else "added", op.i, op.j)
             if not a.designation:
                 added.append((len(out), op.i[0], m))
-            add(("speakers" if a.designation else "", m))
+            add((label_gate(j=op.j[0]) if a.designation else "", m))
     # a word dropped here and added a few words away is one word out of order, not two errors:
     # the same word first, then Miss / Ms. / Mrs. for each other (where they're accepted)
     for canon in (_plain, _canon_text):

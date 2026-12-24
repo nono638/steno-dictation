@@ -238,11 +238,12 @@ Then read them in **Review script**: they're AI-written and not fact-checked."""
         name = old if field == "name" else (sets[row].get("name") if row < len(sets) else None)
         if not isinstance(name, str) or not name:
             return
+        others = {s.get("name") for i, s in enumerate(sets) if i != row}
         takes = [dict(v) for v in self.state.get("variants") or []]
         changed = False
         for v in takes:
             ref = v.get("draft")
-            if not isinstance(ref, str):
+            if not isinstance(ref, str) or ref in others:  # a set called "qa-2" isn't qa's 2nd
                 continue
             m = re.fullmatch(rf"{re.escape(name)}(-\d+)?", ref)
             if not m:
@@ -325,7 +326,8 @@ Then read them in **Review script**: they're AI-written and not fact-checked."""
             "Save each script, then close the writer so the voices can use the graphics card.",
         ]
         if rewrite:
-            steps.insert(1, "Replace the existing scripts (they can't be recovered).")
+            steps.insert(1, "Replace the existing scripts (the old ones are kept under "
+                            "Earlier scripts).")  # fmt: skip
         items = "".join(f"<li>{html.escape(x)}</li>" for x in steps)
         return (
             f"<qt><b>What happens:</b><ol>{items}</ol>Then read them in step 3, Review script, "

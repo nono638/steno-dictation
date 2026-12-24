@@ -178,9 +178,40 @@ def test_a_key_that_fails_its_check_says_why_and_can_be_tried_again(qtbot, error
     dlg = _dialog(qtbot)
     dlg.entry.setText(KEY)
     dlg.check.setEnabled(False)  # (while it was being checked)
+    dlg._checking = KEY
     dlg._checked(None, error)
     assert dlg.note.text() == says and dlg.check.isEnabled() and not dlg.saved
     assert "timed out" not in dlg.note.text()  # no raw error text
+
+
+def _checking(qtbot, monkeypatch):
+    """The dialog while RunPod checks KEY: (dialog, what to call with the answer, saved keys)."""
+    import steno_dictation.credentials as credentials
+    from steno_dictation.gui import runpod_card
+
+    answers, saved = [], []
+    monkeypatch.setattr(runpod_card, "run_in_background", lambda fn, done: answers.append(done))
+    monkeypatch.setattr(credentials, "store_key", lambda *a: saved.append(a))
+    dlg = _dialog(qtbot)
+    dlg.entry.setText(f" {KEY} ")
+    dlg._check()
+    return dlg, answers[0], saved
+
+
+@pytest.mark.parametrize("leave", ["reject", "close"])
+def test_closing_while_the_key_is_checked_saves_nothing(qtbot, monkeypatch, leave):
+    dlg, answer, saved = _checking(qtbot, monkeypatch)
+    dlg.show()
+    getattr(dlg, leave)()
+    answer(runpod.Account(5.0, 0.0, 0), None)
+    assert saved == [] and not dlg.saved
+
+
+def test_the_key_saved_is_the_one_that_was_checked(qtbot, monkeypatch):
+    dlg, answer, saved = _checking(qtbot, monkeypatch)
+    dlg.entry.setText("rpa_something-else-typed-meanwhile")
+    answer(runpod.Account(5.0, 0.0, 0), None)
+    assert saved == [("runpod", KEY)] and dlg.saved
 
 
 def test_a_working_key_that_cant_be_saved_says_so(qtbot, monkeypatch):
@@ -192,6 +223,7 @@ def test_a_working_key_that_cant_be_saved_says_so(qtbot, monkeypatch):
     monkeypatch.setattr(credentials, "store_key", refuse)
     dlg = _dialog(qtbot)
     dlg.entry.setText(KEY)
+    dlg._checking = KEY
     dlg._checked(runpod.Account(5.0, 0.0, 0), None)
     assert dlg.note.text() == "The key works, but it couldn't be saved on this computer."
     assert not dlg.saved and dlg.entry.text() == KEY  # kept, to try again

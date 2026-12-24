@@ -490,6 +490,45 @@ def test_a_key_moved_to_the_store_but_not_out_of_the_file_says_the_file(
     assert vault.store[(cr.VAULT_SERVICE, "OPENAI_API_KEY")] == FAKE_OAI
 
 
+@pytest.mark.parametrize("provider", list(cr.KEY_SPECS))
+def test_a_new_key_put_in_the_file_replaces_the_stored_one(vault, tmp_path, provider):
+    spec = cr.KEY_SPECS[provider]
+    old, new = spec.prefix + "A" * 40, spec.prefix + "B" * 40
+    cr.store_key(provider, old)
+    (tmp_path / "keys.env").write_text(f"# mine\n{new}\n", encoding="utf-8")
+    st = cr.key_status(provider)
+    assert st.secret == cr.Secret(new) and st.source == cr.VAULT_NAME and st.warnings == []
+    assert vault.store[(cr.VAULT_SERVICE, spec.env_var)] == new
+    assert (tmp_path / "keys.env").read_text(encoding="utf-8") == "# mine\n"
+    assert cr.get_key(provider) == cr.Secret(new)  # from the store now
+
+
+def test_a_file_that_cant_be_changed_never_quietly_undoes_a_key_saved_in_the_app(
+    vault, monkeypatch, tmp_path
+):
+    """The line can't be taken out of the file: `steno keys` warns, and saving a newer key in
+    the app fails out loud (the file's key stays in use) until the file can be changed."""
+    keys = tmp_path / "keys.env"
+    keys.write_text(f"OPENAI_API_KEY={FAKE_OAI}\n", encoding="utf-8")
+    newer = "sk-proj-" + "n" * 40
+    with monkeypatch.context() as m:
+
+        def locked(*args):
+            raise PermissionError("keys.env is open in another program")
+
+        m.setattr(cr, "_write_line", locked)
+        (warning,) = cr.key_status("openai").warnings
+        assert "couldn't be removed from" in warning and str(keys) in warning
+        assert FAKE_OAI not in warning
+        with pytest.raises(PermissionError):
+            cr.store_key("openai", newer)
+        assert cr.get_key("openai") == cr.Secret(FAKE_OAI)
+    cr.store_key("openai", newer)
+    st = cr.key_status("openai")
+    assert st.secret == cr.Secret(newer) and st.warnings == []
+    assert FAKE_OAI not in keys.read_text(encoding="utf-8")
+
+
 @pytest.fixture
 def fake_keyring(monkeypatch):
     """A stand-in ``keyring`` package (the real one is never imported), and no keys file

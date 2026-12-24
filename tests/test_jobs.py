@@ -1998,3 +1998,135 @@ def test_a_script_saved_by_an_older_windows_program_is_recorded_as_written(tmp_p
     script.write_bytes(text.replace("\n", "\r\n").encode(encoding))
     job = parse_job(f"variants: [{{script: '{script.as_posix()}'}}]")
     assert recording_text(job, job.variants[0], tmp_path) == text
+
+
+def _recorder(tmp_path, monkeypatch):
+    """Runs a one-recording job (named "r") with a fake writer, voices, and speech check."""
+    import steno_dictation.pipeline.validate as validate_mod
+    import steno_dictation.tts as tts_mod
+    from steno_dictation.jobs import run_job
+    from steno_dictation.layout import Take
+
+    pytest.importorskip("silero_vad")
+    _writer_llm(monkeypatch)
+    monkeypatch.setattr(tts_mod, "get_provider", lambda *a, **k: _tone_tts([]))
+    monkeypatch.setattr(validate_mod, "asr_validate", _fake_asr)
+    out = tmp_path / "out"
+
+    def run(variant: str, drafts: str = "", idea: str = "a fire", name: str = "r") -> Take:
+        job = parse_job(f"name: w\nidea: {idea}\nasr: false\nmp3: false\nvideo: false\n{drafts}"
+                        f"variants: [{{name: {name}, wpm: 180{variant}}}]\n")  # fmt: skip
+        run_job(job, out, log=lambda line: None)
+        return Take(out / "recordings" / job.variants[-1].label())
+
+    return out, run
+
+
+@pytest.mark.parametrize("own_meta", [True, False])
+def test_a_recording_switched_to_a_script_file_forgets_the_old_case(
+        tmp_path, monkeypatch, own_meta):  # fmt: skip
+    import json
+
+    out, run = _recorder(tmp_path, monkeypatch)
+    take = run("")
+    written = take.script.read_text(encoding="utf-8")
+    assert "Ann Lee" in take.meta.read_text(encoding="utf-8")
+    mine = tmp_path / "Harbor Theft.txt"
+    mine.write_text("Q. Who had the key?\nA. The harbor master.\n" * 3, encoding="utf-8")
+    if own_meta:
+        (tmp_path / "script.json").write_text(json.dumps({"topic": "Stolen Boat"}))
+    take = run(f", script: '{mine.as_posix()}'")
+    assert take.script.read_text(encoding="utf-8") == mine.read_text(encoding="utf-8")
+    assert ("Stolen Boat" if own_meta else "Harbor Theft") in take.media_name
+    if own_meta:
+        assert json.loads(take.meta.read_text(encoding="utf-8")) == {"topic": "Stolen Boat"}
+    else:
+        assert not take.meta.exists()
+    # the script it wrote for itself (perhaps edited by hand) is kept, not overwritten
+    (kept,) = (out / "earlier-scripts").glob("*/r/script.txt")
+    assert kept.read_text(encoding="utf-8") == written
+
+
+def test_a_script_file_in_the_recordings_own_folder_stays_as_it_is(tmp_path, monkeypatch):
+    out, run = _recorder(tmp_path, monkeypatch)
+    take = run("")
+    text, meta = take.script.read_bytes(), take.meta.read_bytes()
+    run(f", script: '{take.script.as_posix()}'")
+    assert (take.script.read_bytes(), take.meta.read_bytes()) == (text, meta)
+    assert not take.copied.exists() and not (out / "earlier-scripts").exists()
+
+
+@pytest.mark.parametrize("was", ["draft", "file"])
+def test_a_copied_script_is_not_taken_for_the_recordings_own(tmp_path, monkeypatch, was):
+    from steno_dictation.jobs import own_script_fits
+
+    out, run = _recorder(tmp_path, monkeypatch)
+    mine = tmp_path / "mine.txt"
+    mine.write_text("Q. Who had the key?\nA. I did.\n" * 3, encoding="utf-8")
+    take = (run(", draft: qa", "drafts: [{name: qa}]\n") if was == "draft"
+            else run(f", script: '{mine.as_posix()}'"))  # fmt: skip
+    copy, before = take.script.read_text(encoding="utf-8"), len(_Writer.requests)
+    job = parse_job("name: w\nidea: a fire\nvariants: [{name: r, wpm: 180}]\n")
+    assert not own_script_fits(job, job.variants[0], out)
+    run("")
+    assert len(_Writer.requests) == before + 1  # a new script is written
+    assert take.script.read_text(encoding="utf-8") != copy
+    assert own_script_fits(job, job.variants[0], out)
+    run("")
+    assert len(_Writer.requests) == before + 1  # and then kept: it's the recording's own
+
+
+def test_a_copy_edited_by_hand_is_kept_as_the_recordings_script(tmp_path, monkeypatch):
+    out, run = _recorder(tmp_path, monkeypatch)
+    take = run(", draft: qa", "drafts: [{name: qa}]\n")
+    take.script.write_text("Q. Edited by hand?\nA. Yes.\n", encoding="utf-8")
+    before = len(_Writer.requests)
+    run("")
+    assert len(_Writer.requests) == before
+    assert take.script.read_text(encoding="utf-8").startswith("Q. Edited by hand?")
+
+
+def test_half_of_a_pair_keeps_the_pairs_script_only_while_the_job_fits(tmp_path, monkeypatch):
+    from steno_dictation.jobs import own_script_fits
+
+    out, run = _recorder(tmp_path, monkeypatch)
+    take = run(", method: both")
+    assert take.name == "r-actual"
+    alone = "variants: [{name: r-actual, wpm: 180, method: actual}]\n"
+    same = parse_job(f"name: w\nidea: a fire\n{alone}")
+    other = parse_job(f"name: w\nidea: a flood\n{alone}")
+    assert own_script_fits(same, same.variants[0], out)  # its script: not recorded again
+    assert not own_script_fits(other, other.variants[0], out)
+
+
+@pytest.mark.parametrize("first", ["https://example.com/story", "notes.txt"])
+def test_pasted_source_text_is_never_opened_or_fetched(tmp_path, monkeypatch, first):
+    import steno_dictation.generate.sources as sources
+    from steno_dictation.jobs import Job, SourceSpec, load_job_sources
+
+    def no_fetch(*a, **k):
+        raise AssertionError("pasted text was fetched")
+
+    monkeypatch.setattr(sources, "fetch_url", no_fetch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "notes.txt").write_text("What the file says.", encoding="utf-8")
+    text = first if first == "notes.txt" else f"{first}\nThe harbor burned."
+    (doc,) = load_job_sources(Job(sources=[SourceSpec(text=text)]), tmp_path, lambda s: None)
+    assert doc.text == text and doc.origin == "pasted text"
+
+
+@pytest.mark.parametrize("attorney", ["MS. REED", "MR. HARRIS"])
+def test_the_narrator_has_a_voice_of_their_own(attorney):
+    script = parse_script(f"The hearing opened at nine.\nBY {attorney}:\nQ. Your name?\nA. Ann.\n"
+                          "THE COURT: Go on.\nMS. OLSEN: Objection.\n")  # fmt: skip
+    v = cast_voices(script, "qwen3tts", {})
+    assert "NARRATOR" in v and len(set(v.values())) == len(v)
+    alone = parse_script("Four score and seven years ago.\n")
+    assert cast_voices(alone, "qwen3tts", {}) == {"NARRATOR": "defense"}  # readings: as before
+
+
+def test_the_log_doesnt_name_the_people_in_a_script():
+    """A run's log goes into problem reports."""
+    from steno_dictation.jobs import _nameless
+
+    assert [_nameless(s) for s in ("MR. ROE", "Q", "THE COURT")] == ["MR.", "Q", "THE COURT"]

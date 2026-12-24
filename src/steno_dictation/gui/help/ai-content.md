@@ -10,7 +10,8 @@ or ChatGPT if you chose a cloud writer.
 
 Names, dates, numbers, places, medical or technical details, and legal procedure may be
 wrong, invented, or unrealistic. The people and cases are fictional unless you asked to keep
-names from your sources.
+names from your sources. Their names are picked at random from a list in the app, except the ones
+your topic gives. A person from history may be mentioned in passing.
 
 That's fine for what the scripts are for: material to practice writing at speed. Don't use
 them as a reference for law, procedure, or facts.

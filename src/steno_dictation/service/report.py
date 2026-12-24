@@ -53,6 +53,8 @@ def _tail(path: Path) -> str:
 
 def _hide(value, key: str = ""):
     if isinstance(value, dict):
+        if key == "voices":  # speaker -> voice: the speakers are people's names
+            return {f"speaker {n}": _hide(v) for n, v in enumerate(value.values(), 1)}
         return {k: _hide(v, str(k)) for k, v in value.items()}
     if isinstance(value, list):
         return [_hide(v, key) for v in value]
