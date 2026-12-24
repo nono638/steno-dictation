@@ -5,8 +5,8 @@
 #   .\scripts\uv.ps1 run python website/build.py --release installer\output\<the installer>.exe
 # Empty: the site says the download is coming soon.
 [release]
-version = "0.15.0"
-sha256 = "94c01d056e6025f27fd1f4addbbd77e796ed44d2b709e9cbb8635008926811f9"
+version = "0.16.0"
+sha256 = "8e321b21caf93037105138a7fc874356a5e7c24b3c2637a4888aece82fc6cb32"
 size_mb = 30
 
 # true once recordings can be made on a rented RunPod GPU: adds that Help page to the guide
