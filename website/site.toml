@@ -15,4 +15,4 @@ size_mb = 30
 # tested. Change it as soon as that changes; empty leaves it out.
 [features]
 runpod = true
-runpod_status = "This part is new. In our first real test (December 2026), a recording of a minute and a half took 7 minutes and cost about 4 cents. A longer one takes and costs more, and so far we’ve tried only that one."
+runpod_status = "This part is new. We’ve made the same short recording, a minute and a half long, on two different days in December 2026. Each time it took 7 to 8 minutes and cost about 3 cents of RunPod credit. A longer one takes and costs more, and we haven’t tried one yet."

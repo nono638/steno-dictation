@@ -4,6 +4,9 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+### Changed
+- Help → Rented GPUs: times and costs from two real recordings.
+
 ## 0.16.0 (2026-12-24)
 
 ### Added

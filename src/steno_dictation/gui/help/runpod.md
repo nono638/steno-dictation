@@ -41,8 +41,9 @@ Expect to wait **about 10 to 20 minutes** for a 5-minute dictation. The first 5 
 so are RunPod copying the app's programs to a computer with a free GPU, which isn't charged. A
 second dictation right after the first is quicker.
 
-In our first real test (December 2026), a recording of a minute and a half took 7 minutes, 5 of
-them waiting for that copy, on an RTX A5000. Slower cards, and busy times at RunPod, take longer.
+We've made the same recording, a minute and a half long, on two different days (December 2026). Each
+time it took 7 to 8 minutes, most of it waiting for that copy. We haven't tried a longer one yet.
+Slower cards, and busy times at RunPod, take longer.
 
 ## What it costs
 
@@ -50,8 +51,8 @@ them waiting for that copy, on an RTX A5000. Slower cards, and busy times at Run
   on RunPod first. When it runs out, renting stops and nothing more is charged (unless you
   turned on RunPod's auto-pay, which adds credit from your card). This app never sees your
   payment details.
-- **Usually well under a dollar of credit per dictation.** That first test cost about 4
-  cents, and the app shows an estimate before each run. You pay by the second, only
+- **Usually well under a dollar of credit per dictation.** Those two short recordings cost
+  about 3 cents each, and the app shows an estimate before each run. You pay by the second, only
   while the GPU works.
 - **Prices change.** The per-hour prices in the app are RunPod's from December 2026. Before
   you start, check today's on RunPod's pricing page (runpod.io/pricing; **Rent a GPU →
