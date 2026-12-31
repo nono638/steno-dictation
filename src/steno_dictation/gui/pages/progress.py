@@ -482,7 +482,7 @@ on this computer, in the *practice* folder (link above)."""
         picked = self.selected()
         names = history.tag_names()
         for name in names + sorted({t for a in picked for t in a.tags} - set(names)):
-            act = QAction(name, self.tag_menu, checkable=True)
+            act = QAction(name.replace("&", "&&"), self.tag_menu, checkable=True)
             act.setChecked(bool(picked) and all(name in a.tags for a in picked))
             act.triggered.connect(lambda on, n=name: self.set_tag(n, on))
             self.tag_menu.addAction(act)

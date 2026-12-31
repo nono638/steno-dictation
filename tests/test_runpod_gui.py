@@ -360,6 +360,12 @@ def test_a_job_that_doesnt_parse_counts_as_no_recording_time(qtbot, tmp_path):
     win = make_window(qtbot, tmp_path)
     win.state.set(("variants",), [{"wpm": 200, "minutes": 2}, {"wpm": 180, "minutes": 3}])
     assert _recording_minutes(win.state) == pytest.approx(5.0)
+    script = tmp_path / "long.txt"  # a whole script takes as long as it's long, not 5 minutes
+    script.write_text("Q. " + "word " * 4000 + "?\n", encoding="utf-8")
+    win.state.set(("variants",), [{"wpm": 200, "script": str(script)}])
+    assert _recording_minutes(win.state) == pytest.approx(22, abs=0.1)
+    win.pages["make"]._update()
+    assert win.pages["make"]._minutes == pytest.approx(22, abs=0.1)
     win.state.set(("variants",), "not a list")
     assert _recording_minutes(win.state) == 0.0
 

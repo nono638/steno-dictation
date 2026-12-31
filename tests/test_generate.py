@@ -1470,3 +1470,60 @@ def test_a_writer_that_never_uses_q_still_makes_a_q_and_a_script():
     req = ScriptRequest("a stairwell assault", "qa", 150, CountMethod.ACTUAL, 2)
     text = ScriptGenerator(NamesOnly(), log=lambda s: None).generate(req).text
     assert text.count("\nQ. ") >= 5 and "\nMR. HARRIS: " not in text
+
+
+@pytest.mark.parametrize("line, turns", [
+    ("Q. Did you see him? A. No. Q. Why not? A. It was dark.",
+     ["Q. Did you see him?", "A. No.", "Q. Why not?", "A. It was dark."]),
+    ("A. I said no. Q. Why?", ["A. I said no.", "Q. Why?"]),
+    ("Q. Is that Exhibit No. A. Thing?", ["Q. Is that Exhibit No. A. Thing?"]),
+    ("Q. What did you see? MS. OKAFOR: Objection. THE COURT: Overruled. A. A dog.",
+     ["Q. What did you see?", "MS. OKAFOR: Objection.", "THE COURT: Overruled.", "A. A dog."]),
+    ("THE COURT: Sustained. THE WITNESS: Sorry.",
+     ["THE COURT: Sustained.", "THE WITNESS: Sorry."]),
+    ("A. Yes. BY MS. OKAFOR: Q. Hello?", ["A. Yes.", "BY MS. OKAFOR:", "Q. Hello?"]),
+    # labels on lines of their own
+    ("Q.\nWhere were you?\n\nA.\nAt home.\nTHE COURT:\nMS. OKAFOR:\nObjection.",
+     ["Q. Where were you?", "A. At home.", "MS. OKAFOR: Objection."]),
+    ("A.\nHome. I was\nsleeping all day.\nQ. Alone?",
+     ["A. Home. I was sleeping all day.", "Q. Alone?"]),
+    ("**THE COURT:**\nOverruled.\nYou may answer.", ["THE COURT: Overruled. You may answer."]),
+])  # fmt: skip
+def test_every_speaker_gets_a_line_however_the_writer_lays_it_out(line, turns):
+    """2026-12-30: "A. No. Q. Why not?" was one turn, read by the witness, labels and all."""
+    assert clean_chunk(line, "qa", {"MR. HARRIS", "MS. OKAFOR", "A", "THE COURT"}) == (turns, 0)
+
+
+def test_a_writers_heading_isnt_part_of_the_script():
+    """2026-12-30: "# The Harbor at Dawn" was read aloud, or took the whole script with it."""
+    prose = "The boats came in slowly that day."
+    assert clean_chunk(f"# The Harbor at Dawn\n{prose}", "literary", set()) == ([prose], 1)
+
+
+def test_a_saint_keeps_the_whole_last_name():
+    from steno_dictation.generate.script_gen import _cast_label
+
+    counsel = build_cast({"opposing_last_name": "St. Clair"}, 4)[-1]
+    assert (counsel["designation"], counsel["name"]) == ("MS. ST. CLAIR", "Ms. St. Clair")
+    for label in ("MS. ST. CLAIR", "MS. CLAIR", "MS. SAINT CLAIR"):
+        assert _cast_label(label, {"MS. ST. CLAIR", "MR. HARRIS"}) == "MS. ST. CLAIR"
+    script = parse_script("BY MS. ST. JOHN:\nQ. Ready?\nA. Yes.\nMR. ST. CLAIR: Objection.")
+    assert script.speakers == ["MS. ST. JOHN", "A", "MR. ST. CLAIR"]
+
+
+@pytest.mark.parametrize("category, text, end", [
+    ("qa", "Q. Where were you\nthat night?\nA. I was at home, and my\nsister was there too.\n",
+     "sister was there too."),
+    ("literary", "The boats came in slowly, and the\nmen were very tired by then.\n",
+     "tired by then."),
+])  # fmt: skip
+def test_a_shortened_script_never_stops_inside_a_wrapped_line(category, text, end):
+    for target in (20, 25, 30, 40):
+        cut = trim_script_text(text * 10, category, target, CountMethod.ACTUAL)
+        assert len(cut) < len(text * 9) and cut.strip().endswith(end)
+
+
+@pytest.mark.parametrize("line", ["the slow boats come,", "the slow boats come…"])
+def test_verse_without_full_stops_is_still_shortened(line):
+    cut = trim_script_text(f"{line}\n" * 250, "literary", 300, CountMethod.ACTUAL)
+    assert 280 <= len(cut.split()) <= 380

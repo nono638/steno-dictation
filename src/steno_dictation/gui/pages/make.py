@@ -200,13 +200,13 @@ Expert*."""
         )
 
     def _update(self, *_) -> None:
-        from steno_dictation.jobs import JobError, parse_job
+        from steno_dictation.jobs import JobError, parse_job, recording_minutes
 
         try:  # validation is debounced, so state.error may lag the latest edit
             job = None if self.state.error else parse_job(self.state.job_yaml())
         except (JobError, ValueError):
             job = None
-        self._minutes = sum(v.length() for v in job.variants) if job else 0.0
+        self._minutes = sum(recording_minutes(job, v) for v in job.variants) if job else 0.0
         self._show_compute()
         if job is None:
             self.summary.setText("")

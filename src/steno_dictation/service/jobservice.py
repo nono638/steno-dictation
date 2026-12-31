@@ -436,9 +436,7 @@ def _cancel_rented() -> str:
             return ""
     except Exception:
         logger.exception("couldn't cancel the rented GPU's work")
-    return ("The app couldn't reach RunPod to stop the rented GPU's last piece of work. RunPod "
-            "stops it by itself when its time limit ends, and the app tries again the next time "
-            "it starts. To stop it now, open RunPod's console (Serverless).")  # fmt: skip
+    return rental.STILL_RUNNING
 
 
 def _unload_ollama(llm: dict, settle_s: float = 15.0) -> None:

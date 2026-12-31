@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -232,6 +233,25 @@ def test_an_installed_copy_counts_only_finished_installs(tmp_path, monkeypatch):
     assert installer.engine_state("qwen3tts") == "missing"
 
 
+def test_a_stopped_install_in_a_checkout_is_offered_again(tmp_path, monkeypatch):
+    """2026-12-30: with no marker, the python.exe a cancelled install leaves looked finished."""
+    env = _engine_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(installer, "INSTALLED", False)
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    installer.model_snapshots(installer.ENGINE_MODELS["qwen3tts"][0]).joinpath("a").mkdir(
+        parents=True)  # fmt: skip
+    steps = [(installer.engine_sync("qwen3tts"), installer.engine_ready),
+             (installer.model_download("qwen3tts"), installer.model_downloaded)]  # fmt: skip
+    for cmd, there in steps:
+        assert there("qwen3tts")  # made by engine-uv.ps1, or fetched on first use
+        installer.started(cmd)
+        installer.finished(cmd, False)
+        assert not there("qwen3tts")
+        assert env not in cmd.unfinished.parents  # uv refuses a folder with files and no Python
+        installer.finished(cmd, True)
+        assert there("qwen3tts")
+
+
 def _engine_env(tmp_path, monkeypatch, home=None):
     """An engine environment laid out as uv makes it, in tmp_path/env, on a Python that's there
     (``home``: this test run's own, unless given)."""
@@ -365,6 +385,7 @@ class FakePopen:
 def test_run_streams_output_and_returns_the_exit_code(monkeypatch):
     FakePopen.calls = []
     monkeypatch.setattr(installer.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(installer, "ProcessTree", lambda proc: types.SimpleNamespace(close=int))
     cmd = installer.engine_sync("qwen3tts")
     lines = []
     assert installer.run(cmd, lines.append) == 3

@@ -87,6 +87,24 @@ def _html_to_text(html: str, origin: str) -> tuple[str, str]:
     return title, text
 
 
+def _page_text(data: bytes) -> str:
+    """A saved web page's characters: UTF-8, or the character set the page says it's in."""
+    from steno_dictation.grading.files import decode_text
+
+    said = re.search(rb"<meta[^>]*?charset\s*=\s*[\"']?\s*([\w.:-]+)", data[:4096], re.I)
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        # (pages that say Latin-1 are Windows-1252 inside, and browsers read them so)
+        latin = not said or said[1].lower() in (b"iso-8859-1", b"iso8859-1", b"latin-1", b"latin1",
+                                                b"us-ascii", b"ascii")  # fmt: skip
+        return decode_text(data) if latin else data.decode(said[1].decode("ascii"))
+    except (LookupError, UnicodeDecodeError):  # an unknown name, or the page is wrong about it
+        return decode_text(data)
+
+
 def _pdf_to_text(path: Path) -> str:
     import pdfplumber
 
@@ -127,7 +145,7 @@ def read_file(path: Path) -> SourceDoc:
     if suffix in (".txt", ".md"):
         text = decode_text(path.read_bytes())  # Notepad's "Unicode" and older Windows files too
     elif suffix in (".html", ".htm"):
-        t, text = _html_to_text(path.read_text(encoding="utf-8", errors="replace"), "")
+        t, text = _html_to_text(_page_text(path.read_bytes()), "")
         title = t or title
     elif suffix == ".pdf":
         text = _pdf_to_text(path)

@@ -13,7 +13,7 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -501,7 +501,10 @@ line above the button says which one that is."""
 
     def load_file(self, path: Path) -> None:
         try:
-            self.transcript.setPlainText(read_transcript(path))
+            text = read_transcript(path)
+            whole = self.transcript.textCursor()  # (setPlainText couldn't be undone)
+            whole.select(QTextCursor.SelectionType.Document)
+            whole.insertText(text)
         except Exception as e:  # noqa: BLE001 - shown to the user, explained
             show_problem(self, "Couldn't open the transcript", e)
 

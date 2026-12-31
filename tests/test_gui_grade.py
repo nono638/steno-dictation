@@ -433,3 +433,22 @@ def test_play_recordings_copies_the_answer_key(two, monkeypatch):
     (two.van.parents[1] / "media" / "van answer key.txt").unlink()
     page.copy_btn.click()
     assert len(copied) == 1 and _problem_titles(two.win) == ["Couldn't read the answer key"]
+
+
+def test_opening_a_file_can_be_undone_and_an_empty_one_changes_nothing(two, tmp_path,
+                                                                       monkeypatch):  # fmt: skip
+    from steno_dictation.gui.pages import grade
+
+    problems = []
+    monkeypatch.setattr(grade, "show_problem", lambda *a, **k: problems.append(str(a[2])))
+    box = two.page.transcript
+    box.setPlainText("what I typed")
+    for name, data in (("empty.txt", b""), ("empty.rtf", rb"{\rtf1\ansi\pard\par}")):
+        (tmp_path / name).write_bytes(data)
+        two.page.load_file(tmp_path / name)
+        assert box.toPlainText() == "what I typed" and f"{name} is empty" in problems[-1]
+    (tmp_path / "mine.txt").write_text("Q. Hello?\nA. Hi.\n", encoding="utf-8")
+    two.page.load_file(tmp_path / "mine.txt")
+    assert box.toPlainText() == "Q. Hello?\nA. Hi.\n"
+    box.undo()
+    assert box.toPlainText() == "what I typed"

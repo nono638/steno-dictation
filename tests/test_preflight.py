@@ -53,6 +53,23 @@ def test_a_writer_must_be_downloaded(ready, tmp_path):
                             "(Gemma 4 is the default)."]  # fmt: skip
 
 
+def test_a_cloud_writer_needs_its_key_if_it_has_to_write(ready, tmp_path):
+    job = parse_job(JOB + "llm: {provider: anthropic}\n")
+    for name in ("ANTHROPIC_API_KEY", "RUNPOD_API_KEY"):
+        ready.delenv(name, raising=False)
+    got = pf.check(job, tmp_path / "out", hardware=RTX)
+    assert len(got.problems) == 1 and "no key for Claude" in got.problems[0]
+    ready.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-" + "x" * 40)
+    assert pf.check(job, tmp_path / "out", hardware=RTX).ok
+
+
+def test_a_runpod_key_isnt_a_script_writer():
+    from steno_dictation.service import missing
+
+    assert "No script writer" in missing.writer(None, {"runpod": True}, True).text
+    assert missing.writer(None, {"runpod": True, "openai": True}, True) is None
+
+
 def test_a_ready_job_passes(ready, tmp_path):
     got = pf.check(parse_job(JOB), tmp_path, hardware=RTX, ollama=ollama_with("gemma4:26b"))
     assert got.ok and got.problems == [] and got.warnings == []
@@ -324,6 +341,7 @@ def test_vram_in_use_comes_from_nvml(monkeypatch):
 @pytest.mark.parametrize("provider", ["anthropic", "openai"])
 def test_cloud_writers_dont_need_ollama(ready, tmp_path, provider):
     job = parse_job(JOB + f"llm: {{provider: {provider}}}\n")
+    ready.setenv(f"{provider.upper()}_API_KEY", "sk-" + "x" * 40)
     down = OllamaStatus(False, "http://127.0.0.1:11434")
     assert pf.check(job, tmp_path, hardware=RTX, ollama=down).ok
 

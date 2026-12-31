@@ -73,7 +73,9 @@ class WordFamily:
         heads = "|".join(sorted(map(_pattern, self.forms), key=len, reverse=True))
         lead = "".join(rf"{_pattern(w.rstrip('.'))}{_DOT if w.endswith('.') or _short(w) else ''}"
                        r"[\s-]+" for w in self.prefix)  # fmt: skip
-        pattern = re.compile(rf"(?<![\w'’-]){lead}(?:{heads})(?:['’]s)?(?![\w'’-])", re.I)
+        # not inside a longer word ("non-driver", "driver-side"), but quotation marks, a dash
+        # typed "--", and the plural's apostrophe ("the drivers' statements") aren't part of one
+        pattern = re.compile(rf"(?<!\w)(?<!\w['’-]){lead}(?:{heads})(?:['’]s)?(?!['’-]?\w)", re.I)
         return [m.span() for m in pattern.finditer(text)]
 
 

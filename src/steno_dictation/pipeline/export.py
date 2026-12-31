@@ -41,8 +41,10 @@ def run_ffmpeg(cmd: list[str], timeout: float, tries: int = FFMPEG_TRIES) -> Non
 
     for attempt in range(1, tries + 1):
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                                  errors="replace", timeout=timeout, **no_window())  # fmt: skip
+            # no input: ffmpeg reads a "q" there as "stop", saves what it has, and reports success
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=timeout,
+                                  **no_window())  # fmt: skip
         except subprocess.TimeoutExpired:
             if attempt == tries:
                 raise

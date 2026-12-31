@@ -16,8 +16,9 @@ downloads anything, and a model's snapshot folder fills up file by file, so a ca
 install used to look complete. Each command now names a marker file (``Command.done``),
 deleted when it starts (``started``) and written only when it ends successfully
 (``finished``), like ``venv\\.steno-ok`` from the app's own installer. An installed copy
-counts an engine or model as there only with its marker; a checkout's engines come from
-``scripts\\engine-uv.ps1``, which writes none, so there the files are enough.
+counts an engine or model as there only with its marker; a checkout's engines may come from
+``scripts\\engine-uv.ps1``, which writes none, so there the files are enough, unless the
+opposite marker (``Command.unfinished``) says an install from here was stopped.
 
 Up to date, not just finished (2026-11-11): uninstalling keeps the engines, so a later install
 (maybe in another folder) finds environments made by an earlier one. An engine counts as
@@ -49,9 +50,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from steno_dictation._paths import APP_ROOT, CACHE_DIR, INSTALLED, engine_env
-from steno_dictation._procs import no_window
 from steno_dictation._vcruntime import VC_URL, runtime_installed
 from steno_dictation.service.compute import GPU_UNFINISHED
+from steno_dictation.service.proctree import ProcessTree, popen_kwargs
 
 ENGINES_DIR = APP_ROOT / "engines"
 UV = APP_ROOT / ".tools" / "uv" / ("uv.exe" if sys.platform == "win32" else "uv")
@@ -107,6 +108,12 @@ def engine_done_file(engine: str) -> Path:
 
 def model_done_file(engine: str) -> Path:
     return engine_env(engine) / ".model-ok"
+
+
+def _unfinished_file(engine: str, what: str) -> Path | None:
+    """A checkout's marker for a started install or download. Not in the environment's own
+    folder: uv refuses one that has files but no Python."""
+    return None if INSTALLED else engine_env(engine).parent / f".{what}-unfinished"
 
 
 def lock_stamp(engine: str) -> str:
@@ -190,13 +197,11 @@ def _check(engine: str) -> list[str]:
     return ["python", "-E", "-s", "-c", code, load_problem(), *src]
 
 
-def _done(marker: Path) -> bool:
-    return marker.exists() or not INSTALLED
-
-
 def model_finished(engine: str) -> bool:
-    """The engine's model download from Set up finished (always True in a checkout)."""
-    return _done(model_done_file(engine))
+    """The engine's model download from Set up finished (in a checkout: none was stopped)."""
+    if INSTALLED:
+        return model_done_file(engine).exists()
+    return not _unfinished_file(engine, "model").exists()
 
 
 def _python_there(env: Path) -> bool:
@@ -224,8 +229,8 @@ def engine_state(engine: str) -> str:
         return "missing"
     if not _python_there(python.parent.parent):  # <env>/Scripts/python.exe, <env>/bin/python
         return "repair"
-    if not INSTALLED:  # a checkout: engine-uv.ps1 writes no marker
-        return "ready"
+    if not INSTALLED:  # a checkout: engine-uv.ps1 writes no marker of success
+        return "repair" if _unfinished_file(engine, "engine").exists() else "ready"
     try:
         marker = engine_done_file(engine).read_text(encoding="ascii", errors="replace")
     except OSError:
@@ -291,6 +296,7 @@ def engine_sync(engine: str) -> Command:
         engine_done_file(engine),
         stamp=f"ok\nlock {lock_stamp(engine)}\n",
         fresh=env if broken else None,
+        unfinished=_unfinished_file(engine, "engine"),
     )
 
 
@@ -366,6 +372,7 @@ def model_download(engine: str) -> Command:
         ENGINES_DIR / engine,
         f"Downloading the {engine} model",
         model_done_file(engine),
+        unfinished=_unfinished_file(engine, "model"),
     )
 
 
@@ -382,11 +389,13 @@ def model_downloaded(engine: str) -> bool:
         snaps = model_snapshots(repo)
         if not (snaps.is_dir() and any(snaps.iterdir())):
             return False
-    return not repos or _done(model_done_file(engine))
+    return not repos or model_finished(engine)
 
 
-def run(cmd: Command, on_line: Callable[[str], None] = print) -> int:
-    """Run a command to the end, passing each output line to ``on_line`` (CLI and tests)."""
+def run(cmd: Command, on_line: Callable[[str], None] = print,
+        on_start: Callable[[ProcessTree], None] = lambda tree: None) -> int:  # fmt: skip
+    """Run a command to the end, passing each output line to ``on_line`` (CLI and tests).
+    ``on_start`` gets the program and all it starts, to ``kill()`` from another thread."""
     started(cmd)
     proc = subprocess.Popen(
         [cmd.program, *cmd.args],
@@ -397,12 +406,17 @@ def run(cmd: Command, on_line: Callable[[str], None] = print) -> int:
         text=True,
         encoding="utf-8",
         errors="replace",
-        **no_window(),
+        **popen_kwargs(),
     )
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        on_line(line.rstrip())
-    code = proc.wait()
+    tree = ProcessTree(proc)
+    try:
+        on_start(tree)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            on_line(line.rstrip())
+        code = proc.wait()
+    finally:
+        tree.close()
     finished(cmd, code == 0)
     return code
 
@@ -457,6 +471,20 @@ def pull_model(
                 if cancelled():
                     return
                 time.sleep(0.1)
+
+
+def pull_problem(e: Exception, name: str) -> str:
+    """Why a writer's download stopped. ``pull_model``'s own messages are written for the
+    person; ``errors.explain`` would take Ollama's for a failure while writing a script."""
+    from steno_dictation.errors import explain
+    from steno_dictation.llm.base import LLMError, LLMUnavailable
+
+    if "file does not exist" in str(e):
+        return f"Ollama has no writer named {name}. The names are at https://ollama.com/library"
+    why = explain(e)
+    if isinstance(e, LLMError | LLMUnavailable) and why.kind in ("ollama", "writer"):
+        return str(e)
+    return why.message
 
 
 def recommended_writer(vram_gb: float) -> tuple[str, float]:

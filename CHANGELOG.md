@@ -4,6 +4,74 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 0.18.0 (2026-12-31)
+
+### Added
+**The command line does everything the window does** ([how](docs/cli.md)):
+- `steno make`: from a topic, a source, or your own script to finished recordings, in one command.
+  Several speeds or scripts at once, any job setting by name (`--set`), `--dry-run`, and
+  `--save-job`. The same command again makes only what's missing.
+- Each step by itself: `steno check` (the speech check), `pictures`, `mp3`, and `youtube`, besides
+  `generate`, `take`, and `video`. They take a recording's folder, its MP3, or a job's name.
+- `steno list` (what's been made), `steno ideas` (ready-made topics), and `steno settings` (every
+  job setting).
+- `steno setup` says what's installed and what's missing, and installs it.
+- `steno grade auto` finds the recording a transcript was written from; `--html` and `--json`.
+- `steno progress`: filters, and show, edit, export, and delete.
+- `steno take`: `--introductions`, `--video`, and `--pictures`. `steno batch`: `--set` and `--dry-run`.
+
+### Changed
+- `steno batch` stops if the job's folder already has scripts about another topic, instead of recording
+  those. If they were written with other settings, it says so. `--regenerate` writes them again.
+- `steno batch` and `make` don't start in a folder that has your own files in it.
+- `steno take` doesn't start while another run is using the graphics card.
+
+### Fixed
+- A Word, RTF, or PDF file given as a script was read aloud with its codes. It's refused now, and the
+  message says to save it as plain text.
+- `steno batch` put the price of a rented GPU too low for recordings over five minutes.
+- `steno take` lost the whole recording if the speech check couldn't run (offline, for example). It's
+  saved first now.
+- `steno take` gave a person in a script from `steno generate` a voice of the wrong gender when the
+  script's text didn't say which it was.
+- `steno` commands failed when their output went to a file or another program and had letters like
+  ł in it.
+- A recording saved with `steno take --out` straight into the jobs folder came apart the next time
+  the app started.
+- Grade transcript, with one script recorded at several speeds: the recording it finds is the one that
+  ends where your transcript does, not the newest.
+- With only a RunPod key, the app didn't say that there's no script writer yet.
+- A cloud writer without a key stopped the run after it had started. The check before a run says so now.
+- The cost of a rented GPU was guessed too low for recordings of a whole script longer than five minutes.
+- Set up blamed the script writer when its download was interrupted. It says what happened now.
+- Scripts: when the writer put several speakers on one line ("A. No. Q. Why not?", or an objection inside a
+  question), one voice read them all, labels included. Labels on lines of their own lost their words.
+- Scripts: a heading the writer added was read aloud, or stopped a literary script from being made.
+- A person named St. Clair or St. John was read by the wrong voice.
+- Words to use or avoid weren't found before a dash typed "--", in 'single quotes', or in "the drivers' cars".
+- A shortened script could stop in the middle of a sentence if its lines were broken by hand.
+- "García" counted as two words when counting actual words.
+- Saved web pages in older character sets reached the writer with broken letters.
+- MP3s and videos could come out cut short, with no error, when a `steno` command was run by another
+  program or had something typed at it.
+- Rented GPU: a speech check that hung was tried, and paid for, again on every recording. One failure now
+  skips the rest. A check that failed partway goes on where it stopped instead of starting over.
+- Pictures: after a Stop, or an edit of their descriptions, the next run wrote the descriptions again but
+  kept the pictures already drawn, so people and places could change partway through a video.
+- Pictures: after the picture engine had to restart, each picture took much longer.
+- Grade transcript: some RTF files with hidden steno notes lost the text after them, which counted as errors.
+- Grade transcript: opening an empty file wiped the transcript you had there. It says so now, and Undo
+  brings back what a file replaced.
+- Renaming a script set took two Undos, and after the first the job didn't work.
+- Record this script did nothing during a run. The button is off then.
+- A tag like "Q&A" was shown as "QA".
+- An older recording made from a Word or RTF file kept its job from working.
+- Setup waits for a running `steno` command too, and `steno` doesn't start while Setup isn't finished.
+- `steno make` and `batch` rent a GPU by themselves (after asking) in a copy set up for rented GPUs only,
+  and `take` and `check` say why they can't work there. Once everything is made, nothing is asked.
+- `steno make` says so when it couldn't stop the rented GPU's work.
+- `steno video --out` works with a folder, or a name without `.mp4`.
+
 ## 0.17.0 (2026-12-24)
 
 ### Changed

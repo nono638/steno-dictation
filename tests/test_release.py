@@ -287,9 +287,13 @@ def test_setup_waits_for_the_running_app_to_close():
     from steno_dictation.gui.app import RUNNING_MUTEX
 
     iss = _installer_file("steno-dictation.iss")
-    assert f"AppMutex={RUNNING_MUTEX}" in iss
+    from steno_dictation.cli import RUNNING_MUTEX as COMMAND_MUTEX
+
+    both = f"{RUNNING_MUTEX},{COMMAND_MUTEX}"
+    assert RUNNING_MUTEX != COMMAND_MUTEX  # the app would wait for a window that isn't coming
+    assert f"AppMutex={both}\n" in iss
     # checked again before the download: the app can be opened after Setup started
-    assert f"CheckForMutexes('{RUNNING_MUTEX}')" in iss
+    assert f"CheckForMutexes('{both}')" in iss
 
 
 def test_the_shortcuts_have_the_apps_taskbar_identity():
@@ -533,9 +537,13 @@ def test_an_installed_copy_writes_only_to_the_users_folders(tmp_path):
     assert installed == "True" and Path(where).is_relative_to(app)
     assert int(voices) > 0 and Path(engines) == app / "engines"
 
+    (venv := tmp_path / "venv").mkdir()
     cmd = [sys.executable, "-c",
-           "from steno_dictation.cli import entry; import sys; sys.exit(entry(['count', '--text', "
-           "'The witness testified.']))"]  # fmt: skip
+           f"import sys; sys.prefix = {str(venv)!r}; from steno_dictation.cli import entry; "
+           "sys.exit(entry(['count', '--text', 'The witness testified.']))"]  # fmt: skip
+    out = subprocess.run(cmd, cwd=app / "src", env=env, text=True, capture_output=True, timeout=120)
+    assert out.returncode == 1 and "Setup hasn't finished" in out.stderr  # as the window says
+    (venv / ".steno-ok").write_text("ok\n", encoding="utf-8")
     out = subprocess.run(cmd, cwd=app / "src", env=env, text=True, capture_output=True, timeout=120)
     assert out.returncode == 0, out.stderr
     data = local / "Steno Dictation Generator"
@@ -609,3 +617,15 @@ def test_outside_an_environment_there_is_no_marker_to_check(launcher, monkeypatc
     monkeypatch.setattr(launch, "INSTALLED", True)
     monkeypatch.setattr(sys, "base_prefix", str(venv))
     assert not launch.setup_unfinished()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Setup is a Windows program")
+def test_setup_can_tell_a_steno_command_is_running():
+    import ctypes
+
+    from steno_dictation import cli
+
+    cli._tell_setup()
+    found = ctypes.windll.kernel32.OpenMutexW(0x00100000, False, cli.RUNNING_MUTEX)
+    assert found
+    ctypes.windll.kernel32.CloseHandle(found)

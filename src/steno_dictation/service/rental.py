@@ -120,6 +120,7 @@ class Rental:
         self._mine: dict[str, dict] = {}  # open jobs by token
         self._kept: list[Path] = []  # replies kept for recordings that aren't saved yet
         self._closed = False
+        self.unfinished = False  # a check failed partway: keep its replies for the next run
         self._ended: RunPodError | None = None  # why no more work can be sent
 
     # --- the one call --------------------------------------------------------------------------
@@ -540,6 +541,18 @@ def _cancel(job: dict) -> bool:
                   seconds / 3600 * _number(job.get("price"), 0.0))  # fmt: skip
     log.info("cancelled a RunPod job left by %s", "this run" if not expired else "an old run")
     return True
+
+
+STILL_RUNNING = (
+    "The app couldn't reach RunPod to stop the rented GPU's last piece of work. RunPod "
+    "stops it by itself when its time limit ends, and the app tries again the next time "
+    "it starts. To stop it now, open RunPod's console (Serverless)."
+)
+
+
+def not_cancelled() -> bool:
+    """Whether this process's finished (or stopped) run left something open on RunPod."""
+    return any(spend.is_mine(job) for job in spend.open_jobs())
 
 
 def cancel_leftovers() -> int:

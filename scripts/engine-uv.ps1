@@ -20,6 +20,10 @@ Push-Location $EngineDir
 try {
     & $UvExe @UvArgs
     $code = $LASTEXITCODE
+    # an install that `steno setup` or Set up started and didn't finish is finished now
+    if ($code -eq 0 -and $UvArgs[0] -eq "sync") {
+        Remove-Item (Join-Path $EngineDir ".engine-unfinished") -ErrorAction SilentlyContinue
+    }
 } finally {
     Pop-Location
 }

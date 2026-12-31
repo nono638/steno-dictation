@@ -112,17 +112,18 @@ def _forget(files: Take) -> None:
 
 
 def describe_scenes(take_dirs: list[Path], llm, seed: int, log=print, progress=None) -> dict:
-    """Write picture descriptions for takes that need them. Returns {take_dir: plan}."""
+    """Write picture descriptions for takes that need them. Returns {take_dir: plan}. One that
+    still fits is kept, whether or not its pictures are drawn: the person may have edited it, and
+    the pictures drawn before a Stop are from it."""
     from steno_dictation.generate.script_gen import ScriptGenerator
 
     gen = ScriptGenerator(llm, log=log)
     plans = {}
     for i, take_dir in enumerate(take_dirs):
         take_dir, files = Path(take_dir), Take(take_dir)
-        if _done(take_dir):
+        if _current(take_dir) is not None:
             continue
-        if _current(take_dir) is None:  # pictures of another script or timeline
-            _forget(files)
+        _forget(files)  # pictures of another script or timeline
         meta = json.loads(files.meta.read_text(encoding="utf-8")) if files.meta.exists() else {}
         segs = scene_segments(take_dir)
         scenes_text = "\n\n".join(f"<scene {k + 1}>\n{s['text']}\n</scene {k + 1}>"

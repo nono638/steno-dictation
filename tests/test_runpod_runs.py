@@ -425,7 +425,10 @@ def test_batch_only_warns_when_the_recordings_are_already_made(batch, fake, tmp_
     run_job(make_job(tmp_path), tmp_path / "o", log=lambda s: None)
     spend.ledger_path().write_text("[")  # the limit can't be kept: no new recordings
     batch.runs.clear()
-    assert batch("--yes") == 0 and len(batch.runs) == 1
+    assert batch() == 0 and len(batch.runs) == 1
+    assert "rents a GPU" not in capsys.readouterr().out  # as they are: nothing is asked
+    batch.runs.clear()
+    assert batch("--yes", "--set", "seed=7") == 0 and len(batch.runs) == 1
     out = capsys.readouterr().out
     assert "warning: Your recordings are already made" in out and "Spent this month: unknown" in out
     assert batch("--yes", "--rerecord") == 1 and len(batch.runs) == 1
@@ -435,3 +438,88 @@ def test_batch_says_why_it_cant_rent(batch, monkeypatch, capsys):
     monkeypatch.setattr(runpod, "IMAGE", "")
     assert batch("--yes") == 1 and batch.runs == []
     assert "isn't available in this version" in capsys.readouterr().out
+
+
+def _hang_checks(fake, after: int = 0, how: str = "timeout"):
+    """Every pace check past the first ``after`` hangs, or fails (``how``)."""
+    real, seen = fake._run, []
+
+    def run(url, ep, jid, body):
+        if body["input"]["op"] == "asr":
+            seen.append(body)
+            if len(seen) > after:
+                fake.script = [how]
+        return real(url, ep, jid, body)
+
+    fake._run = run
+    return seen, real
+
+
+def test_a_hanging_check_is_paid_for_once_not_for_every_recording(fake, tmp_path):
+    """2026-12-31: each of 6 recordings sent its own two checks, 30 minutes each."""
+    seen, _ = _hang_checks(fake)
+    events = []
+    out = run_job(make_job(tmp_path, 3), tmp_path / "out", log=lambda s: None,
+                  events=lambda kind, **d: events.append((kind, d)))  # fmt: skip
+    assert len(seen) == 2  # one recording's check, and the rental's own retry
+    warned = " ".join(d["text"] for k, d in events if k == "warning")
+    assert "The speech check of 2 more recording(s) was skipped" in warned
+    assert all(layout.Take(layout.recording_dir(out, f"take{i}")).wav.is_file() for i in range(3))
+
+
+def test_a_check_that_failed_partway_goes_on_where_it_stopped(fake, tmp_path, monkeypatch):
+    from steno_dictation.asr import remote
+
+    monkeypatch.setattr(remote, "PIECE_S", 15.0)
+    monkeypatch.setattr(remote, "CUT_SEARCH_S", 3.0)
+    seen, real = _hang_checks(fake, after=2, how="engine")
+    run_job(make_job(tmp_path), tmp_path / "out", log=lambda s: None)
+    assert len(seen) == 4  # two pieces answered, the third failed twice
+    fake._run, fake.script = real, []
+    before = len(fake.bodies)
+    out = run_job(make_job(tmp_path), tmp_path / "out", log=lambda s: None)
+    again = [b["input"] for b in fake.bodies[before:]]
+    pieces = len(again) + 2
+    assert again and {b["op"] for b in again} == {"asr"} and pieces > 2
+    assert not layout.rented_dir(out).exists()
+    assert all(b["input"] not in again for b in seen[:2])  # not sent, or paid for, again
+
+
+def test_a_finished_job_never_asks_to_rent(ready, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("steno_dictation.service.jobservice.RUN_LOCK", tmp_path / "lock")
+    make_job(tmp_path)
+    job = tmp_path / "j.yaml"
+    job.write_text("name: r\ncompute: runpod\nmp3: false\nvariants:\n- {name: t, wpm: 160, "
+                   f"script: '{(tmp_path / 'mine.txt').as_posix()}'}}\n", encoding="utf-8")
+    argv = ["batch", str(job), "--out", str(tmp_path / "o")]
+    assert cli.main([*argv, "--yes"]) == 0
+    jobs = len(ready.jobs)
+    capsys.readouterr()
+    assert cli.main(argv) == 0  # nobody is there to say yes, and nothing needs it
+    assert "rents a GPU" not in capsys.readouterr().out and len(ready.jobs) == jobs
+    assert cli.main([*argv, "--rerecord"]) == 1  # this one would
+    assert "Add --yes" in capsys.readouterr().out and len(ready.jobs) == jobs
+
+
+def test_a_stopped_command_says_when_the_rented_work_couldnt_be_stopped(
+    ready, tmp_path, monkeypatch, capsys
+):
+    from steno_dictation.service import rental
+
+    monkeypatch.setattr("steno_dictation.service.jobservice.RUN_LOCK", tmp_path / "lock")
+    make_job(tmp_path)
+    job = tmp_path / "j.yaml"
+    job.write_text("name: r\ncompute: runpod\nmp3: false\nvariants:\n- {name: t, wpm: 160, "
+                   f"script: '{(tmp_path / 'mine.txt').as_posix()}'}}\n", encoding="utf-8")
+    ready.script = ["forever"]
+
+    def pulled(seconds):
+        ready.sleep(seconds)
+        if ready.t > 100 and not ready.faults:
+            ready.faults = [["GET", "", "drop", 99999], ["POST", "", "drop", 99999]]
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(rental, "_sleep", pulled)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["batch", str(job), "--yes", "--out", str(tmp_path / "o")])
+    assert "couldn't reach RunPod to stop" in capsys.readouterr().err

@@ -85,8 +85,9 @@ def prepare(prompts: list[str]) -> dict:
     return {"count": len(new)}
 
 
-def generate(items: list[dict], steps: int = 9) -> dict:
-    prepare([it["prompt"] for it in items])
+def generate(items: list[dict], steps: int = 9, prompts: list[str] | None = None) -> dict:
+    """``prompts``: every one still to draw. Encoded here only if this worker is a new one."""
+    prepare([it["prompt"] for it in items] + (prompts or []))
     pipe = _pipe()
     t0 = time.perf_counter()
     for it in items:

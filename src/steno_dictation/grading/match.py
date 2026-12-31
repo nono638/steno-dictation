@@ -29,6 +29,8 @@ MIN_SCORE = 0.15  # below this nothing is recognized
 EDGE = 4  # pairs and runs that only one of two scripts has: fewer say nothing
 CLEAR = 2.0  # the best match needs this many times the other's
 TIE = 0.95  # recordings this close to the best, with nothing to tell them apart: equally good
+WHOLE = 0.9  # a transcript this long, against its key, wasn't stopped early
+AHEAD = 0.02  # how much better the chosen one of several must cover the transcript to be sure
 
 _LABEL = re.compile(r"^[ \t]*[QA](?:[.:]|(?=[ \t]{2}|\t))", re.M)
 _WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
@@ -59,6 +61,7 @@ class Match:
     score: float
     selected: float  # the picked recording's score
     same: tuple[str, ...] = ()  # other recordings it fits just as well
+    sure: bool = True  # False: it could as well be one of ``same`` (the same text, or cut short)
 
 
 def fingerprint(text: str) -> Fingerprint:
@@ -98,8 +101,9 @@ class Matcher:
     def find(self, transcript: str, candidates: list[Candidate],
              selected: str | None = None) -> Match | None:  # fmt: skip
         """The recording ``transcript`` was written from, or None if that isn't clear. If
-        several recordings fit equally (one script, read twice): the selected one,
-        else the open job's, else the newest."""
+        several recordings fit equally (one script, read twice): the selected one, else the
+        open job's, else the one that ends where the transcript does (one script trimmed for
+        several speeds: the slow one's text is the start of the fast one's), else the newest."""
         written = fingerprint(transcript)
         if written.words < MIN_WORDS:
             return None
@@ -123,6 +127,10 @@ class Matcher:
                 equal.append(c)  # another recording of the script, or of the same part of it
             elif for_best < max(EDGE, CLEAR * for_other):
                 return None
-        chosen = max(equal, key=lambda c: (c.id == selected, c.mine, c.made)).id
-        return Match(chosen, scores[chosen], scores.get(selected, 0.0),
-                     tuple(c.id for c in equal if c.id != chosen))  # fmt: skip
+        # both ways: how much of the transcript is in the key, and of the key in the transcript
+        fit = {c.id: scores[c.id] + overlap(keys[c.id], written) for c in equal}
+        chosen = max(equal, key=lambda c: (c.id == selected, c.mine, fit[c.id], c.made)).id
+        same = tuple(c.id for c in equal if c.id != chosen)
+        sure = not same or (written.words >= WHOLE * keys[chosen].words
+                            and all(fit[chosen] >= fit[i] + AHEAD for i in same))  # fmt: skip
+        return Match(chosen, scores[chosen], scores.get(selected, 0.0), same, sure)

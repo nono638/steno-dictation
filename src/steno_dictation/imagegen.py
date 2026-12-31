@@ -53,14 +53,21 @@ class ImageGenerator:
     def __init__(self):
         self.restarts = ENGINE_RESTARTS  # 0: a failing engine isn't started again
         self._worker = EngineWorker("imagegen")
+        self._prompts: list[str] = []  # still to draw
 
     def prepare(self, prompts: list[str]) -> dict:
         """Encode every prompt ahead of drawing, so the text encoder can leave memory first."""
+        self._prompts = list(prompts)
         return call_retrying(self._worker, "prepare", self.restarts, prompts=prompts)
 
     def generate(self, items: list[dict], steps: int = 9) -> dict:
-        """items: {prompt, out, width, height, seed}; writes PNGs."""
-        return call_retrying(self._worker, "generate", self.restarts, items=items, steps=steps)
+        """items: {prompt, out, width, height, seed}; writes PNGs. An engine that had to be started
+        again has lost its encoded prompts, so it's told all that are left, not one at a time."""
+        done = call_retrying(self._worker, "generate", self.restarts, items=items, steps=steps,
+                             prompts=self._prompts)  # fmt: skip
+        drawn = {it["prompt"] for it in items}
+        self._prompts = [p for p in self._prompts if p not in drawn]
+        return done
 
     def unload(self) -> None:
         self._worker.close()

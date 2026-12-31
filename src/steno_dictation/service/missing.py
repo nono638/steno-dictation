@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from steno_dictation.credentials import WRITER_PROVIDERS
 from steno_dictation.service import installer, runpod
 
 
@@ -26,7 +27,7 @@ class Need:
 def writer(ollama, keys: dict[str, bool], runpod_only: bool) -> Need | None:
     """No way to write scripts: no cloud key, and no Ollama model (``ollama``: an
     ``OllamaStatus`` or None while it's being checked)."""
-    if any(keys.values()):
+    if any(keys.get(p) for p in WRITER_PROVIDERS):  # a RunPod key writes nothing
         return None
     if runpod_only:
         return Need(

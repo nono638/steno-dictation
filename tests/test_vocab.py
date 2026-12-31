@@ -153,3 +153,18 @@ def test_apostrophes_and_abbreviations_are_found_as_written(term, text, found):
     family = expand(term)
     assert family.find(text) == found
     assert [text[a:b] for a, b in family.spans(text)] == found  # places in the text itself
+
+
+@pytest.mark.parametrize("word, text, found", [
+    ("driver", "The drivers' statements", ["drivers"]),
+    ("driver", "the drivers’ statements", ["drivers"]),
+    ("James", "in James' car", ["James"]),
+    ("knife", "the knife--I saw it", ["knife"]),
+    ("knife", "I saw it--knife and all", ["knife"]),
+    ("guilty", "the word 'guilty' was", ["guilty"]),
+    ("driver", "the driver's car", ["driver's"]),
+    ("driver", "a non-driver, or the driver-side door", []),
+])  # fmt: skip
+def test_marks_around_a_word_dont_hide_it(word, text, found):
+    """2026-12-30: a forbidden word before "--" was recorded; a required "drivers'" refused."""
+    assert expand(word).find(text) == found

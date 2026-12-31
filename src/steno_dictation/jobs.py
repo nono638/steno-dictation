@@ -786,12 +786,48 @@ def word_conflicts(job: Job) -> str:
     return conflict_message(pairs) if pairs else ""
 
 
-def read_script(path: Path) -> str:
+# how RTF, Word (.docx and .doc), and PDF files start
+_NOT_TEXT = (b"{\\rtf", b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF")
+
+
+def read_script(path: Path, ours: bool = False) -> str:
     """A script file's text, whichever program saved it: people's own files and hand-edited
-    drafts can be Windows-1252 or UTF-16 (older Windows programs, Notepad's "Unicode")."""
+    drafts can be Windows-1252 or UTF-16 (older Windows programs, Notepad's "Unicode").
+    ``ours``: the copy in a recording's folder, only compared. Version 0.17.0 and before copied
+    a Word or RTF file's codes there; the person can't fix that file, so it isn't refused."""
     from steno_dictation.grading.files import decode_text
 
-    return decode_text(Path(path).read_bytes()).replace("\r\n", "\n").replace("\r", "\n")
+    data = Path(path).read_bytes()
+    if not ours and data.startswith(_NOT_TEXT):  # its codes would be read aloud
+        raise JobError(f"{Path(path).name} is a word processor file or a PDF, not plain text. Open "
+                       "it, save it as plain text (.txt), and use that file.")  # fmt: skip
+    return decode_text(data).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def recording_minutes(job: Job, v: Variant, quick: bool = True) -> float:
+    """About how long a recording runs, for costs and disk space. (``Variant.length`` says 5 for
+    one that reads a whole script, whatever the script's length.) ``quick``: a script file's
+    words by their usual ratio, not counted sound by sound, which is slow for the window."""
+    if v.draft and v.draft in (index := job.draft_index()):
+        spec = index[v.draft][0]
+        whole = spec.minutes * spec.wpm / v.wpm
+        return min(whole, v.minutes) if v.minutes else whole
+    if v.script and Path(v.script).is_file():
+        from steno_dictation.generate.script_gen import script_words, writer_words
+        from steno_dictation.pipeline.script import parse_script
+        from steno_dictation.wordcount import CountMethod
+
+        method = CountMethod(v.method or job.method)
+        try:
+            if quick:
+                turns = parse_script(read_script(v.script)).turns
+                words = sum(len(t.text.split()) for t in turns) / writer_words(1.0, method)
+            else:
+                words = script_words(read_script(v.script), method)
+        except (JobError, OSError, ValueError):  # the run says what's wrong with it
+            return v.length()
+        return words / v.wpm
+    return v.length()
 
 
 def script_source(job: Job, v: Variant, out_dir: Path) -> Path:
@@ -874,7 +910,7 @@ def is_copy(files: layout.Take) -> bool:
     nobody has changed it since: anything else counts as the recording's own."""
     mark = layout.read_json(files.copied).get("text")
     return bool(mark) and files.script.is_file() and mark == _script_hash(
-        read_script(files.script))  # fmt: skip
+        read_script(files.script, ours=True))  # fmt: skip
 
 
 def _copy_script(job: Job, v: Variant, out_dir: Path, files: layout.Take, text: str) -> bool:
@@ -886,7 +922,7 @@ def _copy_script(job: Job, v: Variant, out_dir: Path, files: layout.Take, text: 
     if source.resolve() == files.script.resolve():
         return False
     twins = not v.draft and not v.script
-    new = not files.script.is_file() or read_script(files.script) != text
+    new = not files.script.is_file() or read_script(files.script, ours=True) != text
     if new and not twins and not is_copy(files):
         _OldScript(files.folder, out_dir, time.strftime("%Y%m%d-%H%M%S"))
     if not twins:  # before the text: a copy never lies there unmarked
@@ -1013,6 +1049,7 @@ def run_job(
     log=print,
     events=None,
     rerecord: bool = False,
+    rent: bool = True,
 ) -> Path:
     """``rerecord`` makes every recording again, even ones already made from the same script
     and settings (those are reused otherwise). ``events(kind, **data)``, if given, gets
@@ -1024,13 +1061,16 @@ def run_job(
 
     ``job.compute: runpod`` makes the recordings and checks them on a rented GPU
     (``service.rental``); everything else is the same. However the run ends, what it still has
-    running there is cancelled."""
+    running there is cancelled. ``rent=False``: nobody was asked (every recording is made), so
+    nothing may be rented, whatever the job says."""
     rental = None
-    if job.compute == "runpod" and job.variants and not scripts_only:
+    if job.compute == "runpod" and job.variants and not scripts_only and rent:
         rental = _rent(job, Path(out_dir or OUTPUT_DIR / "jobs" / job.name), log, events)
     try:
         out = _run_job(job, out_dir, scripts_only, regenerate, log, events, rerecord, rental)
-        if rental is not None:  # parts kept for a recording the job no longer makes
+        # parts kept for a recording the job no longer makes; a check that failed partway goes on
+        # from its own the next time
+        if rental is not None and not rental.unfinished:
             shutil.rmtree(layout.rented_dir(out), ignore_errors=True)
         return out
     finally:
@@ -1341,6 +1381,15 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
                      "The recording is saved; make the recordings again to check it.")  # fmt: skip
                 break
         if asr is None:
+            if rental:  # it tried again already, and each failed try can be paid for
+                rental.unfinished = True
+                if rest := len(checks) - i - 1:
+                    log(f"speech checks: {rest} more skipped, because the rented GPU failed")
+                    emit("warning", text=f"The speech check of {rest} more recording(s) was "
+                         "skipped too, so that no more of your RunPod credit goes to a GPU that "
+                         "isn't working. They're saved; make the recordings again to check "
+                         "them.")  # fmt: skip
+                break
             continue
         export_take(take, files.folder, timeline_windows(take), speech_only_wpm(take), asr,
                     mp3=False, intro=intro,

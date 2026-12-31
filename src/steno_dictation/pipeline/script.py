@@ -15,11 +15,11 @@ import re
 from dataclasses import dataclass, field, replace
 
 # Labels are in capitals, accented ones too ("GARCÍA"), with a straight or a curly apostrophe,
-# a "McCARTHY" or "DeLEON", up to three words ("VAN DER BERG"), and "JR." (2026-12-23: a label
-# that didn't match was read aloud, in the voice of whoever spoke before it).
+# a "McCARTHY" or "DeLEON", up to three words ("VAN DER BERG"), "ST. CLAIR", and "JR."
+# (2026-12-23: a label that didn't match was read aloud, in the voice of whoever spoke before it).
 _UP = "A-Z" + "".join(c for c in map(chr, range(0xC0, 0x250)) if c.isupper())
 _CAPS = rf"(?:Mc|Mac|De|Di|La|Le|Van|Von|Fitz)?[{_UP}][{_UP}'’\-]*"
-NAME = rf"(?:MR|MS|MRS|DR)\.\s+{_CAPS}(?:\s+{_CAPS}){{0,2}}(?:,?\s+[JS]R\.)?"
+NAME = rf"(?:MR|MS|MRS|DR)\.\s+(?:STE?\.\s+)?{_CAPS}(?:\s+{_CAPS}){{0,2}}(?:,?\s+[JS]R\.)?"
 OFFICER = rf"THE\s+{_CAPS}(?:\s+{_CAPS}){{0,2}}"  # THE COURT, THE COURT REPORTER
 _DESIGNATION = re.compile(rf"^(?:(?P<qa>[QA])[.:]\s+|(?P<name>{OFFICER}|{NAME}):\s+)")
 _EXAMINER = re.compile(rf"^BY\s+(?P<name>{NAME}):\s*$")

@@ -6,11 +6,13 @@ import pytest
 
 import steno_dictation.asr.whisper as whisper
 import steno_dictation.generate.sources as sources
+import steno_dictation.service.installer as installer
 import steno_dictation.tts.kokoro as kokoro
 import steno_dictation.tts.worker as worker
 
 REAL_ENGINES = worker.ENGINES_DIR.resolve()
 _real_start = worker.EngineWorker.start
+_real_unfinished_file = installer._unfinished_file
 
 
 def _refuse(what: str):
@@ -27,12 +29,27 @@ def _guarded_start(self):
     return _real_start(self)
 
 
+def _markers_in(folder):
+    """A pretend install's "unfinished" marker never lands beside a real engine, which would
+    then count as not installed; nor does a real one there change what a test sees."""
+
+    def unfinished_file(engine, what):
+        path = _real_unfinished_file(engine, what)
+        if path is None or path.parent.resolve() != REAL_ENGINES / engine:
+            return path
+        folder.mkdir(exist_ok=True)
+        return folder / f"{engine}{path.name}"
+
+    return unfinished_file
+
+
 @pytest.fixture(autouse=True)
 def _no_real_models(request, monkeypatch, tmp_path):
     if request.node.get_closest_marker("gpu"):
         return
     monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:9")  # nothing listens: refused at once
     monkeypatch.setattr(worker.EngineWorker, "start", _guarded_start)
+    monkeypatch.setattr(installer, "_unfinished_file", _markers_in(tmp_path / "engine-markers"))
     monkeypatch.setattr(whisper, "import_whisper_model", _refuse("Whisper model"))
     # tests' fake writers name their own people (test_names.py has the ones picked at random)
     monkeypatch.setattr("steno_dictation.generate.names.pick", lambda *a, **k: None)

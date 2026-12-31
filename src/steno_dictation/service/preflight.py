@@ -76,9 +76,21 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
     ``will_write``: scripts get written even if they're there now (Rewrite, or earlier
     scripts moved away first), so the writer must be ready. ``rerecord``: recordings are made
     again even if they're there now."""
-    from steno_dictation.jobs import is_copy, script_source, speed_mismatch, word_conflicts
+    from steno_dictation.credentials import WRITER_PROVIDERS, key_status
+    from steno_dictation.jobs import (
+        is_copy,
+        recording_minutes,
+        script_source,
+        speed_mismatch,
+        word_conflicts,
+    )
     from steno_dictation.service import runpod
-    from steno_dictation.service.recommend import ENGINE_SPECS, SETUP_ENGINES, engine_installed
+    from steno_dictation.service.recommend import (
+        CLOUD_NAMES,
+        ENGINE_SPECS,
+        SETUP_ENGINES,
+        engine_installed,
+    )
 
     out = Preflight()
     out_dir = Path(out_dir)
@@ -118,6 +130,14 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
                     "No script writer is downloaded yet. Download one in Set up "
                     "(Gemma 4 is the default)."
                 )
+
+    who = job.llm.provider
+    if needs_writing and who in WRITER_PROVIDERS and not job.llm.base_url:
+        if key_status(who).secret is None:
+            out.problems.append(
+                f"There's no key for {CLOUD_NAMES[who]}, which is to write the scripts. Add one in "
+                "Settings → Cloud script writers, or pick another writer in step 2, Write script."
+            )
 
     downloads_gb = 0.0
     rented = job.compute == "runpod"  # nothing below needs this computer's graphics card
@@ -173,7 +193,7 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
                 )
 
         # disk space: the recordings, plus any first-time model downloads
-        minutes = sum(v.length() for v in job.variants)
+        minutes = sum(recording_minutes(job, v) for v in job.variants)
         need = minutes * MB_PER_MINUTE / 1000 + HEADROOM_GB
         free = _free_gb(out_dir)
         if free is not None and free < need:

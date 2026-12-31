@@ -323,3 +323,30 @@ def _take_again(folder: Path, n_utts: int, step: float = 10.0) -> None:
              f"other {i}", "start_s": i * step, "end_s": (i + 1) * step}
             for i in range(n_utts)]  # fmt: skip
     files.timeline.write_text(json.dumps({"utterances": utts}), encoding="utf-8")
+
+
+def test_a_plan_whose_pictures_arent_all_drawn_is_kept(tmp_path):
+    """2026-12-31: after a Stop, or an edit of the descriptions, they were written anew and the
+    pictures already drawn kept: half of them showed other people and places."""
+    take = _take(tmp_path / "t", 14)
+    illustrate.describe_scenes([take], LLM(["a", "b", "c"]), seed=0, log=lambda s: 0)
+    plan = Take(take).illustrations
+    plan.write_text(plan.read_text(encoding="utf-8").replace('"b"', '"mine"'), encoding="utf-8")
+    (Take(take).pictures / "scene_01.png").write_bytes(b"PNG")
+    llm = LLM(["x", "y", "z"])
+    assert illustrate.describe_scenes([take], llm, seed=0, log=lambda s: 0) == {}
+    assert llm.prompts == [] and '"mine"' in plan.read_text(encoding="utf-8")
+
+
+def test_an_engine_started_again_gets_every_prompt_left(monkeypatch):
+    """Not one at a time: each would load the big text encoder again, beside the painter."""
+    from steno_dictation import imagegen
+
+    sent = []
+    monkeypatch.setattr(imagegen, "EngineWorker", lambda name: None)
+    monkeypatch.setattr(imagegen, "call_retrying", lambda w, op, n, **kw: sent.append((op, kw)))
+    images = imagegen.ImageGenerator()
+    images.prepare(["a", "b", "c"])
+    for p in "ab":
+        images.generate([{"prompt": p}])
+    assert [kw["prompts"] for _, kw in sent] == [["a", "b", "c"], ["a", "b", "c"], ["b", "c"]]

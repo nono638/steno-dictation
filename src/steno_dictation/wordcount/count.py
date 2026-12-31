@@ -13,8 +13,9 @@ from steno_dictation.wordcount.syllables import MisakiSyllableCounter, SyllableC
 
 NCRA_SYLLABLES_PER_WORD = 1.4
 
-# A written word: alphanumerics joined by internal ' . : , - ("don't", "a.m", "10:30", "1,000")
-_WORD = re.compile(r"[A-Za-z0-9]+(?:['’.:,\-][A-Za-z0-9]+)*")
+# A written word: letters (accented ones too) and digits joined by internal ' . : , -
+# ("don't", "a.m", "10:30", "1,000", "García")
+_WORD = re.compile(r"[^\W_]+(?:['’.:,\-][^\W_]+)*")
 
 
 class CountMethod(StrEnum):

@@ -187,8 +187,12 @@ _SUFFIX = re.compile(r"(?:,?\s+(?:Jr|JR|Sr|SR|II|III|IV|Esq|ESQ|Ph\.?D|M\.?D|R\.
 
 def _surname(name: str) -> str:
     """The last word of a name that isn't "Jr.", "III", "M.D.", ... ("" if there is none)."""
-    words = re.findall(r"[^\W\d_](?:[^\W\d_]|['’\-])*", _SUFFIX.sub("", (name or "").strip()))
-    return words[-1] if words else ""
+    whole = _SUFFIX.sub("", (name or "").strip())
+    words = re.findall(r"[^\W\d_](?:[^\W\d_]|['’\-])*", whole)
+    if not words:
+        return ""
+    saint = re.search(rf"\b(St|Ste)\.?\s+{re.escape(words[-1])}$", whole, re.I)  # "St. Clair"
+    return f"{saint[1]}. {words[-1]}" if saint else words[-1]
 
 
 def _last_name(name: str, fallback: str) -> str:
@@ -251,8 +255,10 @@ def _cast_header(caption: str, cast: list[dict]) -> str:
     return f"Case: {caption}\nCast (use exactly these labels):\n" + "\n".join(rows)
 
 
-# Two turns on one line ("Q. Did you see him? A. Yes."): a sentence's end, then "Q. " or "A. ".
-_NEXT_TURN = re.compile(r"[.?!][\"')\]]*\s+(?=[QA]\.\s+\S)")
+# Two turns on one line ("Q. Did you see him? A. Yes."): a sentence's end, then "Q. ", "A. ",
+# or a speaker's label ("Objection. THE COURT: Sustained.").
+_NEXT_TURN = re.compile(
+    rf"[.?!][\"')\]]*\s+(?=[QA]\.\s+\S|(?P<label>THE COURT|THE WITNESS|(?:BY )?{NAME}):\s+\S)")
 # Words that end in a period without ending the sentence before a "Q."/"A." (initials are
 # checked apart): "Mr. Q. Lee". "p.m." and the like do end sentences ("at 6 p.m. Q. Why?").
 _NOT_AN_END = {"mr", "mrs", "ms", "dr", "st", "no", "vs", "mt", "fig", "e.g", "i.e", "approx"}
@@ -261,6 +267,11 @@ _NAME_THEN_Q = re.compile(rf"^({NAME}):\s+(?=Q[.:]\s)")  # "MR. HARRIS: Q. Where
 # "BY MS. OKAFOR" with no colon, or under a heading: "CROSS-EXAMINATION BY MS. OKAFOR:"
 _BY_ALONE = re.compile(rf"^(?:[A-Z][A-Z\- ]*EXAMINATION\s+)?(BY {NAME})\s*:?$")
 _TIGHT_QA = re.compile(r"^([QA])\.(?=[^\s.])(?![A-Za-z]\.)")  # "Q.Where?", not "A.M."
+
+
+def _exhibit_no(words: list[str]) -> bool:
+    """Whether the last word, "No.", is short for "number" ("Exhibit No."), not the answer no."""
+    return len(words) > 1 and words[-1].startswith("No") and words[-2][-1] not in ".,;:?!-—"
 
 
 def _split_turns(line: str) -> list[str]:
@@ -279,9 +290,12 @@ def _split_turns(line: str) -> list[str]:
     for m in _NEXT_TURN.finditer(line):
         before = line[start : m.start() + 1].split()
         last = before[-1].rstrip(".?!\"')]").lower() if before else ""
-        if line[m.start()] == "." and (len(last) == 1 or last in _NOT_AN_END):
+        if last == "no" and not _exhibit_no(before):
+            last = ""  # "A. No. Q. Why not?": an answer, not "Exhibit No."
+        if m["label"] is None and line[m.start()] == "." and (
+                len(last) == 1 or last in _NOT_AN_END):  # fmt: skip
             continue
-        if line[start : start + 2] == line[m.end() : m.end() + 2]:  # "A." ... "A."
+        if line[start : start + 2] == line[m.end() : m.end() + 2] in ("Q.", "A."):  # "A." ... "A."
             continue
         out.append(line[start : m.end()].strip())
         start = m.end()
@@ -513,12 +527,37 @@ def who_asks(lines: list[str]) -> str:
     return next((ln[3:].rstrip(":") for ln in reversed(lines) if ln.startswith("BY ")), "")
 
 
+_HEADING = re.compile(r"#{1,6}\s")
+_LONE_LABEL = re.compile(rf"^(?:[QA][.:]|(?:THE COURT|THE WITNESS|{NAME}):)$")
+
+
+def _with_their_labels(lines: list[str]) -> list[str]:
+    """A label the writer put on a line of its own gets the words of the lines after it, up to
+    the next label (or a heading, or a note in brackets)."""
+    out: list[str] = []
+    lone = False  # the last turn's label stood alone
+    for line in filter(None, lines):
+        if _LONE_LABEL.match(line):
+            lone = True
+            out.append(line)
+        elif lone and not (starts_turn(line) or _HEADING.match(line) or _BY_ALONE.match(line) or
+                           line[0] in "([" or line.isupper() and " " in line):  # fmt: skip
+            out[-1] += f" {line}"
+        else:
+            lone = False
+            out.append(line)
+    return [ln for ln in out if not _LONE_LABEL.match(ln)]
+
+
 def clean_chunk(text: str, category: str, designations: set[str]) -> tuple[list[str], int]:
     """Keep well-formed lines; returns (lines, dropped count)."""
     out, dropped = [], 0
-    for raw in _strip_fences(text).splitlines():
-        line = re.sub(r"\s+", " ", raw).strip()
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in _strip_fences(text).splitlines()]
+    for line in _with_their_labels(lines) if category == "qa" else lines:
         if not line:
+            continue
+        if _HEADING.match(line):  # "# The Harbor at Dawn": not to be read aloud
+            dropped += 1
             continue
         if category == "qa":
             line = _BY_ALONE.sub(r"\1:", line)
@@ -671,14 +710,24 @@ def render_text(lines: list[str], category: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+_SENTENCE_END = re.compile(r"[.?!:;…][\"'”’)\]]*$")
+
+
 def trim_script_text(text: str, category: str, target: float, method: CountMethod) -> str:
     """Shorten a finished script (e.g. a 10-minute draft rendered as a 5-minute take) at a
     turn or sentence boundary; scripts already within 5% of ``target`` come back unchanged."""
     if script_words(text, method) <= 1.05 * target:
         return text
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if category == "qa":
-        lines = [_QA_COLON.sub(r"\1. ", ln) for ln in lines]
+    if category == "qa":  # one line per turn: a hand-edited script's turns can run over several
+        lines = parse_script(text).answer_key().splitlines()
+    else:
+        lines = []
+        for ln in (ln.strip() for ln in text.splitlines() if ln.strip()):
+            # a sentence over several lines (verse without full stops still breaks somewhere)
+            if lines and not _SENTENCE_END.search(lines[-1]) and len(lines[-1].split()) < 60:
+                lines[-1] += f" {ln}"
+            else:
+                lines.append(ln)
     if category == "jury_charge" and lines and lines[0].startswith("THE COURT:"):
         lines[0] = lines[0].removeprefix("THE COURT:").strip()
     return render_text(trim_to_target(lines, category, target, method), category)

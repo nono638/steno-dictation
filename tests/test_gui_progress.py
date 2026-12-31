@@ -475,3 +475,15 @@ def test_an_edit_that_cant_be_saved_keeps_the_dialog_open(qtbot, tmp_path, monke
         problem.close()
         dlg.reject()
     assert not any(a.note for a in history.attempts())
+
+
+def test_a_tag_with_an_ampersand_is_shown_as_its_written(qtbot):
+    from steno_dictation.gui.grading_widgets import TagPicker
+
+    picker = TagPicker(manage=False)
+    qtbot.addWidget(picker)
+    picker.set_names(["Q&A"])
+    shown = picker._buttons["Q&A"]
+    assert shown.text() == "Q&&A" and shown.shortcut().isEmpty()  # a lone & is Alt+A, unseen
+    shown.click()
+    assert picker.selected() == ["Q&A"]

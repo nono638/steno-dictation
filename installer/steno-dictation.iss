@@ -15,8 +15,8 @@
 ;   a Stop button can end it (what's downloaded stays in uv's cache for the next try);
 ;   install-progress.ps1 measures how far it has got for the progress bar (sizes from
 ;   download-size.txt, which build.ps1 writes);
-; - waits for a running copy of the app to close first (the app holds the AppMutex), since
-;   its files in the environment would be locked;
+; - waits for a running copy of the app to close first (the app and its steno
+;   command each hold an AppMutex), since its files in the environment would be locked;
 ; - the voice engines and models are installed from the app's Set up page, when clicked.
 ;
 ; Release practices (researched 2026-11-03, docs/findings/2026-11-03-installer-release.md):
@@ -82,7 +82,7 @@ ExtraDiskSpaceRequired=1500000000
 SetupIconFile=stage\src\steno_dictation\gui\assets\steno.ico
 UninstallDisplayIcon={#AppIcon}
 UninstallDisplayName={#AppName}
-AppMutex=StenoDictation.Running
+AppMutex=StenoDictation.Running,StenoDictation.Command
 CloseApplications=yes
 ; Windows 10 1809: the oldest Qt 6 supports
 MinVersion=10.0.17763
@@ -1016,7 +1016,7 @@ var
   Waited: Integer;
 begin
   Waited := 0;
-  while CheckForMutexes('StenoDictation.Running') do
+  while CheckForMutexes('StenoDictation.Running,StenoDictation.Command') do
   begin
     if WizardSilent then
     begin
@@ -1025,7 +1025,8 @@ begin
       Sleep(100);
       Waited := Waited + 1;
     end
-    else if MsgBox('Steno Dictation Generator is open. Close it, then click OK: Setup can''t ' +
+    else if MsgBox('Steno Dictation Generator is open, or one of its steno commands is running. ' +
+                   'Close it, then click OK: Setup can''t ' +
                    'install the app''s components while it''s running.', mbError,
                    MB_OKCANCEL) = IDCANCEL then
       Exit;

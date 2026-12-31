@@ -103,11 +103,13 @@ def recording_dir(out_dir: Path, name: str) -> Path:
 
 def script_meta(script: Path) -> Path:
     """The ``script.json`` that goes with a script file: next to it in a draft folder, in
-    ``details/`` in a recording folder."""
+    ``details/`` in a recording folder. ``steno generate`` writes many scripts in one folder,
+    so there it has the script's own name (``qa_0.txt``: ``qa_0.json``)."""
     script = Path(script)
     if script.parent.parent.name == RECORDINGS:
         return Take(script.parent).meta
-    return script.with_name(SCRIPT_META)
+    own = script.with_suffix(".json")
+    return own if "cast" in read_json(own) else script.with_name(SCRIPT_META)
 
 
 def read_json(path: Path) -> dict:
@@ -356,8 +358,8 @@ def migrate_job(out_dir: Path) -> list[Path]:
     videos, MP3s, and answer keys move to ``media/``. Nothing is overwritten or deleted.
     Returns what moved (empty when it's already in shape)."""
     out_dir, moved = Path(out_dir), []
-    if not out_dir.is_dir():
-        return moved
+    if not out_dir.is_dir() or Take(out_dir).timeline.is_file():
+        return moved  # a recording kept here itself (steno take --out), not a job: leave it whole
     old = out_dir / _LEGACY_DRAFTS
     if old.is_dir():
         for child in sorted(old.iterdir()):

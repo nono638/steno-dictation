@@ -47,6 +47,25 @@ Step "the app opens" {
     Get-Process pythonw -ErrorAction SilentlyContinue | Stop-Process -Force
     if ($title -and -not $wrong) { 0 } else { 1 }
 }
+Step "the steno command, set up for rented GPUs only" {  # as docs\cli.md says to start it
+    Set-Alias steno "$env:LOCALAPPDATA\Steno Dictation Generator\venv\Scripts\steno.exe"
+    $bad = 0
+    foreach ($try in @(  # the exit code each should give, and words it should say
+        @(0, "topic", @("--help")),
+        @(2, "Still needed: RunPod", @("setup")),
+        @(0, "1 idea", @("ideas", "--random")),
+        @(1, "on a rented GPU", @("make", "--script", "C:\in\script.txt", "--wpm", "180", "--dry-run")),
+        @(1, "steno make --script", @("take", "C:\in\script.txt", "--wpm", "180")))) {
+        $code, $words, $line = $try
+        $said = (steno @line 2>&1 | ForEach-Object { "$_" }) -join "`n"
+        if ($LASTEXITCODE -ne $code -or $said -notmatch $words) {
+            $bad = 1
+            "steno $line gave exit code ${LASTEXITCODE}, not ${code}, or didn't say '$words':"
+            $said -split "`n"
+        }
+    }
+    $bad
+}
 if (Test-Path C:\in\voices) {
     New-Item -ItemType File C:\out\runtime-wanted.txt | Out-Null
     while (-not (Test-Path C:\out\runtime-installed.txt)) { Start-Sleep 1 }

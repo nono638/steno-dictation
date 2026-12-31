@@ -225,6 +225,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         self._cancelled = False  # Cancel was pressed for the running installer
         self._pull: _Pull | None = None
         self._cancel_pull = False
+        self._pull_name = ""  # the writer being downloaded
         self._gpu_libs_added = False  # added this session: the app needs a restart
         state.system.updated.connect(self.refresh)
         state.run_changed.connect(self._run_changed)
@@ -538,7 +539,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         pull = _Pull(self)
         pull.progress.connect(self._pull_progress)
         pull.finished.connect(self._pull_done)
-        self._pull = pull
+        self._pull, self._pull_name = pull, name
         row.problem = ""
         row.set(None, f"Downloading {name}…", "Cancel")
         log.info("downloading the script writer %s: started", name)
@@ -581,9 +582,9 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
             from steno_dictation.applog import log_problem
             from steno_dictation.errors import explain
 
-            why = explain(error)
-            log_problem("Downloading the script writer", why.message, why.details)
-            row.problem = f"The last try didn't finish. {why.message}"
+            why = installer.pull_problem(error, self._pull_name)
+            log_problem("Downloading the script writer", why, explain(error).details)
+            row.problem = f"The last try didn't finish. {why}"
         else:
             log.info("downloading the script writer: %s",
                      "cancelled" if self._cancel_pull else "finished")  # fmt: skip

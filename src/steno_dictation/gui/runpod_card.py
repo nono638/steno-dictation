@@ -544,10 +544,11 @@ def rental_note(state, minutes: float) -> str:
 
 
 def _recording_minutes(state) -> float:
-    from steno_dictation.jobs import JobError, parse_job
+    from steno_dictation.jobs import JobError, parse_job, recording_minutes
 
     try:
-        return sum(v.length() for v in parse_job(state.job_yaml()).variants)
+        job = parse_job(state.job_yaml())
+        return sum(recording_minutes(job, v) for v in job.variants)
     except (JobError, ValueError):
         return 0.0
 

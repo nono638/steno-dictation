@@ -25,13 +25,12 @@ def read_transcript(path: Path) -> str:
                         "paste it in.")  # fmt: skip
     if path.stat().st_size > MAX_BYTES:
         raise UserError(f"{path.name} is too big to be a transcript.")
-    if suffix == ".txt":
-        return decode_text(path.read_bytes())
-    if suffix == ".rtf":
-        from striprtf.striprtf import rtf_to_text
-
-        text = rtf_to_text(_without_bullets(_without_hidden(_rtf_source(path.read_bytes()))))
-        return text.replace("|", "\t")  # striprtf ends each table cell with "|"
+    if suffix in (".txt", ".rtf"):
+        text = _text_or_rtf(path, suffix)
+        if not text.strip():
+            raise UserError(f"{path.name} is empty: there's no transcript in it. Save it from your "
+                            "CAT software again, then open that file.")  # fmt: skip
+        return text
     if suffix == ".docx":
         text = _docx_text(path)
     else:
@@ -44,6 +43,15 @@ def read_transcript(path: Path) -> str:
         raise UserError(f"{path.name} has no text in it (it may be a scanned picture). Save the "
                         "transcript from your CAT software as text or RTF instead.")  # fmt: skip
     return text
+
+
+def _text_or_rtf(path: Path, suffix: str) -> str:
+    if suffix == ".txt":
+        return decode_text(path.read_bytes())
+    from striprtf.striprtf import rtf_to_text
+
+    text = rtf_to_text(_without_bullets(_without_hidden(_rtf_source(path.read_bytes()))))
+    return text.replace("|", "\t")  # striprtf ends each table cell with "|"
 
 
 def decode_text(raw: bytes) -> str:
@@ -109,6 +117,9 @@ _HIDING = re.compile(r"\\(?:deleted|v)(?![a-zA-Z])")
 _CONTROL = re.compile(r"\\([a-zA-Z]+)(-?\d+)? ?|\\'[0-9a-fA-F]{2}|\\.", re.S)
 
 
+_OPEN_WORD = re.compile(r"\\[a-zA-Z]+(?:-?\d+)?$")  # a control word nothing has ended yet
+
+
 def _without_hidden(src: str) -> str:
     """RTF without its hidden text (``\\v``: some CAT programs hide the steno there) and
     tracked deletions (``\\deleted``), which striprtf would keep as words. Control words and
@@ -137,6 +148,11 @@ def _without_hidden(src: str) -> str:
             word, arg = m.group(1), m.group(2)
             if word in ("v", "deleted"):
                 hidden = arg != "0"
+                if out and _OPEN_WORD.search(out[-1]):  # "\par\v0 A." mustn't become "\parA."
+                    out.append(" ")
+            elif word == "plain":  # back to ordinary letters, which aren't hidden
+                hidden = False
+                out.append(m.group())
             elif not (hidden and (word == "u" or not word) and m.group() not in ("\\\n", "\\\r")):
                 out.append(m.group())
             i = m.end()

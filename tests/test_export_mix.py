@@ -421,3 +421,20 @@ def test_breaths_clicks_and_the_words_own_edges_dont_move_the_trim():
     assert kept(0.1 * rng.standard_normal(30)) == near  # a click
     assert kept(0.1 * rng.standard_normal(600)) == near  # long: the detector heard it, not speech
     assert kept(0.1 * rng.standard_normal(200), apart_s=0) == near  # the segment's own onset
+
+
+def test_ffmpeg_never_reads_what_is_typed_or_piped_to_the_command(tmp_path):
+    """2026-12-31: a "q" there made it stop early and say it had worked: a short MP3."""
+    import subprocess
+    import sys
+
+    import numpy as np
+    import soundfile as sf
+
+    wav, mp3 = tmp_path / "a.wav", tmp_path / "a.mp3"
+    sf.write(wav, np.zeros(24000 * 600, dtype="float32"), 24000)
+    code = ("import sys; from pathlib import Path; from steno_dictation.pipeline.export import "
+            "write_mp3; write_mp3(Path(sys.argv[1]), Path(sys.argv[2]))")  # fmt: skip
+    subprocess.run([sys.executable, "-c", code, str(wav), str(mp3)], input=b"q" * 5000,
+                   check=True, timeout=120)  # fmt: skip
+    assert sf.info(mp3).duration > 599

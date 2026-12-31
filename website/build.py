@@ -75,6 +75,8 @@ GROUPS = (
         Doc("cloud-writers", "Claude and ChatGPT", HELP + "cloud.md",
             "Writing scripts with Claude or ChatGPT and your own API key.",
             ("Cloud script writers",)),
+        Doc("command-line", "The command line", "docs/cli.md",
+            "Making recordings with one command, or one step at a time."),
     )),
     ("Answers", (
         Doc("faq", "Questions", "docs/faq.md", "Short answers to common questions."),

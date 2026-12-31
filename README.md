@@ -59,6 +59,9 @@ part of Help that explains them.
 The built-in Help (and [docs/user-guide.md](docs/user-guide.md)) covers everything else,
 including *How the app works* for the curious.
 
+Prefer a terminal? `steno make --idea "..." --wpm 200` does it all in one command, and each step
+has a command of its own: [docs/cli.md](docs/cli.md).
+
 ## For developers
 
 The app is Python 3.12 with a PySide6 desktop interface. Everything stays inside the project

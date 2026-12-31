@@ -207,3 +207,18 @@ def test_text_file_with_one_stray_windows_byte(tmp_path):
     raw = "A. I don’t know. Café.".encode() + b" \x96 end."
     (tmp_path / "t.txt").write_bytes(raw)
     assert read_transcript(tmp_path / "t.txt") == "A. I don’t know. Café. – end."
+
+
+def test_rtf_plain_ends_hidden_text(tmp_path):
+    """2026-12-31: everything after it was dropped, and graded as not written."""
+    from steno_dictation.grading.files import read_transcript
+
+    rtf = (r"{\rtf1\ansi\pard\plain {\v STKPWHR}Q.\tab Where?\par \pard\plain\v TPHO\plain "
+           r"A.\tab Home.\par Q.\tab And then?\par}")  # fmt: skip
+    (tmp_path / "t.rtf").write_text(rtf, encoding="ascii")
+    lines = read_transcript(tmp_path / "t.rtf").split("\n")
+    assert lines[:3] == ["Q.\tWhere?", "A.\tHome.", "Q.\tAnd then?"]
+    # nor does the word after it join the code before it
+    rtf = r"{\rtf1\ansi\pard Q.\tab\v WR-\v0 Where?\par\v H-PL\v0 A. Home.\par}"
+    (tmp_path / "t.rtf").write_text(rtf, encoding="ascii")
+    assert read_transcript(tmp_path / "t.rtf").split("\n")[:2] == ["Q.\tWhere?", "A. Home."]

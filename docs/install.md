@@ -114,7 +114,8 @@ Where things go:
 
 ## Updating
 
-Close the app, then run the new installer over the old one (it waits for the app to close).
+Close the app, then run the new installer over the old one (it waits for the app, and any `steno` command,
+to finish).
 Your jobs, recordings, and downloads are kept. Versions before 0.5 saved jobs in
 `Documents\Steno Dictation Generator`; the app keeps using that folder until you move your jobs
 (Settings → *Where jobs are saved* → **Move my jobs**): it copies everything, checks the copy,
@@ -123,8 +124,9 @@ then deletes the old folder, and the app starts again to use the new one.
 ## Command line
 
 The installed app also has a command-line tool, `steno`, in
-`%LOCALAPPDATA%\Steno Dictation Generator\venv\Scripts\steno.exe` (e.g. `steno count --text "..."`).
-It isn't on the PATH; run it by its full path.
+`%LOCALAPPDATA%\Steno Dictation Generator\venv\Scripts\steno.exe`. It does everything the window
+does, in one command (`steno make --idea "..."`) or a step at a time. It isn't on the PATH; run it by
+its full path, or give it a short name: see [The command line](cli.md).
 
 ## Uninstalling
 
@@ -161,5 +163,6 @@ The first time, it downloads the voice data (about 4.5 GB). The recording goes i
 `outputs\takes\qa_testimony_180`. Ctrl+C stops it. The app gives up if the voice engine shows no
 sign of life for an hour, twice in a row, which a slow processor can cause.
 
-If that works, `steno batch` makes the recordings in a job file, such as the ones in
-`examples/jobs`. Most of those also need a script writer, and Ollama is slow on a processor too.
+If that works, `steno make` writes and records a script from a topic
+([The command line](cli.md)), and `steno batch` makes the recordings in a job file, such as the
+ones in `examples/jobs`. Most of those also need a script writer, and Ollama is slow on a processor too.

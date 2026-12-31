@@ -232,6 +232,9 @@ kept on this computer: **Open an earlier script** brings one back to read, edit,
             if hasattr(win, "open_compare"):
                 win.open_compare(self.viewer.path)
 
+    def editors(self):
+        return [self.record_btn]
+
     def done(self) -> bool:
         planned = self._planned or []
         return bool(planned) and all(written(self.state, p) for _, p in planned)

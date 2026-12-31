@@ -249,15 +249,17 @@ class AppState(QObject):
                 return default
         return node
 
-    def set(self, path: tuple, value, source: str = "") -> None:
+    def set(self, path: tuple, value, source: str = "", with_last: bool = False) -> None:
         """Set a value (None removes the key, so the job's default applies). The value it has
         already is no edit: leaving a field untouched mustn't mark the job unsaved or clear
-        Redo. So give it a changed copy, never the job's own list or dict changed in place."""
+        Redo. So give it a changed copy, never the job's own list or dict changed in place.
+        ``with_last``: it follows from the edit just made, and Undo takes both back at once."""
         if self.locked:
             return  # belt and braces: editors are disabled while a run is active
         if self._has(path, value):
             return
-        self._remember(path)
+        if not with_last:
+            self._remember(path)
         node = self.job
         for key in path[:-1]:
             node = node.setdefault(key, {}) if isinstance(node, dict) else node[key]

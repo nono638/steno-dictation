@@ -28,4 +28,4 @@ here, so you can read them without the app:
 The *Voice engines* topic is made by the app from its own list of engines, so it is only in
 the app.
 
-Also: [Installing](install.md) and the [FAQ](faq.md).
+Also: [Installing](install.md), [The command line](cli.md), and the [FAQ](faq.md).

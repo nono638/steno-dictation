@@ -842,3 +842,19 @@ def test_copied_wording_is_noticed_whichever_apostrophes_it_has():
     (run,) = verbatim_runs(said, [source])
     assert run == said.lower()
     assert contains_run(said.replace("'", "’"), run)
+
+
+@pytest.mark.parametrize("charset, says", [
+    ("windows-1252", '<meta charset="windows-1252">'), ("windows-1252", ""),
+    ("utf-8", '<meta charset="windows-1252">'),  # wrong about itself
+    ("cp1250", '<meta http-equiv="Content-Type" content="text/html; charset=windows-1250">'),
+    ("windows-1252", '<meta charset="no-such-set">'),
+    ("windows-1252", '<meta charset="iso-8859-1">'),  # what nearly all such pages really are
+])  # fmt: skip
+def test_a_saved_page_is_read_in_its_own_character_set(tmp_path, charset, says):
+    name = "Łukasz" if charset == "cp1250" else "García"
+    body = f"<p>{name} said “it’s over” near the café, and then left. " * 8
+    page = tmp_path / "page.html"
+    page.write_bytes(f"<html><head>{says}</head><body>{body}</body></html>".encode(charset))
+    text = sources.read_file(page).text
+    assert name in text and "“it’s over”" in text and "café" in text and "�" not in text

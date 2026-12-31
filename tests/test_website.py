@@ -240,7 +240,8 @@ def test_the_public_copy_has_the_site_and_not_the_internal_notes():
     assert {"website/build.py", "website/landing.html", "website/static/style.css",
             ".github/workflows/website.yml", "docs/install.md"} <= public  # fmt: skip
     assert not {p for p in public if p.startswith("docs/")} - {
-        "docs/install.md", "docs/user-guide.md", "docs/faq.md", "docs/llm-and-keys.md"}  # fmt: skip
+        "docs/install.md", "docs/user-guide.md", "docs/faq.md", "docs/llm-and-keys.md",
+        "docs/cli.md"}  # fmt: skip
 
 
 @pytest.mark.skipif(not EXPORT.exists(), reason="only in the development repository")

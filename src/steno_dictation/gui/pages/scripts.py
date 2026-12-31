@@ -256,7 +256,7 @@ Then read them in **Review script**: they're AI-written and not fact-checked."""
                 v.pop("wpm", None)
                 changed = True
         if changed:
-            self.state.set(("variants",), takes, self.src)
+            self.state.set(("variants",), takes, self.src, with_last=True)
 
     def _on_job_changed(self, source: str) -> None:
         if source != self.src:

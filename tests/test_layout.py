@@ -52,6 +52,16 @@ def migrated(tmp_path):
     return job
 
 
+def test_a_recording_kept_among_the_jobs_is_not_taken_for_an_old_job(tmp_path):
+    """`steno take --out outputs/jobs/x`: its details/ look like an old recording's folder."""
+    take = Take(tmp_path / "x")
+    take.details.mkdir(parents=True)
+    take.timeline.write_text("{}", encoding="utf-8")
+    take.script.write_text("Q. Hi?", encoding="utf-8")
+    assert migrate_job(take.folder) == []
+    assert take.timeline.is_file() and not (take.folder / "recordings").exists()
+
+
 def test_an_old_jobs_drafts_become_its_scripts(migrated):
     job = migrated
     assert not (job / "drafts").exists()

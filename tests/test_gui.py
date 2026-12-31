@@ -474,6 +474,9 @@ def test_an_earlier_script_opened_and_recorded_is_named_with_its_date(qtbot, tmp
     item = page.list.currentItem()
     assert "earlier script" in item.text() and page.viewer.path == script
     assert page.record_btn.isVisibleTo(page)
+    page.set_locked(True)  # a run is going: it can't be added to the job
+    assert not page.record_btn.isEnabled()
+    page.set_locked(False)
     page.record_btn.click()
     take = win.state.get("variants")[-1]
     assert take["script"] == str(script) and take["category"] == "qa"
@@ -601,6 +604,9 @@ def test_renaming_a_draft_set_renames_the_takes_that_use_it(qtbot, tmp_path):
     assert win.state.job["drafts"][0]["name"] == "lit1"
     assert [v["draft"] for v in win.state.job["variants"]] == ["lit1", "lit1-2"]
     assert win.state.validate() == ""
+    win.state.undo()  # one step: undoing only the recordings' half left a broken job
+    assert win.state.job["drafts"][0]["name"] == "qa" and win.state.validate() == ""
+    assert [v["draft"] for v in win.state.job["variants"]] == ["qa", "qa-2"]
 
 
 def test_changing_a_set_leaves_recordings_of_another_set_named_like_its_scripts(qtbot, tmp_path):
@@ -1420,6 +1426,22 @@ def test_a_failed_writer_download_offers_to_try_again_or_a_cloud_writer(
     assert row.action.text() == "Try again" and row.extra.text() == "Use a cloud writer…"
     row.extra.click()
     assert win.current_page is win.pages["settings"]
+
+
+def test_a_dropped_writer_download_says_the_download_stopped(qtbot, tmp_path, monkeypatch):
+    """Not "the script writer returned an error": nothing was being written."""
+    from steno_dictation.llm.base import LLMError
+    from steno_dictation.service import installer
+
+    def dropped(*_, **__):
+        raise LLMError("The download kept stopping. Check the internet connection.")
+
+    monkeypatch.setattr(installer, "pull_model", dropped)
+    _win, page, row = _writer_row(qtbot, tmp_path, monkeypatch)
+    row.action.click()
+    qtbot.waitUntil(lambda: page._pull is None, timeout=5000)
+    assert "The download kept stopping" in row.status.text()
+    assert "instead of a reply" not in row.status.text()
 
 
 KEY = "sk-ant-" + "a1b2c3d4" * 4  # an API key, in a problem's details

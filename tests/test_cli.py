@@ -14,9 +14,12 @@ KEY = "Q. Where were you?\nA. At home.\nQ. Who was there?\nA. My brother.\n"
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
-    """No real keys file, environment keys, or outputs folder."""
+    """No real keys file, environment keys, outputs folder, or run lock."""
+    import steno_dictation.service.jobservice as js
     from steno_dictation import layout
 
+    real_locks = js.RunLocks
+    monkeypatch.setattr(js, "RunLocks", lambda out: real_locks(out, tmp_path / "run.lock"))
     monkeypatch.setenv("STENO_KEYS_FILE", str(tmp_path / "keys.env"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -36,6 +39,22 @@ def test_unknown_or_missing_arguments_are_usage_errors(capsys, argv, said):
     with pytest.raises(SystemExit) as e:
         main(argv)
     assert e.value.code == 2 and said in capsys.readouterr().err
+
+
+def test_output_sent_to_a_file_survives_letters_windows_lacks(tmp_path):
+    """Piped or redirected, Python writes Windows' old character set (cp1252 here)."""
+    import os
+    import subprocess
+    import sys
+
+    source = tmp_path / "s.txt"
+    source.write_text("A fire in Łódź → the witness saw it.", encoding="utf-8")
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "STENO_OUTPUT_DIR": str(tmp_path / "out")}
+    code = "import sys; from steno_dictation.cli import entry; sys.exit(entry(sys.argv[1:]))"
+    r = subprocess.run([sys.executable, "-c", code, "source", str(source)], env=env,
+                       capture_output=True, timeout=120)  # fmt: skip
+    assert r.returncode == 0, r.stderr.decode("cp1252")
+    assert "A fire in ?ód? ? the witness saw it." in r.stdout.decode("cp1252")
 
 
 def test_csv_accepts_powershell_style_lists():
@@ -317,7 +336,9 @@ class FakeGenerator:
         FakeGenerator.requests.append(req)
         return SimpleNamespace(text="Q. Hi?\nA. Hello.\n", calls=[{"step": "plan"}], words=1125.0,
                                keywords=SimpleNamespace(ok=True, summary=lambda: "keywords ok"),
-                               notes=["trimmed 2 lines"])  # fmt: skip
+                               notes=["trimmed 2 lines"], caption="State v. Doe", topic="Burglary",
+                               llm="fake", cast=[{"designation": "A", "name": "Ann Doe",
+                                                  "gender": "female"}])  # fmt: skip
 
 
 def test_generate_writes_the_script_and_unloads_the_writer(tmp_path, monkeypatch, capsys):
@@ -404,7 +425,8 @@ def test_batch_applies_overrides_and_holds_the_run_locks(tmp_path, monkeypatch, 
     assert out == tmp_path / "outputs" / "jobs" / "blood-spatter"
     assert (job.engine, job.llm.provider, job.llm.model, job.asr) == (
         "kokoro", "anthropic", "claude-x", False)  # fmt: skip
-    assert scripts_only and not regenerate and kw == {"rerecord": True, "log": cli._say}
+    assert scripts_only and not regenerate
+    assert kw == {"rent": False, "rerecord": True, "log": cli._say}
     assert FakeLocks.events == [("acquire", out, "steno batch blood-spatter"), ("release", out)]
 
 
@@ -631,6 +653,23 @@ def test_generate_from_a_source_alone_says_what_it_read(writer, capsys):
 def test_generate_writes_for_two_to_four_speakers(writer, n):
     assert main(["generate", "--idea", "x", "--speakers", str(n)]) == 0
     assert FakeGenerator.requests[-1].speakers == n
+
+
+def test_take_knows_who_is_who_in_a_generated_script(writer, tmp_path, monkeypatch, capsys):
+    """Scripts share a folder, so each one's people are saved under its own name."""
+    import steno_dictation.tts as tts
+
+    def no_tts(*a, **kw):
+        raise AssertionError("TTS must not start")
+
+    monkeypatch.setattr(tts, "get_provider", no_tts)
+    script, other = tmp_path / "ann.txt", tmp_path / "other.txt"
+    assert main(["generate", "--idea", "x", "--out", str(script)]) == 0
+    other.write_text(script.read_text(encoding="utf-8"), encoding="utf-8")
+    assert main(["take", str(script), "--wpm", "200", "--voice", "A=judge"]) == 2
+    assert "Ann Doe (A) is a woman, but voice judge is a man's" in capsys.readouterr().err
+    assert main(["take", str(other), "--wpm", "200", "--voice", "A=judge"]) == 1  # got to TTS
+    assert "is a woman" not in capsys.readouterr().err
 
 
 def test_generate_refuses_five_speakers(writer, capsys):

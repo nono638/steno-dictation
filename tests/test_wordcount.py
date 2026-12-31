@@ -265,3 +265,7 @@ def test_syllabic_consonants_in_a_sentence(misaki):
 def test_fire_and_hour_keep_their_counts(misaki):
     """Dictionaries disagree (1 or 2); the counter says 2, as before 2026-11-11."""
     assert (misaki.count("fire"), misaki.count("hour")) == (2, 2)
+
+
+def test_an_accented_name_is_one_word():
+    assert count_words("José García’s naïve résumé").actual_words == 4

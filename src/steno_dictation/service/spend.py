@@ -160,6 +160,11 @@ def _me() -> list:
     return [os.getpid(), psutil.Process().create_time()]
 
 
+def is_mine(job: dict) -> bool:
+    """Whether this process sent the job."""
+    return job.get("owner", [None])[:1] == [os.getpid()] and owner_running(job)
+
+
 def owner_running(job: dict) -> bool:
     """The process that sent this job is still there (and still its own to finish). The start
     time tells a reused process number apart."""

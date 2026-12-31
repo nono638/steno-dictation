@@ -207,7 +207,7 @@ class TagPicker(QWidget):
             b.deleteLater()
         self._buttons = {}
         for n in names:
-            b = QPushButton(n)
+            b = QPushButton(n.replace("&", "&&"))  # a lone & would underline the next letter
             b.setCheckable(True)
             b.setProperty("variant", "toggle")  # an outlined pill, filled when picked
             b.setCursor(Qt.CursorShape.PointingHandCursor)

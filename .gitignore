@@ -2,6 +2,7 @@
 .venv/
 .tools/
 .cache/
+engines/*/.*-unfinished
 
 # Generated audio and reports
 outputs/
