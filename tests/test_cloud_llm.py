@@ -465,7 +465,7 @@ def test_openai_reasoning_models_get_no_temperature_and_room_to_reason(fake_sdks
     call = fake_sdks.made[0].calls[0]
     assert "temperature" not in call
     assert call["reasoning_effort"] == "low"
-    assert call["max_completion_tokens"] >= 600 + REASONING_TOKENS
+    assert call["max_completion_tokens"] == 600 + REASONING_TOKENS
 
 
 def test_reasoning_headroom_is_not_reported_as_the_limit(fake_sdks):

@@ -143,6 +143,7 @@ def test_stop_with_nothing_running_does_nothing(tmp_path):
     svc.start(JOB, tmp_path / "out")
     assert svc.wait(20) is RunState.DONE
     assert svc.stop() is False and svc.info.state is RunState.DONE  # a finished run stays done
+    assert not svc.info.error_details  # nothing failed: nothing for Copy details
 
 
 def test_a_stopped_service_can_run_again(tmp_path, monkeypatch):

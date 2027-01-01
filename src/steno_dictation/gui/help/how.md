@@ -74,8 +74,8 @@ stay here.
 - **A GPU rented from RunPod**, if you choose one. The voices and the speech check run there, so
   the script's text, the voice samples, and the finished sound are sent to RunPod.
   See *Rented cloud GPUs (RunPod)*.
-- **Ollama's online writers**, which are refused unless you allow them in the writer's
-  **Options…**.
+- **Ollama's online writers**, which are refused unless you allow them (Write script →
+  **More options** → **Options…**).
 - **A web page you give as source material.** The app fetches the page itself.
 - **Help → Check for updates.**
 
@@ -108,7 +108,7 @@ is retried and what isn't.
 
 ## The same run twice
 
-A job has a **Repeat number (seed)** (Write script → **Options…**). The same number with the same
-settings gives the same scripts and recordings again. Change it to get different ones from
+A job has a **Repeat number (seed)** (Write script → **More options** → **Options…**). The same
+number with the same settings gives the same scripts and recordings again. Change it to get different ones from
 the same setup. **Make them again** gives each remade recording a new number, so a voice
 that skipped words doesn't skip the same ones again.

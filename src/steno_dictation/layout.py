@@ -283,19 +283,21 @@ def claim_media_name(take: Take, name: str) -> str:
     """Record ``name`` (shortened if the folder's path is long, ``naming.fit_name``, and made
     unique within the job's media folder) as the recording's media name and return it. Names
     other recordings have, and files already in media/, are taken; this recording's own
-    earlier files are removed when its name changes."""
+    earlier files are removed when its name changes (unless a copy of its folder, made by hand,
+    has that name too)."""
     media = take.media_folder
     if media is None:
         raise ValueError(f"{take.folder} is not in a job's recordings folder")
     old = take.media_name
-    taken = {Take(f).media_name for f in media.parent.joinpath(RECORDINGS).iterdir()
-             if f.is_dir() and f != take.folder} - {None}  # fmt: skip
+    others = {Take(f).media_name for f in media.parent.joinpath(RECORDINGS).iterdir()
+              if f.is_dir() and f != take.folder} - {None}  # fmt: skip
+    taken = set(others)
     if media.is_dir():
         taken |= {_media_stem(f.name) for f in media.iterdir() if f.is_file()} - {old}
     # short enough that its longest file, while written, stays under Windows' 260 characters
     name = naming.fit_name(name, media, max(_SHARED, key=len))
     name = naming.unique_name(name, taken)
-    if old and old != name:
+    if old and old != name and old not in others:
         for suffix in _SHARED:
             (media / f"{old}{suffix}").unlink(missing_ok=True)
     media.mkdir(parents=True, exist_ok=True)

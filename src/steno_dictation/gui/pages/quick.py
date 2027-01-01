@@ -2,6 +2,8 @@
 long, and press Make: the app writes one script, picks the voices, and records it. Everything
 it sets can be changed later in the numbered steps."""
 
+import re
+
 import yaml
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -151,7 +153,9 @@ Grade your transcript in step 7."""
 
     def browse_ideas(self) -> None:
         dlg = IdeasDialog([self.kind.currentData()], self, switches_type=True)
-        if dlg.exec() == IdeasDialog.DialogCode.Accepted and dlg.chosen is not None:
+        picked = dlg.exec() == IdeasDialog.DialogCode.Accepted
+        dlg.deleteLater()  # it would stay with the page: one more at every click
+        if picked and dlg.chosen is not None:
             if dlg.chosen.category != self.kind.currentData():  # sets its test speed too
                 self.kind.setCurrentIndex(self.kind.findData(dlg.chosen.category))
             self._put_topic(dlg.chosen.idea)
@@ -242,10 +246,14 @@ Grade your transcript in step 7."""
                 "Quick start replaces the scripts and recordings planned in steps 2 and 4 with "
                 "one script and one recording. Files already made stay where they are, and "
                 "Edit → Undo brings the plans back. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,  # a second Enter mustn't replace them
             )
             != QMessageBox.StandardButton.Yes
         ):
             return
+        if self.plan() != plan:
+            return  # another job was opened while the question was up: Yes wasn't about it
         self.state.set_many(plan, "page:quick")  # one Undo brings all of it back
         win = self.window()
         if hasattr(win, "start_run"):
@@ -256,10 +264,14 @@ Grade your transcript in step 7."""
         drafts = self.state.get("drafts") or []
         variants = self.state.get("variants") or []
         ours = {d.get("name") for d in drafts if isinstance(d, dict)
-                and str(d.get("name", "")).startswith("quick")}  # fmt: skip
+                and re.fullmatch(r"quick(-\d+)?", str(d.get("name", "")))}  # fmt: skip
         return any(not (isinstance(d, dict) and d.get("name") in ours) for d in drafts) or any(
             not (isinstance(v, dict) and v.get("draft") in ours) for v in variants
         )
+
+    def set_locked(self, locked: bool) -> None:
+        super().set_locked(locked)
+        self.voices.setEnabled(not locked and self.kind.currentData() == "qa")
 
     def editors(self):
         return [self.topic, self.surprise, self.browse, self.kind, self.wpm, self.minutes,

@@ -46,8 +46,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from steno_dictation._paths import CACHE_DIR, PROJECT_ROOT
+from steno_dictation.gui.background import CANCELLED, wait_for
+from steno_dictation.gui.guard import DoubleClickGuard
 from steno_dictation.gui.pages import ordered
 from steno_dictation.gui.panels import LogPanel, SystemPanel, TipsPanel
 from steno_dictation.gui.runbar import RunBar
@@ -59,6 +62,7 @@ LAYOUT_VERSION = 2
 JOB_FILTER = "Job files (*.yaml *.yml);;All files (*)"
 APP_TITLE = "Steno Dictation Generator"
 UPDATE_CHECK_DELAY_MS = 5_000  # let the window finish starting first
+AUTOSAVE_WAIT_S = 300.0  # after one that failed
 FIRST_SIZE = QSize(1440, 900)
 MIN_SIZE = QSize(980, 640)  # smaller only on a screen this doesn't fit
 FRAME = QMargins(8, 31, 8, 8)  # Windows' title bar and borders, before the window has its own
@@ -126,8 +130,13 @@ class CompareDock(QDockWidget):
         viewer = self.widget()
         if viewer.modified and not getattr(self, "_asked", False):
             sb = QMessageBox.StandardButton
-            r = QMessageBox.question(self, "Unsaved script edits", "Save the changes to this "
-                                     "script first?", sb.Save | sb.Discard | sb.Cancel)  # fmt: skip
+            # the main window's question, not this panel's: a panel deleted meanwhile would take
+            # the open question with it, and the program down
+            r = QMessageBox.question(self.parentWidget(), "Unsaved script edits", "Save the "
+                                     "changes to this script first?",
+                                     sb.Save | sb.Discard | sb.Cancel)  # fmt: skip
+            if not isValid(self):
+                return
             if r != sb.Discard and (r != sb.Save or not viewer.save()):
                 event.ignore()
                 return
@@ -146,6 +155,12 @@ class MainWindow(QMainWindow):
         self.resize(FIRST_SIZE)
         self.fit_to_screen()
         self._compare_n = 0
+        self._jobs_opened = 0  # goes up whenever another job takes this one's place
+        self._crash_dialog = None  # the one that's open
+        self._autosave_waits_until = 0.0
+        self._handed_over: list[str] = []  # by another launch, for when nothing is open
+        self._hand_over_timer = QTimer(self, singleShot=True, interval=300)
+        self._hand_over_timer.timeout.connect(self._open_handed_over)
         if restore:
             self._load_app_settings()
 
@@ -331,6 +346,7 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not getattr(self, "_watches_screen", False) and self.windowHandle() is not None:
             self._watches_screen = True  # moved to a smaller screen: it must be able to shrink
+            DoubleClickGuard(self)
             self.windowHandle().screenChanged.connect(self._fit_minimum)
 
     # --- building --------------------------------------------------------------------------
@@ -407,7 +423,8 @@ class MainWindow(QMainWindow):
             group.addAction(a)
             theme.addAction(a)
             self.theme_actions[mode] = a
-        self.theme_actions.get(THEME.mode, self.theme_actions["system"]).setChecked(True)
+        self._check_theme()
+        theme.aboutToShow.connect(self._check_theme)  # Settings changes it too
         v.addSeparator()
         reset = self._action(v, "&Reset the panels", self.reset_layout)
         reset.setToolTip("Put the Tips, Computer, and Run log panels back where they started.")
@@ -433,7 +450,7 @@ class MainWindow(QMainWindow):
         from steno_dictation.service import updates
 
         if updates.REPO:  # once the public repository exists
-            self._action(h, "Check for &updates…", self.check_updates)
+            self.act_updates = self._action(h, "Check for &updates…", self.check_updates)
         self._action(h, "&About", self.about)
 
         # At the menu bar's right end, only while a newer version is known
@@ -459,11 +476,15 @@ class MainWindow(QMainWindow):
     def _autosave(self) -> None:
         """Save a job that has a file, every half minute while it has unsaved changes."""
         if (self.state.settings.get("autosave", True) and self.state.dirty
-                and self.state.path is not None and not self.state.run.active):  # fmt: skip
+                and self.state.path is not None and not self.state.run.active
+                and QApplication.activeModalWidget() is None  # it may be asking "Save first?"
+                and time.monotonic() >= self._autosave_waits_until):  # fmt: skip
             try:
                 self.state.save()
             except OSError as e:  # Save (Ctrl+S) shows the problem
                 logging.getLogger("steno.gui").warning("autosave failed: %s", e)
+                # finding that out takes 3 s if another program holds the file: not every 30 s
+                self._autosave_waits_until = time.monotonic() + AUTOSAVE_WAIT_S
 
     def _notify_done(self, info) -> None:
         """A long run ended while the window was in the background: a Windows notification."""
@@ -538,26 +559,30 @@ class MainWindow(QMainWindow):
     # --- runs --------------------------------------------------------------------------------
     def start_run(self, scripts_only: bool, regenerate: bool = False,
                   rerecord: bool = False) -> bool:  # fmt: skip
+        sb, job = QMessageBox.StandardButton, self._jobs_opened
         if self.state.run.active or not self.confirm_start():
             return False
+        # No is what Enter or Space picks where something is replaced: a second press of the key
+        # that started this must not answer a question nobody has read
         if regenerate and QMessageBox.question(
                 self, "Rewrite scripts?", "This job's scripts will be replaced by "
-                "new ones. Continue?") != QMessageBox.StandardButton.Yes:  # fmt: skip
+                "new ones. Continue?", sb.Yes | sb.No, sb.No) != sb.Yes:  # fmt: skip
             return False
         if rerecord and not scripts_only and QMessageBox.question(
                 self, "Make the recordings again?", "Every recording in this job will be made "
                 "again, and its old files replaced. That can take a long time. Continue?",
-        ) != QMessageBox.StandardButton.Yes:  # fmt: skip
+                sb.Yes | sb.No, sb.No) != sb.Yes:  # fmt: skip
             return False
         from steno_dictation.gui.problems import ProblemDialog, open_problem, show_problem
 
         try:
             if not self.state.validate():  # an invalid job is reported by start_run below
-                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)  # it may ask RunPod
-                try:
-                    check = self.state.preflight(scripts_only, regenerate, rerecord)
-                finally:
-                    QApplication.restoreOverrideCursor()
+                # it asks Ollama, and may ask RunPod or look for the internet: seconds, if one
+                # doesn't answer
+                check = self.state.preflight(scripts_only, regenerate, rerecord,
+                                             run=self._checking)  # fmt: skip
+                if check is CANCELLED:
+                    return False
                 if check.problems:
                     open_problem(ProblemDialog(self, "Not ready to start yet",
                                                "\n\n".join(check.problems)))  # fmt: skip
@@ -572,11 +597,16 @@ class MainWindow(QMainWindow):
             if runpod.will_rent(scripts_only, self.state.compute()) and not confirm_rental(
                     self, self.state):  # fmt: skip
                 return False
+            if job != self._jobs_opened:
+                return False  # the answers above were about another job
             self.state.start_run(scripts_only, regenerate, rerecord)
         except Exception as e:  # JobError, RunBusy, OSError: show it, don't crash
             show_problem(self, "Can't start", e)
             return False
         return True
+
+    def _checking(self, check):
+        return wait_for(self, check, "Checking that everything is ready…")
 
     def confirm_start(self) -> bool:
         """Commit the field being typed in (some save when focus leaves them, and the run
@@ -594,8 +624,9 @@ class MainWindow(QMainWindow):
         if r == QMessageBox.StandardButton.Save:
             return all([v.save() for v in edited])  # kept on disk or failed: don't start
         if r == QMessageBox.StandardButton.Discard:
-            for v in edited:
-                v.reload()
+            for v in self.viewers():  # as they are now, after the question
+                if v.modified:
+                    v.reload()
             return True
         return False
 
@@ -607,6 +638,10 @@ class MainWindow(QMainWindow):
     def open_compare(self, path: Path) -> QDockWidget:
         from steno_dictation.gui.script_viewer import ScriptViewer
 
+        for dock in self.findChildren(CompareDock):  # already open: bring it forward
+            if dock.widget().path == Path(path) and not dock.isHidden():
+                dock.raise_()
+                return dock
         self._compare_n += 1
         viewer = ScriptViewer(self.state)
         viewer.set_path(Path(path))
@@ -704,8 +739,9 @@ class MainWindow(QMainWindow):
         if r == sb.Save:
             return self._save_all(edited)
         if r == sb.Discard:
-            for v in edited:
-                v.reload()
+            for v in self.viewers():  # as they are now, after the question
+                if v.modified:
+                    v.reload()
             return True
         return False
 
@@ -726,8 +762,9 @@ class MainWindow(QMainWindow):
                 return
         elif QMessageBox.question(self, "New job", text, sb.Yes | sb.No) != sb.Yes:
             return
-        for v in edited:
-            v.reload()  # their edits were saved or discarded above
+        for v in self.viewers():
+            if v.modified:
+                v.reload()  # their edits were saved or discarded above
         self.state.new()
         self.navigate("idea")
 
@@ -738,13 +775,15 @@ class MainWindow(QMainWindow):
 
     def _job_reset(self) -> None:
         """A new or opened job: Compare panels showed the old job's scripts."""
+        self._jobs_opened += 1
         for dock in self.findChildren(QDockWidget):
             if isinstance(dock, CompareDock):
                 dock.close_now()
 
-    def open_job(self, path=None, template: bool = False) -> None:
-        """``template``: an example; Save then goes to the job's own folder, not over it."""
-        if self.state.locked or not self._ok_to_discard():
+    def open_job(self, path=None, template: bool = False, asked: bool = False) -> None:
+        """``template``: an example; Save then goes to the job's own folder, not over it.
+        ``asked``: whether to save this job's changes has been answered already."""
+        if self.state.locked or not (asked or self._ok_to_discard()):
             return
         if not path:
             start = str(self.state.path.parent if self.state.path else
@@ -798,6 +837,7 @@ class MainWindow(QMainWindow):
         from steno_dictation.gui.background import run_in_background
         from steno_dictation.service import updates
 
+        self.act_updates.setEnabled(False)  # one at a time: each shows its answer in a box
         run_in_background(updates.check, self._updates_checked)
 
     def auto_check_updates(self) -> None:
@@ -863,6 +903,7 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl(update.url))
 
     def _updates_checked(self, result, error) -> None:
+        self.act_updates.setEnabled(True)
         if error is None:
             self._remember_update(result)
         if error is not None:
@@ -887,10 +928,17 @@ class MainWindow(QMainWindow):
         from steno_dictation.errors import explain
         from steno_dictation.gui.problems import ProblemDialog, open_problem
 
+        if self._crash_dialog is not None:
+            return  # one that repeats (in a timer, say) would bury the window; it's in the log
         why = explain(exc)
-        open_problem(ProblemDialog(self, "Something went wrong", why.message + " The app keeps "
-                                   "running; if something looks wrong, restart it.",
-                                   why.details, job_dir=self.state.output_dir()))  # fmt: skip
+        text = f"{why.message} The app keeps running; if something looks wrong, restart it."
+        self._crash_dialog = dlg = ProblemDialog(self, "Something went wrong", text, why.details,
+                                                 job_dir=self.state.output_dir())  # fmt: skip
+        dlg.finished.connect(self._crash_read)
+        open_problem(dlg)
+
+    def _crash_read(self, *_) -> None:
+        self._crash_dialog = None
 
     def about(self) -> None:
         from steno_dictation import __version__
@@ -957,8 +1005,11 @@ class MainWindow(QMainWindow):
     # --- theme and layout ------------------------------------------------------------------
     def set_theme(self, mode: str) -> None:
         self.state.settings["theme"] = mode
-        THEME.apply(mode)
+        THEME.apply_soon(mode)
         self.pages["settings"].restore_settings({})
+
+    def _check_theme(self) -> None:
+        self.theme_actions.get(THEME.mode, self.theme_actions["system"]).setChecked(True)
 
     def _system_theme_changed(self, *_) -> None:
         if THEME.mode == "system":
@@ -1013,6 +1064,8 @@ class MainWindow(QMainWindow):
                 "Reset the panels",
                 "This closes the Compare panels, and a script edited there "
                 "isn't saved. Close them anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )  # fmt: skip
             != QMessageBox.StandardButton.Yes
         ):
@@ -1023,23 +1076,75 @@ class MainWindow(QMainWindow):
         self.restoreState(self._default_state, LAYOUT_VERSION)
 
     # --- closing ---------------------------------------------------------------------------
+    def hand_over(self, args: list[str]) -> None:
+        """The app was started again, perhaps with a job file to open (``_listen_for_others``).
+        While a dialog or a menu is open, the file waits: opened under it, the answer (rename,
+        save as, "Make the recordings again?") would go to the new job."""
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if args:
+            self._handed_over = args
+            self._open_handed_over()
+
+    def _open_handed_over(self) -> None:
+        if QApplication.activeModalWidget() or QApplication.activePopupWidget():
+            self._hand_over_timer.start()  # look again in a moment
+            return
+        args, self._handed_over = self._handed_over, []
+        if not args:
+            return
+        path = Path(args[0])
+        if not self.state.locked:
+            self.open_job(path)
+            return
+        box = QMessageBox(QMessageBox.Icon.Information, "A job is running",
+                          f"{path.name} can be opened when the scripts or "
+                          "recordings being made are done (File → Open job).",
+                          QMessageBox.StandardButton.Ok, self)  # fmt: skip
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()  # without blocking
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt naming)
         if self.state.run.active and QMessageBox.question(
                 self, "A job is running", "The app is still making this job's scripts or "
-                "recordings. Stop and close the app? Scripts already written are kept."
+                "recordings. Stop and close the app? Scripts already written are kept.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:  # fmt: skip
+            event.ignore()
+            return
+        setup = self.pages["setup"]
+        if setup.downloading() and QMessageBox.question(
+                self, "A download is still going", "Set up is still installing or downloading. "
+                "Close the app anyway? Next time, press the button in Set up again: it goes on "
+                "from where it stopped.", QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:  # fmt: skip
             event.ignore()
             return
         if not self._ok_to_discard():  # unsaved job settings and script edits
             event.ignore()
             return
+        if self._handed_over and not self.state.locked:
+            # a job was double-clicked in Explorer while the app asked: open it instead
+            event.ignore()
+            args, self._handed_over = self._handed_over, []
+            self.open_job(Path(args[0]), asked=True)
+            return
         self.save_layout()
+        server = getattr(self, "_instance_server", None)
+        if server is not None:
+            server.close()  # from here on, starting the app opens a new window
+        setup.stop_downloads()
         if self.state.run.active:
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                self.state.shutdown()  # kills the run's process tree, unloads Ollama
-            finally:
-                QApplication.restoreOverrideCursor()
+            # seconds, while Ollama lets go of the writer or RunPod is told to stop: a window
+            # that stays up and doesn't answer looks broken, and gets killed halfway
+            for w in (self, *self.findChildren(QDockWidget)):
+                if w.isWindow():
+                    w.hide()
+            self.state.shutdown()  # kills the run's process tree, unloads Ollama
         event.accept()
 
 
@@ -1055,15 +1160,35 @@ def _windows_identity() -> None:
         return
     import ctypes
 
-    global _mutex, _another_copy
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
-        kernel32 = ctypes.windll.kernel32
-        _mutex = kernel32.CreateMutexW(None, False, RUNNING_MUTEX)
-        last_error = getattr(kernel32, "GetLastError", lambda: 0)()
-        _another_copy = bool(_mutex) and last_error == 183  # ERROR_ALREADY_EXISTS
+        _take_mutex(ctypes.windll.kernel32)
     except (OSError, AttributeError):
         pass
+
+
+def _take_mutex(kernel32) -> None:
+    global _mutex, _another_copy
+    _mutex = kernel32.CreateMutexW(None, False, RUNNING_MUTEX)
+    last_error = getattr(kernel32, "GetLastError", lambda: 0)()
+    _another_copy = bool(_mutex) and last_error == 183  # ERROR_ALREADY_EXISTS
+
+
+def _wait_for_another_copy(seconds: float) -> None:
+    """Let go of our mutex, wait, and take it again: the other copy's goes when it does, and ours
+    would keep the name alive. Not held while waiting, or two launches that wait would each take
+    the other for the copy that's closing."""
+    global _mutex
+    kernel32 = None
+    if sys.platform == "win32" and _mutex:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CloseHandle(_mutex)
+        _mutex = None
+    time.sleep(seconds)
+    if kernel32 is not None:
+        _take_mutex(kernel32)
 
 
 _mutex = None
@@ -1120,18 +1245,7 @@ def _listen_for_others(win: "MainWindow"):
                 args = json.loads(data.decode("utf-8") or "[]")
             except ValueError:
                 args = []
-            win.showNormal()  # first, so a question open_job asks can be seen
-            win.raise_()
-            win.activateWindow()
-            if args and win.state.locked:  # not over a running job; say so (without blocking)
-                box = QMessageBox(QMessageBox.Icon.Information, "A job is running",
-                                  f"{Path(args[0]).name} can be opened when the scripts or "
-                                  "recordings being made are done (File → Open job).",
-                                  QMessageBox.StandardButton.Ok, win)  # fmt: skip
-                box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-                box.open()
-            elif args:
-                win.open_job(Path(args[0]))
+            win.hand_over([str(a) for a in args] if isinstance(args, list) else [])
 
         sock.readyRead.connect(read)
         if sock.bytesAvailable():  # it may all have arrived already
@@ -1175,11 +1289,9 @@ def main(argv: list[str] | None = None) -> int:
     if _pass_to_running(args):
         return 0  # the open window takes it from here
     if _another_copy:  # a copy is still starting (no window to hand to yet): wait for it
-        import time
-
         deadline = time.monotonic() + STARTING_WAIT_S
-        while time.monotonic() < deadline:
-            time.sleep(0.5)
+        while _another_copy and time.monotonic() < deadline:
+            _wait_for_another_copy(0.5)  # it was closing, not starting, if it's gone now
             if _pass_to_running(args):
                 return 0
     applog.setup("app")  # after that: a second launch must not hold or rotate the open app's log

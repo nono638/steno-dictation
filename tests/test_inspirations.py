@@ -127,10 +127,28 @@ def test_an_idea_is_found_again_whatever_its_spacing():
     ("entries", "said"),
     [({"id": "x"}, "expected a list"),
      (["just an idea"], "entry 1 isn't a mapping"),
-     ([{"id": "x", "title": "A b", "category": "qa", "tone": "zany"}], "'idea'"),
+     ([{"id": "x", "title": "A b", "category": "qa", "tone": "zany"}], "entry 1 has no 'idea'"),
      ([{"id": "x", "title": "A b", "category": "poem", "tone": "zany", "idea": "x"}],
       "unknown")],
 )  # fmt: skip
 def test_bad_entries_are_reported(entries, said):
     with pytest.raises(ValueError, match=said):
         inspirations._parse(entries)
+
+
+def test_a_tone_gives_only_ideas_of_that_tone():
+    for tone in inspirations.TONES:
+        assert {i.tone for i in inspirations.choose(tone)} == {tone}
+    rng = random.Random(4)  # of a kind there isn't any of: still the tone asked for
+    assert {inspirations.random_pick("classic", "sonnet", rng).tone for _ in range(40)} == {
+        "classic"
+    }
+
+
+def test_any_other_idea_can_come_after_this_one():
+    """Whatever its text sorts next to."""
+    ordered = sorted(inspirations.load(), key=lambda i: i.idea)
+    rng = random.Random(4)
+    for current in (ordered[0], ordered[-1]):
+        picks = {inspirations.random_pick(rng=rng, avoid=current.idea) for _ in range(300)}
+        assert current not in picks and len(picks) > 100

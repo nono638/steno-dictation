@@ -170,9 +170,15 @@ def writer_words(target: float, method: CountMethod) -> float:
     return target / (SYLLABIC_PER_ACTUAL if method is CountMethod.SYLLABIC else 1.0)
 
 
+# "*never*" and "_never_", but not "5 * 3" or "file_name_2"
+_EMPHASIS = re.compile(r"(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])"
+                       r"|(?<!\w)_([^\s_](?:[^_\n]*[^\s_])?)_(?!\w)")  # fmt: skip
+
+
 def _strip_fences(text: str) -> str:
     text = re.sub(r"^```[a-z]*\s*|```\s*$", "", text.strip(), flags=re.M)
-    return text.replace("**", "").replace("__", "")
+    text = text.replace("**", "").replace("__", "")
+    return _EMPHASIS.sub(lambda m: m[1] or m[2], text)
 
 
 def _plain(name: str) -> str:
@@ -498,16 +504,15 @@ def question_lines(lines: list[str], attorneys: list[str]) -> list[list[str]]:
                 line = f"Q. {line[len(now) + 1 :].strip()}"
             else:
                 now = next_up()
-            done = False
-            if now != shown or (without and without != now):  # it said something new: kept
+            done = i not in named and finished(i)
+            if done:
+                out[i] = [f"{now}: {line[2:].strip()}"]  # to the judge, not a question
+            elif now != shown or (without and without != now):  # it said something new: kept
                 out[i] = [f"BY {now}:", line]
                 shown = now
             else:
                 out[i] = [line]
             without = ""
-            if i not in named and finished(i):
-                done = True
-                out[i][-1] = f"{now}: {line[2:].strip()}"  # to the judge, not a question
         elif line.startswith("A."):
             done = False
         elif who := called(i):
@@ -531,6 +536,13 @@ _HEADING = re.compile(r"#{1,6}\s")
 _LONE_LABEL = re.compile(rf"^(?:[QA][.:]|(?:THE COURT|THE WITNESS|{NAME}):)$")
 
 
+def _unlisted(line: str, category: str) -> str:
+    """``line`` without the mark of a list: "- Q. Where?", "12. Q. Where?"."""
+    line = re.sub(r"^(?:[-*•]\s+)+", "", line)
+    m = re.match(r"\d+[.):]?\s+", line) if category == "qa" else None
+    return line[m.end() :] if m and starts_turn(line[m.end() :]) else line
+
+
 def _with_their_labels(lines: list[str]) -> list[str]:
     """A label the writer put on a line of its own gets the words of the lines after it, up to
     the next label (or a heading, or a note in brackets)."""
@@ -552,7 +564,8 @@ def _with_their_labels(lines: list[str]) -> list[str]:
 def clean_chunk(text: str, category: str, designations: set[str]) -> tuple[list[str], int]:
     """Keep well-formed lines; returns (lines, dropped count)."""
     out, dropped = [], 0
-    lines = [re.sub(r"\s+", " ", ln).strip() for ln in _strip_fences(text).splitlines()]
+    lines = [_unlisted(re.sub(r"\s+", " ", ln).strip(), category)
+             for ln in _strip_fences(text).splitlines()]  # fmt: skip
     for line in _with_their_labels(lines) if category == "qa" else lines:
         if not line:
             continue
@@ -637,19 +650,18 @@ def trim_to_target(lines: list[str], category: str, target: float, method: Count
     words = [count_words(b).words(method) if (b := _spoken(u, category)) else 0.0 for u in units]
 
     def answered(keep: int) -> int:
-        if category == "qa":  # an objection and its ruling don't answer the question
-            last = keep
+        end = -1
+        while category == "qa" and end != keep:  # again: what's last now may be an objection too
+            end = last = keep
+            # an objection and its ruling don't answer the question
             while last and _is_talk(units[last - 1]) and not units[last - 1].startswith(
                     "THE WITNESS:"):  # fmt: skip
                 last -= 1
             if last and units[last - 1].startswith("Q."):
                 keep = last
-        while (
-            category == "qa"
-            and keep
-            and (units[keep - 1].startswith(("Q.", "BY ")) or units[keep - 1].endswith("?"))
-        ):
-            keep -= 1
+            while keep and (units[keep - 1].startswith(("Q.", "BY ")) or
+                            units[keep - 1].endswith("?")):  # fmt: skip
+                keep -= 1
         return keep
 
     total, keep = 0.0, len(units)
@@ -737,7 +749,8 @@ def _forbidden_text(rules: list[KeywordRule]) -> str:
     forms = sorted({f for r in rules if r.exclude for f in r.family().forms})
     if not forms:
         return ""
-    return f"Never use any of these words or forms: {', '.join(forms)}.\n"
+    return ("Never use any of these words or forms, alone or as part of a hyphenated word: "
+            f"{', '.join(forms)}.\n")  # fmt: skip
 
 
 def _required_now(rules: list[KeywordRule], text: str, parts_left: int) -> list[tuple[str, int]]:
@@ -850,7 +863,7 @@ def settle_names(plan: dict, names: "people.Names | None", given: str) -> dict:
         plan["witness_gender"] = "female"
     elif people.last_name(names.man).lower() in words:
         plan["witness_gender"] = "male"
-    elif not is_given(_written(own), own):
+    elif not (own and is_given(_written(own), own)):
         new = names.man if str(plan.get("witness_gender")).lower() == "male" else names.woman
         swap(own, new)
         swap(_written(own), people.last_name(new))

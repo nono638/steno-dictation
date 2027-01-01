@@ -9,6 +9,7 @@ import sys
 from collections import deque
 from pathlib import Path, PureWindowsPath
 
+import shiboken6
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIntValidator, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
@@ -386,6 +387,18 @@ class FlowLayout(QLayout):
         return y + line - rect.y()
 
 
+class CountValidator(QIntValidator):
+    """Left blank, or with a number that isn't allowed, the box goes back to ``saved()``: the
+    job keeps that one, so the box mustn't show another."""
+
+    def __init__(self, saved, box: QLineEdit):
+        super().__init__(1, MAX_USES, box)
+        self._saved = saved
+
+    def fixup(self, _text: str) -> str:
+        return self._saved()
+
+
 class ChipInput(QWidget):
     """Words as removable chips. Type and press Enter to add. With ``counts``, each chip has an
     "at least N times" count (required words).
@@ -406,6 +419,7 @@ class ChipInput(QWidget):
         self._checking = False
         self._looked_up: list[str] = []  # the words when the running lookup started
         self._failed_on: list[str] | None = None  # the words a lookup last failed on
+        self._shown: list[tuple[str, QFrame]] = []  # (term, chip)
         self.entry = QLineEdit(placeholderText=placeholder)
         self.entry.returnPressed.connect(self._add)
         self.entry.textEdited.connect(lambda _: self.problem.hide())
@@ -474,6 +488,11 @@ class ChipInput(QWidget):
             self._write(items)
             self.checked.emit()
 
+    def _count(self, index: int) -> str:
+        items = self._items()
+        item = items[index] if index < len(items) else {}  # gone: an Undo, say
+        return str(min(int(item.get("min") or USES), MAX_USES))
+
     def _set_min(self, index: int, value: int) -> None:
         items = self._items()
         if index < len(items):
@@ -493,6 +512,8 @@ class ChipInput(QWidget):
         run_in_background(lambda: {t: check_term(t) for t in todo}, self._checked)
 
     def _checked(self, results, error) -> None:
+        if not shiboken6.isValid(self):
+            return  # the window closed while the dictionary was loading
         self._checking = False
         self._failed_on = None if error is None else self._looked_up
         if error is None:
@@ -501,8 +522,17 @@ class ChipInput(QWidget):
             for t, r in list(self.results.items()):
                 if r is None:
                     self.results.pop(t)  # unknown; looked up again when the words change
-        self.refresh()
+        # on the chips that are there: new ones would take away a count being typed
+        for term, chip in self._shown:
+            self.results.setdefault(term, None)
+            self._show_check(term, chip)
+        self._check_pending()
         self.checked.emit()
+
+    def _show_check(self, term: str, chip: QFrame) -> None:
+        tip, tone = self._chip_tip(term)
+        polish(chip, tone=tone or ("" if self.counts else "danger"))
+        chip.setToolTip(rich_tip(tip))
 
     def _chip_tip(self, term: str) -> tuple[str, str | None]:
         """(hover text, tone override) for a chip from its dictionary check."""
@@ -528,21 +558,21 @@ class ChipInput(QWidget):
             if w:  # hide now: deletion waits for the event loop
                 w.hide()
                 w.deleteLater()
+        self._shown = []
         for i, item in enumerate(self._items()):
             term = item.get("term", "")
             self.results.setdefault(term, None)  # None = not looked up yet
-            tip, tone = self._chip_tip(term)
             chip = QFrame()
             chip.setObjectName("chip")
-            chip.setProperty("tone", tone or ("" if self.counts else "danger"))
-            chip.setToolTip(rich_tip(tip))
+            self._show_check(term, chip)
+            self._shown.append((term, chip))
             row = QHBoxLayout(chip)
             row.setContentsMargins(3 * SPACE, SPACE, SPACE, SPACE)
             row.setSpacing(SPACE)
             row.addWidget(label(term, wrap=False))
             if self.counts:
-                count = QLineEdit(str(min(int(item.get("min") or USES), MAX_USES)))
-                count.setValidator(QIntValidator(1, MAX_USES, count))
+                count = QLineEdit(self._count(i))
+                count.setValidator(CountValidator(lambda i=i: self._count(i), count))
                 count.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 count.setFixedWidth(30)
                 count.setToolTip(rich_tip(
@@ -616,15 +646,18 @@ class RecordList(QWidget):
         lay.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self._rows: list[dict[str, FieldEditor]] = []
         self._buttons: list[QToolButton] = []
+        self._labels: list[dict[str, QLabel]] = []
+        self._shown: list[dict] = []  # the record each row shows
+        self._shown_choices: dict = {}  # field -> (choices, their labels) in the rows
         self.refresh()
 
     def records(self) -> list[dict]:
         v = self.state.get(*self.path)
         return [dict(r) for r in v] if isinstance(v, list) else []
 
-    def _write(self, records: list) -> None:
+    def _write(self, records: list, row: int | None = None) -> None:
         self.state.set(self.path, records, self.source)
-        self.refresh()
+        self.refresh(row)
 
     def add(self) -> None:
         commit_typing_in(self)
@@ -641,13 +674,13 @@ class RecordList(QWidget):
             copy["name"] = next(c for c in (base, *(f"{base}{n}" for n in range(2, 10_000)))
                                 if c.lower() not in names)  # fmt: skip
         recs.insert(row + 1, copy)
-        self._write(recs)
+        self._write(recs, row)
 
     def remove(self, row: int) -> None:
         commit_typing_in(self)  # a field still being typed goes to its own row first
         recs = self.records()
         recs.pop(row)
-        self._write(recs)
+        self._write(recs, row)
 
     def _changed(self, row: int, col: str, value) -> None:
         recs = self.records()
@@ -659,7 +692,9 @@ class RecordList(QWidget):
         else:
             recs[row][col] = value
         self.state.set(self.path, recs, self.source)
-        self._apply_rules(row, recs[row])
+        if row < len(self._rows):
+            self._shown[row] = recs[row]
+            self._apply_rules(row, recs[row])
         if self.on_change and old != value:
             self.on_change(row, col, old, value)
 
@@ -676,6 +711,7 @@ class RecordList(QWidget):
                 recs[row][col] = value
         self.state.set(self.path, recs, self.source)
         if row < len(self._rows):
+            self._shown[row] = recs[row]
             for col in values:
                 if col in self._rows[row]:
                     self._rows[row][col].set_value(recs[row].get(col))
@@ -717,14 +753,36 @@ class RecordList(QWidget):
         if self.on_row_action:
             self.on_row_action(row)
 
-    def refresh(self) -> None:
-        while self.rows_box.count():
-            w = self.rows_box.takeAt(0).widget()
+    def refresh(self, changed_from: int | None = None) -> None:
+        """Show the records. The rows above the first one that changed stay as they are, so an
+        edit elsewhere in the job costs nothing here (60 rows take most of a second to build).
+        ``changed_from``: make this row and the ones below again whatever they show (a button
+        was pressed there: the second press of a double-click must not find it again)."""
+        recs = self.records()
+        choices = {col: (self.choices[col]() if col in self.choices else None,
+                         _call(self.choice_labels.get(col)))
+                   for col, _, _ in self.columns} if recs else {}  # fmt: skip
+        kept = 0
+        if choices == self._shown_choices:
+            most = min(len(recs), len(self._shown), len(recs) if changed_from is None
+                       else changed_from)  # fmt: skip
+            while kept < most and recs[kept] == self._shown[kept]:
+                kept += 1
+        self._shown_choices = choices
+        while self.rows_box.count() > kept:
+            w = self.rows_box.takeAt(kept).widget()
             if w:  # hide now: deletion waits for the event loop
                 w.hide()
                 w.deleteLater()
-        self._rows, self._buttons, self._labels, self._notes = [], [], [], []
-        for r, rec in enumerate(self.records()):
+        for shown in (self._rows, self._labels, self._notes, self._shown):
+            del shown[kept:]
+        del self._buttons[2 * kept :]  # two per row
+        for r, rec in enumerate(recs[:kept]):
+            for col, ed in self._rows[r].items():  # a locked speed may be free now
+                if not ed.widget.hasFocus():  # (typing goes on)
+                    ed.set_value(rec.get(col))
+            self._apply_rules(r, rec)  # they follow other settings too
+        for r, rec in enumerate(recs[kept:], start=kept):
             frame = QFrame()
             frame.setObjectName("row")
             grid = QGridLayout(frame)
@@ -733,10 +791,10 @@ class RecordList(QWidget):
             grid.setVerticalSpacing(SPACE)
             editors, labels = {}, {}
             for c, (col, text, width) in enumerate(self.columns):
-                choices = self.choices[col]() if col in self.choices else None
-                ed = FieldEditor(self.cls, col, choices=choices, parent=frame,  # dies with row
+                values, names = choices[col]
+                ed = FieldEditor(self.cls, col, choices=values, parent=frame,  # dies with row
                                  none_label=self.none_labels.get(col, "(default)"),
-                                 labels=_call(self.choice_labels.get(col)),
+                                 labels=names,
                                  live=col not in self.commit_on_finish)  # fmt: skip
                 ed.set_value(rec.get(col))
                 ed.changed.connect(lambda v, r=r, col=col: self._changed(r, col, v))
@@ -774,6 +832,7 @@ class RecordList(QWidget):
             self._rows.append(editors)
             self._labels.append(labels)
             self._notes.append(note_line)
+            self._shown.append(rec)
             self._apply_rules(r, rec)
 
     def set_advanced(self, on: bool) -> None:

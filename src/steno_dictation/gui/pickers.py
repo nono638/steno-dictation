@@ -338,3 +338,4 @@ class WriterInstructions(QWidget):
                             "text so far are added too.", "caption"))  # fmt: skip
         lay.addWidget(view, 1)
         dlg.exec()
+        dlg.deleteLater()  # it would stay with the page: one more at every click

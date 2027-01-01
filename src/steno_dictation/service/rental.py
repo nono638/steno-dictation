@@ -44,6 +44,7 @@ SUBMIT_TRIES = 4  # sending one job, when RunPod can't be reached or is busy
 POLL_S = (1.0, 5.0)  # ask how a job is doing: every second at first, then less often
 OFFLINE_PATIENCE_S = 300.0  # keep asking this long without an answer (the job goes on meanwhile)
 ASLEEP_S = 60.0  # a longer gap between two tries: this computer slept, which isn't being offline
+OVERRUN_S = 120.0  # past a job's time limit, which RunPod enforces: then the app cancels it
 QUEUE_PATIENCE_S = 600.0  # no GPU has even started on it: try more kinds, once, then give up
 START_LIMIT_S = 2400.0  # a GPU is being prepared (the first time, RunPod copies a large image)
 QUEUE_LIMIT_S = 2 * QUEUE_PATIENCE_S + START_LIMIT_S  # the longest a job can wait its turn
@@ -120,6 +121,7 @@ class Rental:
         self._mine: dict[str, dict] = {}  # open jobs by token
         self._kept: list[Path] = []  # replies kept for recordings that aren't saved yet
         self._closed = False
+        self._owed = (0.0, 0.0)  # seconds and dollars the spending record couldn't take yet
         self.unfinished = False  # a check failed partway: keep its replies for the next run
         self._ended: RunPodError | None = None  # why no more work can be sent
 
@@ -140,14 +142,20 @@ class Rental:
                 kept.unlink(missing_ok=True)
         with awake():
             reply = self._work(payload, check)
-        atomic_write_text(kept, json.dumps(reply))
-        self._kept.append(kept)
+        try:
+            atomic_write_text(kept, json.dumps(reply))
+            self._kept.append(kept)
+        except OSError as e:  # paid for and in hand: only a run that's stopped misses the copy
+            log.warning("couldn't keep a reply from the rented GPU: %s", type(e).__name__)
         return reply
 
     def saved(self) -> None:
         """The recording (or its check) that used the last replies is on disk: drop them."""
         for p in self._kept:
-            p.unlink(missing_ok=True)
+            try:
+                p.unlink(missing_ok=True)
+            except OSError as e:  # open in another program: no reason to stop the run
+                log.warning("a used reply couldn't be deleted: %s", type(e).__name__)
         self._kept.clear()
         try:
             self.folder.rmdir()  # only when empty
@@ -280,7 +288,10 @@ class Rental:
 
     def _forget(self, job: dict) -> None:
         self._mine.pop(job["token"], None)
-        spend.forget(job)
+        try:
+            spend.forget(job)
+        except OSError as e:  # its reply may be in hand; the next start cancels a job that's gone
+            log.warning("a finished job stays on the open list: %s", type(e).__name__)
 
     # --- waiting ---------------------------------------------------------------------------------
     def _wait(self, job: dict, widened: bool = False) -> dict:
@@ -328,7 +339,7 @@ class Rental:
                 self._count(job, st)
                 raise _Again("lost")
             if state == "IN_QUEUE" and job["started"] is None:
-                now = _now()
+                now = job["waiting"] = _now()
                 if now - patience > QUEUE_PATIENCE_S and now - looked > 60:
                     looked = now
                     if not self._being_prepared(now - job["sent"]):
@@ -338,9 +349,15 @@ class Rental:
                             widened, patience = True, now
             elif state != "IN_QUEUE" and job["started"] is None:
                 job["started"] = _now()
-                spend.remember(job)
+                try:
+                    spend.remember(job)
+                except OSError as e:  # it's on the list already, just not as started
+                    log.warning("couldn't note that a job started: %s", type(e).__name__)
                 self._event("working")
-            if _now() - job["sent"] > job["life_s"] + 120:  # RunPod should have removed it
+            # RunPod should have ended it by now: its time for the work, or in the queue, is over
+            over = (job["started"] + job["run_s"] if job["started"] is not None
+                    else job["sent"] + job["life_s"])  # fmt: skip
+            if _now() > over + OVERRUN_S:
                 raise self._lost(job, st)
             _sleep(poll)
             poll = min(POLL_S[1], poll * 1.3)
@@ -407,7 +424,8 @@ class Rental:
                     return False
             self._count(job, _status_or_nothing(job))  # nothing, unless it had just started
         self._pools += more
-        self._say("rented GPU: none of the chosen kind is free, so faster ones are allowed too "
+        kind = "faster" if dearer else "slower"
+        self._say(f"rented GPU: none of the chosen kind is free, so {kind} ones are allowed too "
                   f"(up to ${self._price():.2f} an hour)")  # fmt: skip
         self._set_up()
         if dearer:
@@ -435,10 +453,16 @@ class Rental:
         now, began = _now(), job["started"]
         work = _number(st.get("executionTime"), -1) / 1000
         if work < 0:
-            work = now - began if began else 0.0
+            unseen = now - job.get("waiting", job["sent"])  # since it was last seen in the queue
+            if began:
+                work = now - began
+            elif st.get("status") in ("COMPLETED", "FAILED") or unseen > ASLEEP_S:
+                work = min(unseen, START_GUESS_S)  # it ran, or may have, before this look
+            else:
+                work = 0.0
         if not work and not began:
             return  # it never reached a GPU
-        work = min(work, job["run_s"] + 60)
+        work = min(work, job["run_s"] + OVERRUN_S + POLL_S[1])
         waited = _number(st.get("delayTime"), ((began or now) - job["sent"]) * 1000) / 1000
         who = str(w.get("id") or st.get("workerId") or "?")
         clock, ended = self._workers.get(who, (0.0, -math.inf))
@@ -459,8 +483,17 @@ class Rental:
     def _add(self, seconds: float, dollars: float) -> None:
         self.seconds += seconds
         self.dollars += dollars
-        spend.add(self.run, self.job_name, seconds, dollars)
+        self._record(seconds, dollars)
         self._event("working")
+
+    def _record(self, seconds: float, dollars: float) -> None:
+        seconds, dollars = seconds + self._owed[0], dollars + self._owed[1]
+        try:
+            spend.add(self.run, self.job_name, seconds, dollars)
+            self._owed = (0.0, 0.0)
+        except OSError as e:  # the work is paid for and may be in hand: written with the next one
+            self._owed = (seconds, dollars)
+            log.warning("$%.4f isn't in the spending record yet: %s", dollars, type(e).__name__)
 
     def _event(self, state: str) -> None:
         self._emit("rental", state=state, dollars=round(self.dollars, 4),
@@ -482,11 +515,13 @@ class Rental:
         self._closed = True
         for job in list(self._mine.values()):
             try:
-                if not _cancel(job):
+                if not _cancel(job, self):
                     continue
                 self._mine.pop(job["token"], None)
             except Exception:  # noqa: BLE001 - the app's next look at the open list tries again
                 log.exception("couldn't cancel a RunPod job")
+        if any(self._owed):
+            self._record(0.0, 0.0)
         if self.seconds:
             self._say(self.cost_text()[0].lower() + self.cost_text()[1:])
 
@@ -500,10 +535,11 @@ def _status_or_nothing(job: dict) -> dict:
         return {}
 
 
-def _cancel(job: dict) -> bool:
+def _cancel(job: dict, rental: Rental | None = None) -> bool:
     """Cancel an open job and take it off the list, counting what it may have cost: its real
-    time if it had ended and RunPod still knows it, else the most it can have been. False if
-    RunPod couldn't be reached (it stays on the list)."""
+    time if it had ended and RunPod still knows it, else the time since it started, or a guess on
+    the high side if nobody saw whether it did. ``rental``: the run that sent it, which tells the
+    cost at its end. False if RunPod couldn't be reached (it stays on the list)."""
     keep = OVERRAN_KEEP_S if job.get("overran") else 60.0
     expired = _now() - job.get("sent", 0) > job.get("life_s", 0) + keep  # RunPod removed it
     st, unseen = {}, False
@@ -528,17 +564,23 @@ def _cancel(job: dict) -> bool:
     delay = _number(st.get("delayTime"), -1) / 1000
     if not began and delay >= 0 and st.get("status") not in (None, "IN_QUEUE"):
         began = job.get("sent", _now()) + delay  # it started after the run last looked
-    work = min(_now() - began, job.get("run_s", 0)) if began else 0.0
+    ran = bool(began)
+    work = min(_now() - began, job.get("run_s", 0)) if ran else 0.0
+    if not ran and job.get("id") and st.get("status") != "IN_QUEUE":  # RunPod doesn't say when
+        work, ran = min(START_GUESS_S, waited, job.get("run_s", 0)), True
     if "executionTime" in st and st.get("status") in ("COMPLETED", "FAILED", "TIMED_OUT"):
         work = min(_number(st["executionTime"], work * 1000) / 1000, job.get("run_s", 0) + 60)
     if unseen:
         work = min(START_GUESS_S, job.get("run_s", 0))
     seconds = work + (min(START_GUESS_S, waited) if job.get("id") else 0.0)
-    if began:  # its GPU stays on, billed, for the idle time (not in entries before 2026-12-24)
+    if ran:  # its GPU stays on, billed, for the idle time (not in entries before 2026-12-24)
         seconds += _number(job.get("idle_s"), runpod.DEFAULTS["idle_s"])
     if seconds > 0:
-        spend.add(job.get("run", "?"), job.get("job", ""), seconds,
-                  seconds / 3600 * _number(job.get("price"), 0.0))  # fmt: skip
+        dollars = seconds / 3600 * _number(job.get("price"), 0.0)
+        spend.add(job.get("run", "?"), job.get("job", ""), seconds, dollars)
+        if rental is not None and ran:  # one that never left the queue isn't worth telling
+            rental.seconds += seconds
+            rental.dollars += dollars
     log.info("cancelled a RunPod job left by %s", "this run" if not expired else "an old run")
     return True
 
@@ -630,8 +672,7 @@ def _account_trouble() -> list[str]:
     out = []
     choices = spend.saved_choices()
     try:
-        limit = choices["monthly_limit"]
-        if limit and spend.month_spent(_now()) >= limit - 0.01:
+        if Rental("", Path(), choices)._seconds_left() < MIN_JOB_S:  # as the run will see it
             out.append(runpod.limit_message(choices))
             return out
         account = runpod.check_account(timeout=runpod.QUICK_TIMEOUT_S)

@@ -5,7 +5,7 @@ so writing and reading are separate steps)."""
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QSplitter, QWidget
 
 from steno_dictation import layout
@@ -135,7 +135,7 @@ kept on this computer: **Open an earlier script** brings one back to read, edit,
         keep = self.viewer.path
         self.list.blockSignals(True)
         self.list.clear()
-        select = None
+        select = first = None
         paths = {p.resolve() for _, p in planned}
         opened = [
             (p.parent.name, p)
@@ -163,40 +163,50 @@ kept on this computer: **Open an earlier script** brings one back to read, edit,
             if not exists:
                 item.setForeground(self.palette().placeholderText())
             self.list.addItem(item)
-            if keep and path == keep and exists:
-                select = item
+            if exists:
+                first = first or path
+                select = path if path == keep else select
         self.list.blockSignals(False)
-        if select is None:
-            select = next(
-                (
-                    self.list.item(i)
-                    for i in range(self.list.count())
-                    if written(self.state, Path(self.list.item(i).data(Qt.ItemDataRole.UserRole)))
-                ),
-                None,
-            )
-        if select is not None:
-            self.list.setCurrentItem(select)
-        else:
-            self.viewer.set_path(None)  # none written yet: don't keep showing an old script
-            self.compare_btn.setEnabled(False)
         self._planned = planned
-        any_written = select is not None
-        self.empty_box.setVisible(not any_written)
-        self.next_btn.setEnabled(any_written)
+        self.empty_box.setVisible(first is None)
+        self.next_btn.setEnabled(first is not None)
+        # last: it may ask about unsaved edits, and this list may be made again meanwhile
+        # (None: nothing's written yet, so don't keep showing an old script)
+        self._open(select or first, quiet=True)
 
-    def _picked(self, item, previous) -> None:
-        if item is None:
-            return
-        path = Path(item.data(Qt.ItemDataRole.UserRole))
-        shown = written(self.state, path)
-        if not self.viewer.set_path(path if shown else None):
-            self.list.blockSignals(True)
-            self.list.setCurrentItem(previous)
+    def _picked(self, item, _previous) -> None:
+        if item is not None:
+            self._open(Path(item.data(Qt.ItemDataRole.UserRole)))
+
+    def _open(self, path: Path | None, quiet: bool = False) -> None:
+        """Show a script of the list, or go back to the one shown (its edits are kept, or this
+        one can't be read)."""
+        shown = path is not None and written(self.state, path)
+        opened = self.viewer.set_path(path if shown else None, quiet)
+        if not opened:
+            path = self.viewer.path
+            # the list highlights the row that was clicked only after this
+            QTimer.singleShot(0, self, self._highlight_current)
+        if not self._select(path) and opened and path is not None:
+            self.rescan()  # another job was opened while a question was up
+
+    def _select(self, path: Path | None) -> bool:
+        """Mark the script at ``path`` in the list. It's looked up by path: the rows may have
+        been made again since anyone last held one."""
+        role = Qt.ItemDataRole.UserRole
+        paths = [Path(self.list.item(i).data(role)) for i in range(self.list.count())]
+        self.list.blockSignals(True)
+        try:
+            self.list.setCurrentRow(paths.index(path) if path in paths else -1)
+        finally:
             self.list.blockSignals(False)
-            return
-        self.compare_btn.setEnabled(shown)
-        self.record_btn.setVisible(bool(item.data(Qt.ItemDataRole.UserRole + 1)))
+        item = self.list.currentItem()
+        self.compare_btn.setEnabled(self.viewer.path is not None)
+        self.record_btn.setVisible(item is not None and bool(item.data(role + 1)))
+        return item is not None
+
+    def _highlight_current(self) -> None:
+        self.list.setCurrentRow(self.list.currentRow())
 
     def _open_earlier(self) -> None:
         from PySide6.QtWidgets import QFileDialog

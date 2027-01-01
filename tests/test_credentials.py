@@ -616,3 +616,99 @@ def test_uninstalling_forgets_only_this_apps_keys(vault, monkeypatch, capsys):
     monkeypatch.setattr(cr, "_vault", lambda: None)  # no store to ask
     assert forget_keys.main() == 1
     assert capsys.readouterr() == ("", "")
+
+
+# --- mutation sweep, 2026-12-31 ---------------------------------------------------------------
+@pytest.mark.parametrize("priority, used", [(None, True), (1, True), (0.5, True), (-1, False)])
+def test_a_store_is_used_unless_it_says_it_isnt_fit_for_it(fake_keyring, priority, used):
+    attrs = {} if priority is None else {"priority": priority}
+    fake_keyring.backend = type("SomeKeyring", (), attrs)()
+    assert (_REAL_VAULT() is fake_keyring) is used
+
+
+def test_people_are_told_where_their_key_goes(vault, monkeypatch, tmp_path):
+    import sys
+
+    if sys.platform == "win32":
+        assert cr.key_location() == "Windows Credential Manager"
+    assert cr.VAULT_NAME in cr.keys_help()
+    monkeypatch.setattr(cr, "_vault", lambda: None)
+    assert cr.key_location() == str(tmp_path / "keys.env")
+
+
+@pytest.mark.parametrize("how", ["saved in the app", "read from the store"])
+def test_a_stored_key_is_masked_whatever_it_looks_like(vault, monkeypatch, how):
+    """Not every key is shaped like today's: what this session saved or read is masked too."""
+    monkeypatch.setattr(cr, "_VAULT_SEEN", set())
+    key = "rpa_x7Qm2"
+    if how == "saved in the app":
+        cr.store_key("runpod", key)
+    else:
+        vault.store[(cr.VAULT_SERVICE, "RUNPOD_API_KEY")] = key
+        assert cr.get_key("runpod").reveal() == key
+    assert key not in cr.redact(f"RunPod refused {key}")
+
+
+@pytest.mark.parametrize("kept", [lambda v: v[:-5], lambda v: v + "~", lambda v: "zz"])
+def test_a_store_that_keeps_something_else_isnt_trusted_with_the_key(monkeypatch, tmp_path, kept):
+    class Mangling(_FakeVault):
+        def set_password(self, service, name, value):
+            super().set_password(service, name, kept(value))
+
+    store = Mangling()
+    monkeypatch.setattr(cr, "_vault", lambda: store)
+    assert cr.store_key("openai", FAKE_OAI) == str(tmp_path / "keys.env")
+    assert cr.get_key("openai") == cr.Secret(FAKE_OAI)
+
+
+def test_a_key_with_words_after_it_isnt_taken_for_a_bare_key():
+    values, (warning,) = cr.parse_keys_file(f"{FAKE_ANT} (the new one)\n")
+    assert values == {} and FAKE_ANT not in warning
+
+
+def test_saving_a_key_leaves_a_file_without_that_key_as_it_was(vault, isolated):
+    mine = f"# OPENAI_API_KEY=here\r\n# my notes\nANTHROPIC_API_KEY={FAKE_ANT}\n\n\n".encode()
+    isolated.write_bytes(mine)
+    assert cr.store_key("openai", FAKE_OAI) == cr.VAULT_NAME
+    assert isolated.read_bytes() == mine
+
+
+@pytest.mark.parametrize("seconds", [-60, 60], ids=["an older file put back", "edited"])
+def test_log_lines_mask_the_key_thats_in_the_file_now(isolated, monkeypatch, seconds):
+    import os
+
+    monkeypatch.setattr(cr, "_VAULT_SEEN", set())
+    first, second = "rpa_first1", "rpa_other2"
+    isolated.write_text(f"RUNPOD_API_KEY={first}\n", encoding="utf-8")
+    monkeypatch.delenv("RUNPOD_API_KEY", raising=False)
+    when = isolated.stat().st_mtime
+    assert first not in cr.redact(f"with {first}")
+    isolated.write_text(f"RUNPOD_API_KEY={second}\n", encoding="utf-8")
+    os.utime(isolated, (when + seconds, when + seconds))
+    assert second not in cr.redact(f"with {second}")
+
+
+def test_log_lines_read_the_keys_file_once_while_it_stays_the_same(isolated, monkeypatch):
+    isolated.write_text(f"OPENAI_API_KEY={FAKE_OAI}\n", encoding="utf-8")
+    reads, real = [], cr._read_text
+    monkeypatch.setattr(cr, "_read_text", lambda p: reads.append(p) or real(p))
+    for _ in range(5):
+        assert FAKE_OAI not in cr.redact(f"with {FAKE_OAI}")
+    assert len(reads) == 1
+
+
+def test_a_keys_file_that_cant_be_replaced_leaves_no_copy_of_the_keys(
+    vault, isolated, monkeypatch, tmp_path
+):
+    """A keys.tmp with the other keys in plain text stayed next to it, and nothing said so."""
+    isolated.write_text(f"ANTHROPIC_API_KEY={FAKE_ANT}\nOPENAI_API_KEY={FAKE_OAI}\n", "utf-8")
+    before = isolated.read_bytes()
+
+    def in_use(src, dst):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(cr.os, "replace", in_use)
+    with pytest.raises(PermissionError):
+        cr.store_key("openai", FAKE_OAI)
+    assert [p.name for p in tmp_path.iterdir()] == ["keys.env"]
+    assert isolated.read_bytes() == before

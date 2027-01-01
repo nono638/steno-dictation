@@ -281,6 +281,7 @@ Then read them in **Review script**: they're AI-written and not fact-checked."""
         rewrite = self.rewrite.isChecked()
         n = len(planned) if rewrite else len(missing)
         active = self.state.run.active
+        self.write_btn.setToolTip("")  # what it will write, if there's anything to write
         if self.state.error:
             self.write_btn.setText("Write scripts")
             self.action_note.setText(f"⚠ {self.state.error}")

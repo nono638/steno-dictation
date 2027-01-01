@@ -200,14 +200,15 @@ Expert*."""
         )
 
     def _update(self, *_) -> None:
-        from steno_dictation.jobs import JobError, parse_job, recording_minutes
+        from steno_dictation.jobs import JobError, recording_minutes
 
         try:  # validation is debounced, so state.error may lag the latest edit
-            job = None if self.state.error else parse_job(self.state.job_yaml())
-        except (JobError, ValueError):
+            job = None if self.state.error else self.state.parsed()
+        except JobError:
             job = None
         self._minutes = sum(recording_minutes(job, v) for v in job.variants) if job else 0.0
         self._show_compute()
+        self.make_btn.setToolTip("")  # what it will make, if there's anything to make
         if job is None:
             self.summary.setText("")
             self.make_btn.setText("Make recordings")
@@ -225,7 +226,8 @@ Expert*."""
                 if n
                 else "Add a recording in step 4, Pick voices & speed."
             )
-            self.make_btn.setToolTip(rich_tip(self._plan_text(job)))
+            if n:
+                self.make_btn.setToolTip(rich_tip(self._plan_text(job)))
         self.make_btn.setEnabled(n > 0 and not self.state.run.active)
 
     def _plan_text(self, job) -> str:

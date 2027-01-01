@@ -5,11 +5,14 @@ lowercases, and drops punctuation. Not used for answer keys, which keep the sour
 """
 
 import re
+import unicodedata
 
 import numpy as np
 from num2words import num2words
 
-_ORDINAL = re.compile(r"\b(\d+)(st|nd|rd|th)\b", re.I)
+_ORDINAL = re.compile(r"\b(\d{1,3}(?:,\d{3})+|\d+)(st|nd|rd|th)\b", re.I)
+_GLUED_AM_PM = re.compile(r"(?<=\d)(?=[ap]\.?m\b)", re.I)  # "8am"
+_DECIMAL = re.compile(r"(\$)?(?<![\d.,])(\d[\d,]*)\.(\d+)(?!\.?\d)")
 _TIME = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 _NUMBER = re.compile(r"\b\d{1,3}(?:,\d{3})+\b|\b\d+\b")
 
@@ -30,8 +33,20 @@ def _spell_time(m: re.Match) -> str:
     return f"{num2words(hour)} {minute_words}"
 
 
+def _spell_decimal(m: re.Match) -> str:
+    dollar, whole, part = m.groups()
+    if dollar and len(part) == 2:  # cents: "$5.50" is "five fifty", "$5.00" just "five"
+        return f"{whole} {part.lstrip('0')}"
+    return f"{whole} point {' '.join(num2words(int(d)) for d in part)}"
+
+
 def normalize_words(text: str) -> list[str]:
-    t = _ORDINAL.sub(lambda m: num2words(int(m.group(1)), to="ordinal"), text)
+    t = unicodedata.normalize("NFD", text)  # "José" may be heard as "Jose"
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = _GLUED_AM_PM.sub(" ", t)
+    t = re.sub(r"(?<=\d) ?%", " percent", t)
+    t = _ORDINAL.sub(lambda m: num2words(int(m.group(1).replace(",", "")), to="ordinal"), t)
+    t = _DECIMAL.sub(_spell_decimal, t)
     t = _TIME.sub(_spell_time, t)
     t = _NUMBER.sub(_spell_number, t)
     t = t.lower().replace("’", "'")

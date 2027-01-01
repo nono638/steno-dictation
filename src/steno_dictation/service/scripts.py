@@ -14,6 +14,7 @@ if the user wants that.
 - ``tidy_jobs`` converts job folders made by earlier versions to today's layout (``layout``).
 """
 
+import logging
 import shutil
 import time
 from pathlib import Path
@@ -29,6 +30,8 @@ from steno_dictation.layout import (
     migrate_job,
     script_meta,
 )
+
+log = logging.getLogger(__name__)
 
 EARLIER_DIR = EARLIER
 DEFAULT_KEEP_DAYS = 180
@@ -59,7 +62,9 @@ def archive(folders: list[Path], out_dir: Path, now: float | None = None) -> lis
         if folder.parent.name == RECORDINGS:
             _archive_own(folder, dest)
         else:
-            shutil.move(str(folder), str(dest))
+            # rename: all or nothing. shutil.move copies when a file in it is open elsewhere, so
+            # every try again left one more copy (it's the same disk: the same job's folder)
+            folder.rename(dest)
         moved.append(dest)
     return moved
 
@@ -107,6 +112,8 @@ def tidy_jobs(jobs_dir: Path) -> list[Path]:
             moved += migrate_job(job)
         except OSError:
             pass  # a file open elsewhere: try again next start
+        except Exception:  # noqa: BLE001 - damaged files in one job mustn't stop the app starting
+            log.warning("couldn't tidy the job folder %s", job.name, exc_info=True)
         finally:
             lock.release()
     return moved

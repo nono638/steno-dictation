@@ -11,7 +11,7 @@ The theme follows Windows (light/dark) unless the user picks one in Settings.
 import weakref
 from dataclasses import dataclass
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -324,6 +324,8 @@ class Theme(QObject):
         self.mode = "system"  # system / light / dark
         self.palette = LIGHT
         self._icons: list[tuple[weakref.ref, str, str, str]] = []
+        self._shown: Palette | None = None  # what the app's stylesheet was made from
+        self._soon: QTimer | None = None
 
     def resolve(self) -> Palette:
         if self.mode in ("light", "dark"):
@@ -337,7 +339,11 @@ class Theme(QObject):
         if mode:
             self.mode = mode
         self.palette = self.resolve()
-        app.setStyle("Fusion")  # draws consistently with a stylesheet on every platform
+        if self.palette is self._shown and app.styleSheet():
+            return  # it looks like this already; restyling every widget takes about a second
+        if self._shown is None:
+            app.setStyle("Fusion")  # draws consistently with a stylesheet on every platform
+        self._shown = self.palette
         font = QFont()
         font.setFamilies([f.strip() for f in FONT_FAMILY.split(",")])
         font.setPointSizeF(10)
@@ -346,6 +352,15 @@ class Theme(QObject):
         app.setStyleSheet(stylesheet(self.palette))
         self._refresh_icons()
         self.changed.emit()
+
+    def apply_soon(self, mode: str) -> None:
+        """``apply`` after a moment, for a click: of several quick ones, only the last counts
+        (each would freeze the window for about a second)."""
+        self.mode = mode
+        if self._soon is None:
+            self._soon = QTimer(self, singleShot=True, interval=100)
+            self._soon.timeout.connect(self.apply)
+        self._soon.start()
 
     # --- icons --------------------------------------------------------------------------------
     def color(self, role: str) -> str:

@@ -88,6 +88,9 @@ steno grade auto mine.rtf        # finds which recording you wrote from (if two 
 Other pieces: `steno count` (words, both ways), `steno family` (a word's other forms),
 `steno source` (what the app reads from a web page or file).
 
+Without `--out`, `steno generate` saves every script under a new name in `outputs/scripts`. A file
+named with `--out` is replaced; a folder gets a new file.
+
 ## Setting up
 
 ```powershell

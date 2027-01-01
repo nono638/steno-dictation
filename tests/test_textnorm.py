@@ -1,3 +1,5 @@
+import pytest
+
 from steno_dictation.textnorm import align, edit_distance, normalize_words, word_errors
 
 
@@ -216,3 +218,112 @@ def test_a_long_stretch_of_a_few_words_said_over_and_over_aligns_a_window_at_a_t
     assert textnorm.alignment_errors(ref, hyp, mapping) == edit_distance(ref, hyp)
     used = [j for j in mapping if j is not None]
     assert used == sorted(set(used))  # in order, each heard word once
+
+
+# --- mutation sweep, 2026-12-31: long takes with the trouble recordings really have ------------
+def _in_pieces(monkeypatch, cells=2_000, window=60):
+    from steno_dictation import textnorm
+
+    monkeypatch.setattr(textnorm, "EXACT_CELLS", cells)
+    monkeypatch.setattr(textnorm, "WINDOW", window)
+    return textnorm
+
+
+def test_a_long_stretch_the_voice_skipped_is_one_gap_and_the_rest_lines_up(monkeypatch):
+    textnorm = _in_pieces(monkeypatch)
+    ref = [f"w{i}" for i in range(900)]
+    hyp = ref[:300] + ref[650:]  # 350 words never said
+    assert textnorm.align(ref, hyp) == (
+        list(range(300)) + [None] * 350 + list(range(300, 550))
+    )  # fmt: skip
+    extra = ref[:300] + [f"x{i}" for i in range(350)] + ref[300:]  # said twice, garbled, say
+    assert textnorm.align(ref, extra) == list(range(300)) + list(range(650, 1250))
+
+
+@pytest.mark.parametrize("source, place", [(880, 15), (15, 880), (400, 500)])
+def test_a_rare_word_heard_in_the_wrong_place_doesnt_drag_the_rest_along(
+    monkeypatch, source, place
+):
+    textnorm = _in_pieces(monkeypatch)
+    ref = [f"w{i}" for i in range(900)]
+    hyp = [w for i, w in enumerate(ref) if i != source]
+    hyp.insert(place, ref[source])
+    mapping = textnorm.align(ref, hyp)
+    right = sum(j is not None and ref[i] == hyp[j] for i, j in enumerate(mapping))
+    assert right == 899 and textnorm.alignment_errors(ref, hyp, mapping) == 2
+
+
+@pytest.mark.parametrize("before, after", [
+    ([], ["c"]), (["c"], []), ([], ["a", "zz"]), (["zz"], ["zz"]), (["a", "b"], ["b", "a"]),
+])  # fmt: skip
+def test_words_added_at_either_end_of_a_long_take_are_only_that(monkeypatch, before, after):
+    """Whisper hears a word in the silence before or after the dictation."""
+    textnorm = _in_pieces(monkeypatch)
+    ref = ["a", "b"] + [f"w{i % 400}" for i in range(500)] + ["a", "b"]
+    hyp = before + ref + after
+    mapping = textnorm.align(ref, hyp)
+    assert textnorm.alignment_errors(ref, hyp, mapping) == len(before) + len(after)
+    ends = [ref[i] == hyp[j] for i, j in enumerate(mapping) if j is not None]
+    assert len(ends) == len(ref) and all(ends)
+    # the same the other way around: the voice left those words out
+    back = textnorm.align(hyp, ref)
+    assert textnorm.alignment_errors(hyp, ref, back) == len(before) + len(after)
+
+
+def test_a_repetitive_stretch_inside_an_ordinary_take_leaves_the_rest_aligned(monkeypatch):
+    """ "Yes, sir." two hundred times: no anchors there, and the testimony around it has them."""
+    textnorm = _in_pieces(monkeypatch)
+    start, end = ([f"{k}{i}" for i in range(150)] for k in "se")
+    start[20:20] = ["no", "no", "no"]  # said again, so nothing to anchor on either
+    ref = start + ["yes", "sir"] * 100 + end
+    hyp = ["um"] + start[:70] + start[71:] + ["yes", "sir"] * 97 + end[:-1]
+    mapping = textnorm.align(ref, hyp)
+    assert textnorm.alignment_errors(ref, hyp, mapping) == edit_distance(ref, hyp)
+    used = [j for j in mapping if j is not None]
+    assert used == sorted(set(used))
+    assert mapping[:70] == list(range(1, 71)) and mapping[70] is None
+
+
+def test_repeated_answers_never_share_a_heard_word(monkeypatch):
+    textnorm = _in_pieces(monkeypatch, cells=400, window=12)
+    ref = ["so"] + ["no"] * 90 + ["right"]
+    hyp = ["oh"] + ["no"] * 84 + ["bye"]
+    mapping = textnorm.align(ref, hyp)
+    used = [j for j in mapping if j is not None]
+    assert used == sorted(set(used))
+
+
+def test_an_hour_of_a_few_words_takes_little_memory_too():
+    """Nothing to anchor on: the whole table would be ~580 MB."""
+    import tracemalloc
+
+    from steno_dictation.textnorm import alignment_errors
+
+    ref, hyp = _speech(12_000, seed=5, vocab=12)
+    tracemalloc.start()
+    try:
+        mapping = align(ref, hyp)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 100_000_000, peak
+    assert alignment_errors(ref, hyp, mapping) <= 0.035 * len(ref)
+
+
+@pytest.mark.parametrize("written, heard", [
+    ("It was 50 percent.", "It was 50%."),  # the key as a reporter writes it, and Whisper
+    ("about 8 a.m.", "about 8am"), ("at 8:15 a.m. sharp", "at 8:15AM sharp"),
+    ("a 3.5 inch gash", "a three point five inch gash"), ("0.08", "zero point zero eight"),
+    ("It cost $5,000.00.", "It cost $5,000."), ("the 1,000th case", "the one thousandth case"),
+    ("José García", "Jose Garcia"), ("don’t", "don't"),
+])  # fmt: skip
+def test_the_same_thing_written_two_ways_is_heard_right(written, heard):
+    """2026-12-31: each counted as misheard, and a decimal as one word, "threefive"."""
+    assert word_errors(written, heard)[0] == 0
+
+
+def test_numbers_with_points_in_them_are_told_apart():
+    assert normalize_words("$5.50") == ["five", "fifty"]
+    assert word_errors("3.5", "35")[0] > 0 and word_errors("3.5", "3.6")[0] == 1
+    assert normalize_words("In 1985. Then 7.") == "in nineteen eighty five then seven".split()
+    assert normalize_words("at 10.") == ["at", "ten"]

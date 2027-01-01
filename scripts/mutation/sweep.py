@@ -2,6 +2,7 @@
 
     .\\scripts\\uv.ps1 run python scripts/mutation/sweep.py prepare --workers 12
     .\\scripts\\uv.ps1 run python scripts/mutation/sweep.py baseline   # full suite in a worktree
+    .\\scripts\\uv.ps1 run python scripts/mutation/sweep.py coverage   # which test runs which line
     .\\scripts\\uv.ps1 run python scripts/mutation/sweep.py map        # coverage contexts -> tests
     .\\scripts\\uv.ps1 run python scripts/mutation/sweep.py init [--module src/steno_dictation/x]
     .\\scripts\\uv.ps1 run python scripts/mutation/sweep.py run [--workers N]   # resumable
@@ -11,7 +12,8 @@
         --lines 100-120 --tests tests/test_x.py --slot v2 [--errors]   # do new tests kill them?
     .\\scripts\\uv.ps1 run python scripts/mutation/sweep.py clean      # remove the worktrees
 
-`map` needs per-test coverage first: `.\\scripts\\uv.ps1 run pytest --cov --cov-context=test`.
+`baseline` and `coverage` run one test file per process, several at a time (--parts). `coverage`
+does the same as `.\\scripts\\uv.ps1 run pytest --cov --cov-context=test`, which also works.
 
 Cosmic Ray mutates files in place, so it never touches this checkout: each worker is an HTTP
 worker in its own git worktree under .cache/mutation/workers (HEAD plus the uncommitted changes),
@@ -188,9 +190,11 @@ def linked() -> list[Path]:
 
 def clean() -> None:
     for wt in workers() + sorted(p for p in (STATE / "verify").glob("*") if p.is_dir()):
-        for rel in linked():  # unlink first: a recursive delete would follow the link
-            if (wt / rel).is_junction():
-                (wt / rel).rmdir()  # removes the link only, never what it points to
+        # unlink first: a recursive delete would follow the link. By what's there, not by name:
+        # mutated installer code renames them (".venv.old-...", 2026-12-31)
+        for link in [wt / rel for rel in linked()] + list(wt.glob("engines/*/.venv*")):
+            if link.is_junction():
+                link.rmdir()  # removes the link only, never what it points to
         sh(["git", "-C", ROOT, "worktree", "remove", "--force", wt])
         print(f"removed {wt}")
     sh(["git", "-C", ROOT, "worktree", "prune"])
@@ -206,13 +210,51 @@ def worker_env(wt: Path) -> dict:
 
 
 # --- baseline ---------------------------------------------------------------------------------
-def baseline() -> None:
+def run_files(wt: Path, parts: int, args: list[str], out: Path, coverage: bool = False) -> list:
+    """Every test file in its own pytest process, ``parts`` at a time, biggest first; each one's
+    junit.xml, log, and coverage data go to ``out``. Returns the files that didn't pass."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    files = sorted((wt / "tests").glob("test_*.py"), key=lambda f: -f.stat().st_size)
+
+    def one(f: Path) -> tuple[str, int]:
+        env = worker_env(wt)
+        if coverage:
+            env["COVERAGE_FILE"] = str(out / f"{COVERAGE.name}.{f.stem}")  # as combine expects
+        with open(out / f"{f.stem}.log", "wb") as log:
+            r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                f"--junitxml={out / f.stem}.xml", *args, f"tests/{f.name}"],
+                               cwd=wt, env=env, stdout=log, stderr=subprocess.STDOUT)  # fmt: skip
+        print(f"{f.name}: {'passed' if r.returncode in (0, 5) else 'FAILED'}", flush=True)
+        return f.name, r.returncode  # 5: only tests that are deselected (gpu)
+
+    with ThreadPoolExecutor(parts) as pool:
+        return [name for name, code in pool.map(one, files) if code not in (0, 5)]
+
+
+def baseline(parts: int) -> None:
     """The whole suite in the first worktree: proves the worktree works, and times every test."""
-    wt = workers()[0]
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                        f"--junitxml={JUNIT}"], cwd=wt, env=worker_env(wt))  # fmt: skip
+    out = STATE / "baseline"
+    bad = run_files(workers()[0], parts, [], out)
+    root = ET.Element("testsuites")
+    for f in sorted(out.glob("*.xml")):
+        root.extend(ET.parse(f).getroot().iter("testsuite"))
+    ET.ElementTree(root).write(JUNIT, encoding="utf-8")
     failed = [n for n, (_, ok) in junit_results().items() if not ok]
-    print(f"baseline exit {r.returncode}; failing tests (left out of the map): {failed or 'none'}")
+    print(f"baseline: {len(junit_results())} tests; files that didn't pass: {bad or 'none'}; "
+          f"failing tests (left out of the map): {failed or 'none'}")  # fmt: skip
+
+
+def coverage(parts: int) -> None:
+    """Which test runs which line, measured in this checkout, for ``map``."""
+    out = STATE / "coverage-parts"
+    bad = run_files(ROOT, parts, ["--cov", "--cov-context=test", "--cov-report="], out, True)
+    COVERAGE.parent.mkdir(parents=True, exist_ok=True)
+    COVERAGE.unlink(missing_ok=True)
+    sh([sys.executable, "-m", "coverage", "combine", f"--data-file={COVERAGE}", out], cwd=ROOT)
+    print(f"coverage: files that didn't pass: {bad or 'none'} -> {COVERAGE}")
 
 
 def junit_results() -> dict[str, tuple[float, bool]]:
@@ -388,6 +430,9 @@ def init(module: str, exclude: list[str]) -> None:
 def run(limit: int = 0) -> None:
     from cosmic_ray.work_db import WorkDB, use_db
 
+    from steno_dictation import awake
+
+    awake.start()  # hours of work: Windows drops the request when this process ends
     copy_map()
     restore()
     pool = workers()[:limit] if limit else workers()  # fewer workers: less timing noise
@@ -428,8 +473,9 @@ def covering(file: str, lines: str) -> None:
 
 
 # --- report -----------------------------------------------------------------------------------
-def report() -> None:
-    """Every session's results in one survivors.md."""
+def report(known: list[str]) -> None:
+    """Every session's results in one survivors.md; with earlier sweeps' survivors.md files
+    (``known``), the survivors that aren't in them also go to fresh-survivors.md."""
     from collections import Counter, defaultdict
 
     stats: dict[str, Counter] = defaultdict(Counter)
@@ -437,6 +483,31 @@ def report() -> None:
     for session in sorted(STATE.glob("session-*.sqlite")):
         report_session(session, stats, survivors)
     _write_report(stats, survivors)
+    if known:
+        _write_fresh([Path(k) for k in known])
+
+
+def _survivor_keys(report: Path) -> list[tuple[str, str, str]]:
+    """(file, the change without its line number and flag, the report's line) per survivor."""
+    rel, out = "", []
+    for text in report.read_text(encoding="utf-8").splitlines():
+        if text.startswith("## "):
+            rel = text[3:]
+        elif m := re.match(r"- line \d+ (`\S+`).*?: (`.*)", text):
+            out.append((rel, f"{m[1]} {m[2]}", text))
+    return out
+
+
+def _write_fresh(known: list[Path]) -> None:
+    seen = {(rel, change) for k in known for rel, change, _ in _survivor_keys(k)}
+    fresh: dict[str, list[str]] = {}
+    for rel, change, text in _survivor_keys(STATE / "survivors.md"):
+        if (rel, change) not in seen:
+            fresh.setdefault(rel, []).append(text)
+    out = STATE / "fresh-survivors.md"
+    parts = [f"## {rel}\n\n" + "\n".join(lines) + "\n" for rel, lines in fresh.items()]
+    out.write_text("\n".join(parts), encoding="utf-8")
+    print(f"{sum(map(len, fresh.values()))} not in earlier reports -> {out}")
 
 
 def report_session(session: Path, stats, survivors) -> None:
@@ -508,8 +579,12 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("--workers", type=int, default=12)
-    for name in ("baseline", "map", "run", "report", "clean"):
+    for name in ("baseline", "coverage", "map", "run", "report", "clean"):
         sub.add_parser(name)
+    sub.choices["report"].add_argument("--known", nargs="*", default=[], metavar="SURVIVORS.MD",
+                                       help="earlier reports: list what isn't in them")  # fmt: skip
+    for name in ("baseline", "coverage"):
+        sub.choices[name].add_argument("--parts", type=int, default=8, help="files at a time")
     p = sub.add_parser("init")
     p.add_argument("--module", default="src/steno_dictation")
     p.add_argument("--exclude", nargs="*", default=[], help="globs: src/steno_dictation/gui/*")
@@ -531,9 +606,11 @@ def main() -> None:
         CONFIG = STATE / f"cosmic-ray-{args.name}.toml"
         SESSION = STATE / f"session-{args.name}.sqlite"
     STATE.mkdir(parents=True, exist_ok=True)
-    {"prepare": lambda: prepare(args.workers), "baseline": baseline, "map": build_map,
+    {"prepare": lambda: prepare(args.workers), "map": build_map,
+     "baseline": lambda: baseline(args.parts), "coverage": lambda: coverage(args.parts),
      "init": lambda: init(args.module, args.exclude), "run": lambda: run(args.workers),
-     "report": report, "clean": clean, "tests": lambda: covering(args.file, args.lines),
+     "report": lambda: report(args.known), "clean": clean,
+     "tests": lambda: covering(args.file, args.lines),
      "check": lambda: check(args.file, args.lines, args.tests, args.slot, args.errors),
      }[args.cmd]()  # fmt: skip
 

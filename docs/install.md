@@ -119,7 +119,7 @@ to finish).
 Your jobs, recordings, and downloads are kept. Versions before 0.5 saved jobs in
 `Documents\Steno Dictation Generator`; the app keeps using that folder until you move your jobs
 (Settings → *Where jobs are saved* → **Move my jobs**): it copies everything, checks the copy,
-then deletes the old folder, and the app starts again to use the new one.
+then deletes the old folder, and the app closes. Open it again to use the new one.
 
 ## Command line
 

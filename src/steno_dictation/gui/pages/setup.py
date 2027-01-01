@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QProgressBar
 
 from steno_dictation import awake
 from steno_dictation._paths import LOG_DIR
+from steno_dictation.gui.background import run_in_background
 from steno_dictation.gui.forms import rich_tip
 from steno_dictation.gui.inputs import ComboBox
 from steno_dictation.gui.learn import HelpDot, LearnMore
@@ -31,6 +32,7 @@ from steno_dictation.service.recommend import DRIVER_URL
 OLLAMA_URL = "https://ollama.com/download"
 CANCELLED = ("Cancelled before it finished. Press the button again: it continues where it "
              "left off.")  # fmt: skip
+STOP_WAIT_S = 2.0  # closing waits at most this long for what's stopped to end
 SETUP_LOG_MAX = 2_000_000  # bytes; then the old one becomes setup.log.1
 
 log = logging.getLogger("steno.setup")
@@ -51,8 +53,34 @@ def setup_log(text: str, new: bool = False) -> None:
 
 
 class _Pull(QObject):
-    progress = Signal(str, object)
-    finished = Signal(object)  # None or the exception
+    """One download of a writer. Its thread reports through here (queued signals), and only until
+    ``silence``: a signal sent while the window is being taken down crashes the app
+    (2026-12-31). Each signal says which download it's about."""
+
+    progress = Signal(object, str, object)
+    finished = Signal(object, object)  # None or the exception
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.thread: threading.Thread | None = None
+        self._lock, self._over = threading.Lock(), False
+
+    def say(self, status: str, frac) -> None:
+        with self._lock:
+            if not self._over:
+                self.progress.emit(self, status, frac)
+
+    def end(self, error=None) -> None:
+        with self._lock:
+            if not self._over:
+                self.finished.emit(self, error)
+
+    def silence(self) -> None:
+        with self._lock:
+            self._over = True
+
+    def silenced(self) -> bool:
+        return self._over
 
 
 class SetupRow(QFrame):
@@ -108,6 +136,13 @@ class SetupRow(QFrame):
         self.action.setVisible(bool(action))
         self.extra.setText(extra)
         self.extra.setVisible(bool(extra))
+
+
+def _plain(what: str, error: Exception) -> str:
+    """``what`` happened, and why, in plain words."""
+    from steno_dictation.errors import explain
+
+    return f"{what} {explain(error).message}"
 
 
 INSTALLS = ("gpu_libs", "voices", "voice_model", "pictures")  # rows that install one at a time
@@ -190,7 +225,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
             "ph.arrows-clockwise",
             "Look at this computer again, for example after you install Ollama.",
         )
-        self.refresh_btn.clicked.connect(self.refresh)
+        self.refresh_btn.clicked.connect(self._check_again)
         self.header_row.addWidget(
             LearnMore(
                 state,
@@ -226,6 +261,7 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         self._pull: _Pull | None = None
         self._cancel_pull = False
         self._pull_name = ""  # the writer being downloaded
+        self._stopping = False  # the app is closing: nothing new starts
         self._gpu_libs_added = False  # added this session: the app needs a restart
         state.system.updated.connect(self.refresh)
         state.run_changed.connect(self._run_changed)
@@ -237,7 +273,6 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
 
     def refresh(self, *_) -> None:
         from steno_dictation.service.compute import local_gpu_installed
-        from steno_dictation.service.preflight import _free_gb
         from steno_dictation.service.recommend import ENGINE_SPECS, engine_installed, gpu_advice
         from steno_dictation.service.system import free_vram_gb
 
@@ -253,11 +288,12 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
                 "Add" if installer.uv_available() else "",
                 "Rent a GPU…",
             )
-            for k in ("ollama", "writer", "voices", "voice_model", "pictures"):
+            for k in ("gpu", "ollama", "writer", "voices", "voice_model", "pictures"):
                 r[k].set(None, "Not needed for RunPod only. Add Graphics card support above "
                                "to use this computer too.")  # fmt: skip
             self.writer_pick.hide()
             self.refresh_btn.setEnabled(True)
+            self._show_disk()
             return
         if self._gpu_libs_added:  # stays until the restart that loads them
             r["gpu_libs"].set(
@@ -349,26 +385,39 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
             )
         from steno_dictation.imagegen import MIN_FREE_GB, availability
 
-        ready, why = availability()
-        if ready:
+        if availability()[0]:
             r["pictures"].set(True, "Installed. Videos get an AI picture for each scene.")
         else:
-            gb = installer.ENGINE_SIZES_GB["imagegen"] + installer.MODEL_SIZES_GB["imagegen"]
+            gb, said, action = installer.MODEL_SIZES_GB["imagegen"], "Not installed.", "Install"
+            if installer.engine_ready("imagegen"):  # the first of its two downloads is done
+                said, action = "Half installed: its picture data is still missing.", "Download"
+            else:
+                gb += installer.ENGINE_SIZES_GB["imagegen"]
             r["pictures"].set(
                 None,
-                f"Not installed ({why}). About {gb:.0f} GB to download, and it needs about "
+                f"{said} About {gb:.0f} GB to download, and it needs about "
                 f"{MIN_FREE_GB:g} GB of free graphics memory. Without it, videos use a title card.",
-                "Install" if can_install else "",
+                action if can_install else "",
             )
+        self.refresh_btn.setEnabled(True)
+        self._show_disk()
+
+    def _show_disk(self) -> None:
+        from steno_dictation.service.preflight import _free_gb
+
         free = _free_gb(self.state.output_dir())
         if free is not None:
-            r["disk"].set(
+            self.rows["disk"].set(
                 False if free < 20 else None,
                 f"{free:.0f} GB free where the "
                 "recordings are saved."
                 + (" Free some space: downloads and recordings need room." if free < 20 else ""),
             )
-        self.refresh_btn.setEnabled(True)
+
+    def _check_again(self) -> None:
+        """Look at this computer again (``refresh`` only shows what was found last)."""
+        self.refresh_btn.setEnabled(False)  # until ``refresh``, when the answer is here
+        self.state.system.refresh()
 
     def _writer_picked(self, _index: int) -> None:
         self._writer_chosen = self.writer_pick.currentData()
@@ -410,6 +459,33 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
             row.action.setToolTip(WAIT if wait else "")
 
     # --- installing ------------------------------------------------------------------------
+    def downloading(self) -> bool:
+        """Something on this page is being installed or downloaded."""
+        return self._proc is not None or self._pull is not None
+
+    def stop_downloads(self) -> None:
+        """Cancel both kinds, for closing the app: once this returns, nothing reports to this
+        page any more. Waits for them to end, ``STOP_WAIT_S`` at most."""
+        self._stopping = True
+        give_up = time.monotonic() + STOP_WAIT_S
+        pull, proc = self._pull, self._proc
+        if pull is not None:
+            self._cancel_pull = True
+            pull.silence()
+        try:
+            if proc is not None:
+                self._cancel()
+                if proc.state() != QProcess.ProcessState.NotRunning:
+                    proc.waitForFinished(int(STOP_WAIT_S * 1000))  # its end is reported in here
+                if self._proc is not None:  # not started yet, or Windows is slow to end it
+                    proc.finished.disconnect(self._finished)
+                    self._ended(False, "cancelled")
+            if pull is not None:
+                pull.thread.join(max(0.0, give_up - time.monotonic()))
+                self._pull_done(pull, None)
+        finally:
+            self._stopping = False
+
     def _run(self, key: str, cmd: installer.Command) -> None:
         """Run an installer command in the row, with Cancel."""
         if self._proc is not None:
@@ -417,7 +493,6 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         row = self.rows[key]
         self._busy_row, self._busy_what = key, cmd.what
         self._busy_cmd, self._cancelled = cmd, False
-        installer.started(cmd)  # until it finishes, what it installs doesn't count
         log.info("%s: started", cmd.what)
         setup_log(f"{cmd.what}: {cmd.program} {' '.join(cmd.args)}", new=True)
         proc = QProcess(self)
@@ -439,8 +514,33 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         row.bar.setRange(0, 0)
         row.bar.show()
         self._run_changed(self.state.run)  # the other installs wait for this one
-        awake.start()  # until _finished: many GB, and nobody at the computer
-        proc.start(cmd.program, cmd.args)
+        awake.start()  # until _ended: many GB, and nobody at the computer
+        # until it finishes, what it installs doesn't count
+        if cmd.fresh is None:
+            self._begin(proc, self._mark_started(cmd))
+        else:  # an old environment goes first: thousands of files, maybe deleted one by one
+            row.status.setText("Clearing out the old one first…")
+            run_in_background(
+                lambda: self._mark_started(cmd), lambda why, other: self._begin(proc, why or other)
+            )
+
+    @staticmethod
+    def _mark_started(cmd: installer.Command) -> OSError | None:
+        try:
+            installer.started(cmd)
+        except OSError as e:  # the disk is full, or antivirus holds the file
+            return e
+        return None
+
+    def _begin(self, proc: QProcess, error: Exception | None) -> None:
+        if proc is not self._proc:
+            return  # stopped meanwhile (``stop_downloads``)
+        if self._cancelled:
+            self._ended(False, "cancelled")
+        elif error is not None:
+            self._ended(False, f"couldn't start ({error})", _plain("It couldn't start.", error))
+        else:
+            proc.start(self._busy_cmd.program, self._busy_cmd.args)
 
     def _output(self) -> None:
         if self._proc is None or self._busy_row is None:
@@ -455,6 +555,8 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
     def _cancel(self) -> None:
         if self._proc is not None:
             self._cancelled = True
+            if self._proc.state() == QProcess.ProcessState.NotRunning:  # ``_begin`` sees it
+                self.rows[self._busy_row].status.setText("Cancelling…")
             self._proc.kill()
 
     def _process_error(self, error) -> None:
@@ -465,34 +567,41 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
             self._finished(-1, QProcess.ExitStatus.CrashExit)
 
     def _finished(self, code: int, status) -> None:
+        # a killed process can still report code 0: only a normal exit with 0 counts
+        if code == 0 and status == QProcess.ExitStatus.NormalExit and not self._cancelled:
+            self._ended(True, "finished")
+        elif self._cancelled:
+            self._ended(False, "cancelled")
+        else:
+            self._ended(False, f"stopped (exit code {code}; see setup.log)",
+                        installer.why_stopped(code) or f"The last try stopped, code {code}. "
+                        "Try again: it continues where it left off.")  # fmt: skip
+
+    def _ended(self, ok: bool, result: str, problem: str = "") -> None:
+        """The installer is over (or never started): the row goes back to normal, whatever
+        happened. ``result``: for the logs; ``problem``: why it isn't there, for the row."""
         key, self._busy_row = self._busy_row, None
         self._proc = None
         awake.stop()
         row = self.rows[key]
-        # a killed process can still report code 0: only a normal exit with 0 counts
-        ok = code == 0 and status == QProcess.ExitStatus.NormalExit and not self._cancelled
+        try:
+            installer.finished(self._busy_cmd, ok)
+        except OSError as e:  # without its mark it doesn't count as installed: say why
+            ok, result = False, f"finished, but its marker couldn't be saved ({e})"
+            problem = _plain("It was installed, but the app couldn't make a note of that. Try "
+                             "again: it goes quickly this time.", e)  # fmt: skip
         if key == "gpu_libs" and ok:
             self._gpu_libs_added = True
-        installer.finished(self._busy_cmd, ok)
-        if ok:
-            result = "finished"
-        elif self._cancelled:
-            result = "cancelled"
-        else:
-            result = f"stopped (exit code {code}; see setup.log)"
         (log.info if ok else log.warning)("%s: %s", self._busy_what, result)
         setup_log(f"{self._busy_what}: {result}", new=True)
         row.busy = False
         row.bar.hide()
         self._reconnect(key)
-        if self._cancelled:
-            row.problem = CANCELLED
-        elif not ok:
-            row.problem = installer.why_stopped(code) or (
-                f"The last try stopped, code {code}. Try again: it continues where it left off."
-            )
+        if not ok:
+            row.problem = CANCELLED if self._cancelled else problem
         self.refresh()
-        self.state.system.refresh()
+        if not self._stopping:
+            self.state.system.refresh()
 
     def _reconnect(self, key: str) -> None:
         row = self.rows[key]
@@ -516,7 +625,13 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
     def _add_gpu_libs(self) -> None:
         from steno_dictation.service.compute import save_compute
 
-        save_compute("both")
+        try:
+            save_compute("both")
+        except OSError as e:
+            row = self.rows["gpu_libs"]
+            row.problem = _plain("It couldn't start.", e)
+            self.refresh()
+            return
         self._run("gpu_libs", installer.local_gpu_sync())
 
     def _pictures(self) -> None:
@@ -552,18 +667,24 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
 
         def work():
             try:
-                installer.pull_model(name, pull.progress.emit, cancelled=lambda: self._cancel_pull)
-                pull.finished.emit(None)
+                installer.pull_model(
+                    name, pull.say, cancelled=lambda: self._cancel_pull or pull.silenced()
+                )
+                pull.end()
             except Exception as e:  # noqa: BLE001 - shown in the row
-                pull.finished.emit(e)
+                pull.end(e)
 
         awake.start()  # until _pull_done
-        threading.Thread(target=work, daemon=True, name="ollama-pull").start()
+        pull.thread = threading.Thread(target=work, daemon=True, name="ollama-pull")
+        pull.thread.start()
 
     def _stop_pull(self) -> None:
         self._cancel_pull = True
+        self.rows["writer"].status.setText("Cancelling…")
 
-    def _pull_progress(self, status: str, frac) -> None:
+    def _pull_progress(self, pull: _Pull, status: str, frac) -> None:
+        if pull is not self._pull or self._cancel_pull:
+            return
         row = self.rows["writer"]
         if frac is not None:
             row.bar.setValue(int(frac * 1000))
@@ -571,8 +692,11 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         else:
             row.status.setText(status)
 
-    def _pull_done(self, error) -> None:
+    def _pull_done(self, pull: _Pull, error) -> None:
+        if pull is not self._pull:
+            return  # ``stop_downloads`` has ended it already
         self._pull = None
+        pull.deleteLater()
         awake.stop()
         row = self.rows["writer"]
         row.busy = False
@@ -593,5 +717,6 @@ Everything is downloaded once and reused. Nothing downloads unless you click."""
         if row.problem:
             self.refresh()
         else:
-            row.status.setText("Checking…")
-        self.state.system.refresh()
+            row.set(None, "Checking…")  # and no button: "Cancel" would download it again
+        if not self._stopping:
+            self.state.system.refresh()

@@ -187,7 +187,7 @@ def pace_take(
 
         tts = KokoroProvider()
     model: SpeedModel = getattr(tts, "speed_model", KOKORO_SPEED_MODEL)
-    rng = np.random.default_rng(cfg.seed)
+    rng = np.random.default_rng(abs(cfg.seed))  # (numpy takes none below 0)
     utts = script.utterances
     if not utts:
         raise UserError(

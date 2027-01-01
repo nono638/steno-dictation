@@ -212,7 +212,8 @@ def test_pictures_need_the_engine_and_a_finished_download_of_the_whole_model(tmp
             (shards / f"part-{i}.safetensors").write_bytes(b"")
         return imagegen.availability()
 
-    assert "isn't installed" in imagegen.availability()[1]
+    ready, why = imagegen.availability()
+    assert not ready and "isn't installed" in why
     state["engine"] = True
     assert "isn't downloaded" in imagegen.availability()[1]
     ready, why = with_shards(2)
@@ -350,3 +351,24 @@ def test_an_engine_started_again_gets_every_prompt_left(monkeypatch):
     for p in "ab":
         images.generate([{"prompt": p}])
     assert [kw["prompts"] for _, kw in sent] == [["a", "b", "c"], ["a", "b", "c"], ["b", "c"]]
+
+
+@pytest.mark.parametrize("change", [
+    lambda s: s + [{"text": "line 99", "image": "scene_01.png"}],  # a scene too many
+    lambda s: s[:1],
+    lambda s: [s[0], "not a scene"],
+    lambda s: [s[0], {**s[1], "text": "aaa"}],
+    lambda s: [s[0], {**s[1], "text": "zzz"}],
+], ids=["one more", "one less", "damaged", "other text", "other text, later"])  # fmt: skip
+def test_a_plan_that_doesnt_fit_the_recording_is_described_again(tmp_path, change):
+    """The video would show the wrong scene's picture, or stop on a damaged plan."""
+    take = _take(tmp_path / "t", 10)
+    illustrate.describe_scenes([take], LLM(["a", "b"]), seed=1, log=lambda s: 0)
+    illustrate.draw_scenes([take], _Images(), seed=1, log=lambda s: 0)
+    plan_file = Take(take).illustrations
+    plan = json.loads(plan_file.read_text(encoding="utf-8"))
+    plan["scenes"] = change(plan["scenes"])
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    assert illustrate.scenes_for_video(take) is None
+    illustrate.describe_scenes([take], LLM(["c", "d"]), seed=1, log=lambda s: 0)
+    assert _prompts(take) == ["c", "d"]

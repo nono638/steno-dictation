@@ -1,12 +1,16 @@
 """Finished takes in a job's output folder, for front ends. Reads each take's ``result.json``
-(or, for takes made before it existed, the numbers in ``report.md``)."""
+(or, for takes made before it existed, the numbers in ``report.md``).
 
-import json
+These lists are made as the window opens and at every letter typed in a search, sometimes while
+a run is writing the same files. So nothing found in a folder may raise: a file that can't be
+read (just being replaced, held by another program, damaged) only leaves numbers out."""
+
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from steno_dictation.layout import Take, recordings_dir
+from steno_dictation.layout import Take, read_json, recordings_dir
 
 
 @dataclass(frozen=True)
@@ -74,49 +78,82 @@ def _from_report(text: str) -> dict:
 
 def list_all_takes(jobs_dir: Path) -> list[TakeResult]:
     """Every job's recordings, newest job first (Play recordings' "All jobs")."""
-    jobs_dir = Path(jobs_dir)
-    if not jobs_dir.is_dir():
-        return []
-    jobs = sorted((p for p in jobs_dir.iterdir() if p.is_dir()),
-                  key=lambda p: p.stat().st_mtime, reverse=True)  # fmt: skip
+    jobs = sorted(_folders(Path(jobs_dir)), key=_changed, reverse=True)
     return [t for job in jobs for t in list_takes(job)]
+
+
+def _folders(root: Path) -> list[Path]:
+    """The folders in ``root``, by name; none if it's gone or can't be read."""
+    try:
+        return sorted(p for p in root.iterdir() if p.is_dir())
+    except OSError:
+        return []
+
+
+def _changed(folder: Path) -> float:
+    try:
+        return folder.stat().st_mtime
+    except OSError:  # deleted since it was listed
+        return 0.0
+
+
+def _num(value) -> float | None:
+    """A number from a file, or None for anything else (text, NaN, a list)."""
+    number = isinstance(value, int | float) and not isinstance(value, bool)
+    return value if number and math.isfinite(value) else None
+
+
+def _text(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
 
 
 def list_takes(out_dir: Path) -> list[TakeResult]:
     """The job's recordings (``<out_dir>/recordings/*``; see ``layout``)."""
     out = []
-    root = recordings_dir(out_dir)
-    if not root.is_dir():
-        return out
-    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
-        files = Take(folder)
-        if not files.wav.exists():
+    for folder in _folders(recordings_dir(out_dir)):
+        try:
+            take = _read_take(folder)
+        except OSError:  # deleted, or its folder locked, since it was listed
             continue
-        d: dict = {}
-        if files.result.exists():
-            try:
-                r = json.loads(files.result.read_text(encoding="utf-8"))
-                devs = [w["max_abs_dev_pct"] for w in (r.get("timeline"), r.get("asr")) if w]
-                asr = r.get("asr") or {}
-                notes = tuple(g for g in asr.get("gaps") or () if isinstance(g, dict))
-                d = {**r, "wer": asr.get("wer"), "max_dev_pct": max(devs) if devs else None,
-                     "gaps": asr.get("gap_count"), "gap_notes": notes}  # fmt: skip
-            except (ValueError, KeyError, TypeError):
-                d = {}
-        elif files.report.exists():
-            d = _from_report(files.report.read_text(encoding="utf-8"))
-        caption = ""
-        if files.meta.exists():
-            try:
-                caption = json.loads(files.meta.read_text(encoding="utf-8")).get("caption", "")
-            except ValueError:
-                pass
-        out.append(TakeResult(
-            folder.name, folder, d.get("target_wpm"), d.get("nominal_wpm"), d.get("duration_s"),
-            d.get("words"), d.get("passed"), d.get("wer"), d.get("max_dev_pct"), files.audio,
-            files.video if files.video.exists() else None, caption,
-            d.get("speech_wpm"), d.get("method") or "syllabic", d.get("actual_words"),
-            d.get("syllabic_words"),
-            files.media_name or "", d.get("gaps"), d.get("gap_notes", ()),
-        ))  # fmt: skip
+        if take is not None:
+            out.append(take)
     return out
+
+
+def _read_take(folder: Path) -> TakeResult | None:
+    """None for a recording that isn't finished."""
+    files = Take(folder)
+    if not files.wav.exists():
+        return None
+    d: dict = {}
+    if files.result.exists():  # damaged: its numbers aren't guessed from the report
+        d = read_json(files.result)
+        asr = _dict(d.get("asr"))
+        devs = [_num(w.get("max_abs_dev_pct")) for w in (_dict(d.get("timeline")), asr)]
+        devs = [x for x in devs if x is not None]
+        gaps = asr.get("gaps")
+        notes = tuple(
+            {**g, "audio_s": _num(g.get("audio_s"))}
+            for g in (gaps if isinstance(gaps, list) else ())
+            if isinstance(g, dict)
+        )
+        d = {**d, "wer": asr.get("wer"), "max_dev_pct": max(devs) if devs else None,
+             "gaps": asr.get("gap_count"), "gap_notes": notes}  # fmt: skip
+    elif files.report.exists():
+        d = _from_report(files.report.read_text(encoding="utf-8", errors="replace"))
+    passed = d.get("passed")
+    return TakeResult(
+        folder.name, folder, _num(d.get("target_wpm")), _num(d.get("nominal_wpm")),
+        _num(d.get("duration_s")), _num(d.get("words")),
+        passed if isinstance(passed, bool) else None, _num(d.get("wer")),
+        _num(d.get("max_dev_pct")), files.audio,
+        files.video if files.video.exists() else None,
+        _text(read_json(files.meta).get("caption")), _num(d.get("speech_wpm")),
+        _text(d.get("method")) or "syllabic", _num(d.get("actual_words")),
+        _num(d.get("syllabic_words")), _text(files.media_name), _num(d.get("gaps")),
+        d.get("gap_notes", ()),
+    )  # fmt: skip

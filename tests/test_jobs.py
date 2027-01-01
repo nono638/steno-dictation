@@ -1356,6 +1356,7 @@ def test_durations_show_minutes_and_seconds():
 
     assert _fmt_duration(125.25) == "2:05.2"
     assert _fmt_duration(59.94) == "0:59.9"
+    assert _fmt_duration(119.97) == "2:00.0"  # not 1:60.0
     assert [_fmt_duration(s) for s in (60.5, 119.5)] == ["1:00.5", "1:59.5"]
 
 
@@ -1933,17 +1934,22 @@ def test_a_script_that_came_out_short_is_a_warning(tmp_path, monkeypatch):
     _writer_llm(monkeypatch)
     write = _Writer.generate
 
-    def short(self, req):
-        res = write(self, req)
-        res.words = 0.8 * req.target_words
-        return res
+    def wrote(share):
+        def generate(self, req):
+            res = write(self, req)
+            res.words = share * req.target_words
+            return res
 
-    monkeypatch.setattr(_Writer, "generate", short)
-    job = parse_job("name: w\nidea: a fire\ndrafts: [{name: qa, minutes: 1, wpm: 100}]\n")
-    said = []
-    run_job(job, tmp_path, scripts_only=True, log=lambda s: None,
-            events=lambda kind, **d: kind == "warning" and said.append(d["text"]))  # fmt: skip
+        monkeypatch.setattr(_Writer, "generate", generate)
+        job = parse_job("name: w\nidea: a fire\ndrafts: [{name: qa, minutes: 1, wpm: 100}]\n")
+        said = []
+        run_job(job, tmp_path / str(share), scripts_only=True, log=lambda s: None,
+                events=lambda kind, **d: kind == "warning" and said.append(d["text"]))  # fmt: skip
+        return said
+
+    said = wrote(0.8)
     assert len(said) == 1 and "‘qa’ came out short: 80 of 100 words" in said[0]
+    assert wrote(1.0) == wrote(1.1) == []
 
 
 @pytest.mark.parametrize(
@@ -2131,3 +2137,216 @@ def test_the_log_doesnt_name_the_people_in_a_script():
     from steno_dictation.jobs import _nameless
 
     assert [_nameless(s) for s in ("MR. ROE", "Q", "THE COURT")] == ["MR.", "Q", "THE COURT"]
+
+
+# --- mutation sweep, 2026-12-31 ---------------------------------------------------------------
+def test_lengths_near_20_minutes_and_under_one_are_rounded_once():
+    from steno_dictation.jobs import about_minutes
+
+    assert about_minutes(0.9) == "54 seconds"
+    assert about_minutes(19.6) == "19.5 minutes" and about_minutes(20.4) == "20 minutes"
+
+
+def test_a_set_of_two_scripts_says_each():
+    from steno_dictation.jobs import length_text
+
+    assert "words each, then" in length_text(5, 200, count=2)
+    assert "each" not in length_text(5, 200)
+
+
+@pytest.mark.parametrize("seed, ok", [
+    (10**18 - 1, True), (-(10**18 - 1), True), (10**18, False), (-(10**18), False),
+])  # fmt: skip
+def test_a_repeat_number_has_at_most_18_digits(seed, ok):
+    text = f"idea: y\nseed: {seed}\nvariants: [{{}}]\n"
+    if ok:
+        assert parse_job(text).seed == seed
+    else:
+        with pytest.raises(JobError, match="at most 18 digits"):
+            parse_job(text)
+
+
+def test_a_source_of_one_word_or_ending_in_a_file_name_is_text():
+    text = "The report says it was all in server.cfg"
+    job = parse_job(f"idea: y\nsources: [arson, '{text}']\nvariants: [{{}}]\n")
+    assert [s.text for s in job.sources] == ["arson", text]
+
+
+@pytest.mark.parametrize("name", [
+    "COM1", "com9", "LPT1", "lpt9.old", "NUL.fire", "' fire'", "'fire '", "fire.", "'. .'",
+])  # fmt: skip
+def test_a_job_name_windows_cant_use_for_a_folder_is_refused(name):
+    with pytest.raises(JobError, match="can't name the job's folder"):
+        parse_job(f"name: {name}\nidea: y\nvariants: [{{}}]\n")
+
+
+@pytest.mark.parametrize("name", ["COM10", "fire.nul", ".fire", "Smith v. Jones"])
+def test_job_names_that_only_look_like_trouble_are_kept(name):
+    assert parse_job(f"name: {name}\nidea: y\nvariants: [{{}}]\n").name == name
+
+
+def test_how_long_a_recording_runs_follows_its_script_and_speed(tmp_path):
+    """For the cost of a rented GPU and the disk space a run needs."""
+    from steno_dictation.jobs import Job, Variant, recording_minutes
+
+    script = tmp_path / "s.txt"  # 99 words
+    script.write_text("Q. Where were you that night?\nA. I was at home.\n" * 11, encoding="utf-8")
+    job = parse_job(f"idea: y\nmethod: actual\ndrafts: [{{name: qa, minutes: 5, wpm: 225}}]\n"
+                    f"variants:\n  - {{draft: qa, wpm: 200, wpm_locked: false}}\n"
+                    f"  - {{draft: qa, minutes: 2}}\n"
+                    f"  - {{script: '{script.as_posix()}', wpm: 200}}\n")  # fmt: skip
+    slower, trimmed, file = job.variants
+    assert recording_minutes(job, slower) == pytest.approx(5.625)
+    assert recording_minutes(job, trimmed) == 2
+    assert recording_minutes(job, file) == pytest.approx(0.495)
+    assert recording_minutes(job, file, quick=False) == pytest.approx(0.495)
+    # a recording that doesn't say how words are counted goes by the job
+    in_code = Variant(script=str(script), wpm=200)
+    actual = recording_minutes(Job(method="actual"), in_code)
+    assert actual == pytest.approx(0.495)
+    for quick in (True, False):
+        assert recording_minutes(Job(method="syllabic"), in_code, quick) != pytest.approx(actual)
+
+
+def test_a_script_says_which_instructions_it_was_written_with(tmp_path, monkeypatch):
+    from steno_dictation.jobs import own_script_fits, run_job
+
+    _writer_llm(monkeypatch)
+    take = "variants: [{name: r, category: qa}]\n"
+    plain = parse_job(f"name: w\nidea: a fire\n{take}")
+    own = parse_job(f"name: w\nidea: a fire\nbriefs: {{qa: Only hostile witnesses.}}\n{take}")
+    run_job(own, tmp_path, scripts_only=True, log=lambda s: None)
+    made = tmp_path / "recordings" / "r" / "made-from.yaml"
+    assert yaml.safe_load(made.read_text(encoding="utf-8"))["instructions"] == (
+        "Only hostile witnesses."
+    )
+    assert own_script_fits(own, own.variants[0], tmp_path)
+    assert not own_script_fits(plain, plain.variants[0], tmp_path)
+
+
+def test_a_first_script_that_fails_says_what_the_writer_said(tmp_path, monkeypatch):
+    """There's no old script to put back, and looking for one mustn't hide the reason."""
+    from steno_dictation.jobs import run_job
+    from steno_dictation.llm import TruncatedOutput
+
+    _writer_llm(monkeypatch)
+
+    def cut_off(self, req):
+        raise TruncatedOutput("cut off")
+
+    monkeypatch.setattr(_Writer, "generate", cut_off)
+    job = parse_job("name: w\nidea: a fire\ndrafts: [{name: qa, minutes: 1, wpm: 100}]\n")
+    with pytest.raises(TruncatedOutput, match="cut off"):
+        run_job(job, tmp_path, scripts_only=True, log=lambda s: None)
+    assert not (tmp_path / "scripts" / "qa" / "script.txt").exists()
+
+
+def test_a_missed_words_warning_counts_the_introductions(tmp_path, monkeypatch):
+    """The time it gives is the recording's, which starts with the speakers' introductions."""
+    import json
+    import re
+
+    import numpy as np
+
+    import steno_dictation.pipeline.validate as validate_mod
+    import steno_dictation.tts as tts_mod
+    from steno_dictation.jobs import run_job
+    from steno_dictation.layout import Take
+    from steno_dictation.pipeline.validate import AsrValidation, Gap, WindowStats
+
+    pytest.importorskip("silero_vad")
+    monkeypatch.setattr(tts_mod, "get_provider", lambda *a, **k: _tone_tts([]))
+    stats = WindowStats(np.array([0.0]), np.array([180.0]), 180, 0.12)
+    monkeypatch.setattr(validate_mod, "asr_validate", lambda take: AsrValidation(
+        stats, 0.1, 0.9, "x", "fake", [Gap(4, "A.", 4, 5.0, "x")]))  # fmt: skip
+    script = tmp_path / "s.txt"
+    script.write_text("Q. Where were you?\nA. At home all evening.\n" * 6, encoding="utf-8")
+    job = parse_job(f"name: w\nmp3: false\nintroductions: true\n"
+                    f"variants: [{{script: '{script.as_posix()}', name: r}}]\n")  # fmt: skip
+    warned = []
+    run_job(job, tmp_path, log=lambda s: None, events=_warnings(warned))
+    timeline = Take(tmp_path / "recordings" / "r").timeline.read_text(encoding="utf-8")
+    at = json.loads(timeline)["intro_s"] + 5.0
+    ((minutes, seconds),) = re.findall(r"about (\d+):(\d\d) into", warned[0])
+    assert int(minutes) * 60 + int(seconds) == pytest.approx(at, abs=1)
+
+
+def test_every_video_failing_says_why_and_so_does_some_of_them(three_takes, monkeypatch):
+    import steno_dictation.video as video_mod
+
+    s = three_takes
+    reasons = {s.labels[0]: OSError(28, "No space left on device"),
+               s.labels[1]: RuntimeError("something else")}  # fmt: skip
+
+    def warned():
+        return [d["text"] for kind, d in s.events if kind == "warning"]
+
+    def make_video(d, log):
+        if (e := reasons.get(Path(d).name)) is not None:
+            raise e
+
+    monkeypatch.setattr(video_mod, "make_video", make_video)
+    s.run()
+    (text,) = warned()
+    names = [t.media_name for t in s.takes]
+    assert f"‘{names[0]}’, ‘{names[1]}’" in text and names[2] not in text
+    assert "The disk is full." in text  # the first one's reason
+    assert "The others were made" in text
+    reasons[s.labels[2]] = RuntimeError("something else")
+    s.run()
+    (text,) = warned()
+    assert text.startswith("The videos couldn't be made. ") and names[0] not in text
+    assert "The disk is full." in text
+
+
+def test_a_video_saved_by_a_title_card_isnt_the_last_one_made(tmp_path, monkeypatch):
+    import steno_dictation.jobs as jobs
+    import steno_dictation.video as video_mod
+
+    made = []
+
+    def make_video(take_dir, log=print, scenes=None):
+        if scenes is None and Path(take_dir).name == "a":
+            raise RuntimeError("ffmpeg failed (1): Invalid PNG")
+        made.append(Path(take_dir).name)
+
+    monkeypatch.setattr(video_mod, "make_video", make_video)
+    monkeypatch.setattr(jobs, "_draw_pictures", lambda *a: None)
+    job = parse_job("idea: x\nillustrate: true\nvariants: [{}]\n")
+    dirs = [tmp_path / n for n in "abc"]
+    assert jobs._make_videos(job, dirs, lambda s: None, lambda k, **d: None) == []
+    assert made == ["a", "b", "c"]
+
+
+def test_a_recording_off_its_pace_is_saved_with_a_warning_that_names_it(three_takes, monkeypatch):
+    import numpy as np
+
+    import steno_dictation.pipeline.validate as validate_mod
+    from steno_dictation.pipeline.validate import WindowStats
+
+    uneven = WindowStats(np.array([0.0, 30.0]), np.array([120.0, 180.0]), 180, 0.12)
+    monkeypatch.setattr(validate_mod, "timeline_windows", lambda take: uneven)
+    s = three_takes
+    s.run()
+    warned = [d["text"] for kind, d in s.events if kind == "warning" and "isn't at" in d["text"]]
+    assert len(warned) == 3 and all(t.wav.is_file() for t in s.takes)
+    for t, text, wpm in zip(s.takes, warned, (180, 200, 190), strict=True):
+        assert text.startswith(f"‘{t.media_name}’ isn't at {wpm} WPM")
+        assert "run from 120 to 180 WPM" in text
+
+
+def test_a_pairs_second_half_keeps_its_script_run_after_run(tmp_path, monkeypatch):
+    """Its text is its NCRA twin's: nothing of its own to set aside, or to lose."""
+    out, run = _recorder(tmp_path, monkeypatch)
+    actual = run(", method: both")
+    ncra = out / "recordings" / "r-ncra" / "script.txt"
+    for text in (ncra.read_text(encoding="utf-8"), "Q. Edited by hand?\nA. Yes, it was.\n"):
+        ncra.write_text(text, encoding="utf-8")
+        run(", method: both")
+        assert actual.script.read_text(encoding="utf-8") == text
+        assert not (out / "earlier-scripts").exists()
+
+
+def test_temperatures_left_empty_are_the_usual_ones():
+    text = "idea: y\ndrafts: [{{name: qa, count: 2{}}}]\n"
+    assert parse_job(text.format(", temperatures: ")).drafts == parse_job(text.format("")).drafts

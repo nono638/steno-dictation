@@ -4,6 +4,7 @@ transcript is pasted or dropped into, and the "this is another recording's" noti
 serious", ...), editing a saved result, and the optional "how are you feeling?" question
 (Settings → Grading; off by default)."""
 
+from contextlib import contextmanager
 from html import escape
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -26,13 +28,30 @@ from PySide6.QtWidgets import (
 )
 
 from steno_dictation import naming
+from steno_dictation.errors import UserError
 from steno_dictation.grading import history
+from steno_dictation.grading.files import MAX_CHARS, check_text
 from steno_dictation.grading.grade import percent
 from steno_dictation.gui.inputs import ComboBox, SpinBox
 from steno_dictation.gui.theme import SPACE, THEME, polish
 from steno_dictation.gui.widgets import Banner, FlowLayout, button, hbox, label
 
 ORIGINAL = Qt.ItemDataRole.UserRole  # a tag's name when the dialog opened (None = new)
+
+
+@contextmanager
+def filling(table):
+    """Around setting a table's cells: the columns that fit their contents wait until the end.
+    Otherwise Qt measures every row again at every cell (100 rows froze the window for 6
+    seconds, 2026-12-31)."""
+    header = table.horizontalHeader()
+    modes = [header.sectionResizeMode(c) for c in range(header.count())]
+    header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+    try:
+        yield
+    finally:
+        for c, mode in enumerate(modes):
+            header.setSectionResizeMode(c, mode)
 
 
 class Columns(QWidget):
@@ -127,9 +146,11 @@ class GradeTile(QPushButton):
 
 class TranscriptBox(QPlainTextEdit):
     """Where a transcript is pasted. A file dropped on it (or copied in Explorer and pasted)
-    is opened; Qt alone would put the file's address in as text."""
+    is opened; Qt alone would put the file's address in as text. Text that can't be a
+    transcript isn't pasted (``check_text``: showing it could take minutes)."""
 
     file_dropped = Signal(str)
+    refused = Signal(object)  # the UserError that says why a paste wasn't taken
 
     @staticmethod
     def _file(source) -> str:
@@ -142,8 +163,19 @@ class TranscriptBox(QPlainTextEdit):
         path = self._file(source)
         if path:
             self.file_dropped.emit(path)
-        else:
-            super().insertFromMimeData(source)
+            return
+        try:
+            if source.hasText():
+                text = check_text(source.text())
+                kept = self.document().characterCount() - len(self.textCursor().selectedText())
+                if kept + len(text) > MAX_CHARS:
+                    raise UserError("That's more than one transcript: the box would have over "
+                                    f"{MAX_CHARS:,} characters in it. Press Clear, then paste "
+                                    "again.")  # fmt: skip
+        except UserError as e:
+            self.refused.emit(e)
+            return
+        super().insertFromMimeData(source)
 
 
 class MatchNotice(Banner):
@@ -295,8 +327,10 @@ class ManageTags(QDialog):
         used = sum(original in a.tags for a in history.attempts()) if original else 0
         more = f" It's taken off the {used} result{'s' * (used != 1)} that have it." if used \
             else ""  # fmt: skip
+        sb = QMessageBox.StandardButton  # (No: a second Space or Enter mustn't confirm it)
         answer = QMessageBox.question(self, "Delete the tag?", "Are you sure you want to delete "
-                                      f"the tag “{item.text()}”?{more}")  # fmt: skip
+                                      f"the tag “{item.text()}”?{more}", sb.Yes | sb.No,
+                                      sb.No)  # fmt: skip
         if answer != QMessageBox.StandardButton.Yes:
             return
         if original:
@@ -316,6 +350,7 @@ class ManageTags(QDialog):
             super().accept()
 
     def _save(self) -> None:
+        self.renamed = {}  # (a save that failed may have left some, since typed differently)
         for name in self._deleted:
             history.remove_tag(name)
         names = []
@@ -337,7 +372,7 @@ class ManageTags(QDialog):
 
 def _saved(dialog: QDialog, save) -> bool:
     """Run ``save``; if it can't be saved now (the jobs folder is being moved, or a file is
-    locked), say so and keep the dialog open with what was typed."""
+    locked or damaged), say so and keep the dialog open with what was typed."""
     from steno_dictation.gui.problems import show_problem
 
     state = next((w.state for w in _parents(dialog) if hasattr(w, "state")), None)
@@ -345,7 +380,7 @@ def _saved(dialog: QDialog, save) -> bool:
         if state is not None:
             state.check_can_save()
         save()
-    except OSError as e:
+    except (OSError, UserError) as e:
         show_problem(dialog, "Couldn't save the changes", e)
         return False
     return True
@@ -400,7 +435,7 @@ class EditResult(QDialog):
         form = QFormLayout()
         form.addRow("Recording:", label(r.title, wrap=True))
         graded = f"{attempt.when:%B %d, %Y %I:%M %p} · {percent(attempt.accuracy)}% · " \
-            f"{attempt.errors} errors"  # fmt: skip
+            f"{attempt.errors:,} error{'s' * (attempt.errors != 1)}"  # fmt: skip
         form.addRow("Graded:", label(graded))
         form.addRow("Speed:", hbox(self.speed, self.method, None))
         form.addRow("Kind:", self.kind)

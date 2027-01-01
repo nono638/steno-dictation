@@ -1,7 +1,7 @@
 """Include/exclude keyword constraints on a script (spec §11), checked after generation.
 
 Any member of a word family counts: requiring "confabulate" is satisfied by "confabulation".
-Excluding a word bans its whole family.
+Excluding a word bans its whole family, also inside a hyphenated word ("knife-wielding").
 """
 
 from dataclasses import dataclass, field
@@ -18,7 +18,9 @@ class KeywordRule:
 
     def family(self) -> WordFamily:
         fam = expand(self.term)
-        return fam.without(*self.removed_forms) if self.removed_forms else fam
+        if self.removed_forms:
+            fam = fam.without(*self.removed_forms)
+        return fam.to_avoid() if self.exclude else fam
 
 
 @dataclass

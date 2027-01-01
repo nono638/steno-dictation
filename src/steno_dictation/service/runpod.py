@@ -249,16 +249,18 @@ PASSING = (409, 429)
 
 
 def _call(method: str, url: str, body=None, key: str | None = None, tries: int = 1,
-          timeout: float = TIMEOUT_S) -> dict:  # fmt: skip
+          timeout: float = TIMEOUT_S, repeatable: bool = False) -> dict:  # fmt: skip
     """One call. ``tries`` > 1: tried again after a refusal that passes (``PASSING``, any method:
     nothing was done), and after a lost connection or RunPod's own errors except for POST,
-    which may have worked although no answer came (its callers look before they repeat it)."""
+    which may have worked although no answer came (its callers look before they repeat it),
+    unless it's ``repeatable``: doing it twice does no harm."""
     key = _sendable(key or _key())
     for attempt in range(1, tries + 1):
         try:
             return _once(method, url, body, key, timeout)
         except _Wait as w:
-            again = attempt < tries and (w.error.status in PASSING or method != "POST")
+            safe = method != "POST" or repeatable
+            again = attempt < tries and (w.error.status in PASSING or safe)
             if w.error.kind not in ("busy", "offline") or not again:
                 raise w.error from None
             pause = w.after if w.after is not None else 2.0**attempt
@@ -514,15 +516,22 @@ def _checked(ep: dict) -> str:
 
 
 def keep_none_ready() -> None:
-    """Every endpoint of ours keeps no GPU ready (someone may have changed it on the website)."""
+    """Every endpoint of ours keeps no GPU ready (someone may have changed it on the website).
+    One that can't be changed doesn't keep the others from it; it raises at the end."""
+    failed = None
     eps = _call("GET", f"{REST}/v2/serverless", timeout=QUICK_TIMEOUT_S).get("endpoints") or []
     for ep in eps:
         if str(ep.get("name", "")).startswith(NAME_PREFIX) and (
             (ep.get("workers") or {}).get("min") or 0
         ):
             log.warning("an endpoint of this app kept a GPU ready; turning that off")
-            _call("PATCH", f"{REST}/v2/serverless/{_id(ep['id'])}", {"workers": {"min": 0}},
-                  tries=TRIES)  # fmt: skip
+            try:
+                _call("PATCH", f"{REST}/v2/serverless/{_id(ep['id'])}", {"workers": {"min": 0}},
+                      tries=TRIES)  # fmt: skip
+            except RunPodError as e:
+                failed = e
+    if failed is not None:
+        raise failed
 
 
 def park(endpoint: str) -> None:
@@ -549,7 +558,8 @@ def status(endpoint: str, job: str, timeout: float = TIMEOUT_S) -> dict:
 
 def cancel(endpoint: str, job: str) -> None:
     """Stop a job, waiting or running. Cancelling twice does no harm."""
-    _call("POST", f"{JOBS}/{_id(endpoint)}/cancel/{_id(job)}", tries=2, timeout=QUICK_TIMEOUT_S)
+    _call("POST", f"{JOBS}/{_id(endpoint)}/cancel/{_id(job)}", tries=2, timeout=QUICK_TIMEOUT_S,
+          repeatable=True)  # fmt: skip
 
 
 def purge_queue(endpoint: str) -> int:

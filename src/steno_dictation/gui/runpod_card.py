@@ -123,6 +123,12 @@ class ConnectDialog(QDialog):
         self.check.clicked.connect(self._check)
         cancel = button("Cancel", "ghost")
         cancel.clicked.connect(self.reject)
+        # Enter in the key's field checks it: by itself Qt picks the first button, and each
+        # press (or repeat) opened RunPod's website
+        for b in (sign_up, keys_page, cancel):
+            b.setAutoDefault(False)
+        self.check.setDefault(True)
+        self.entry.setFocus()
         lay.addLayout(hbox(None, cancel, self.check))
 
     def _check(self) -> None:
@@ -194,6 +200,8 @@ class RentedGpuCard(Card):
         self.account = None
         self._error = None
         self._checked_once = False
+        self._ask = 0  # the newest question to RunPod: an older one's answer is ignored
+        self._asking = False  # waiting for its answer
 
         # status at a glance
         self.glance = Card("At a glance")
@@ -396,6 +404,8 @@ class RentedGpuCard(Card):
         dlg = ConnectDialog(self)
         dlg.exec()
         if dlg.saved:
+            self._ask += 1  # an answer still to come is about the key before this one
+            self._asking = False
             self.account, self._error, self._checked_once = dlg.account, None, True
             self.state.system.keys["runpod"] = True
             self.state.system.refresh()
@@ -411,13 +421,18 @@ class RentedGpuCard(Card):
         if not self.connected():
             self._show()
             return
-        self._checked_once = True
-        self.recheck.setEnabled(False)
-        self.status.setText("Checking with RunPod…")
-        run_in_background(runpod.check_account, self._checked)
+        self._checked_once = self._asking = True
+        self._ask += 1
+        ask = self._ask
+        self._show()
+        run_in_background(runpod.check_account, lambda a, e: self._answered(ask, a, e))
+
+    def _answered(self, ask: int, account, error) -> None:
+        if ask == self._ask:
+            self._checked(account, error)
 
     def _checked(self, account, error) -> None:
-        self.recheck.setEnabled(True)
+        self._asking = False
         self.account = account
         self._error = error
         self._show()
@@ -430,6 +445,8 @@ class RentedGpuCard(Card):
             self, "Remove from RunPod",
             "Remove everything this app made on your RunPod account? Nothing else on the "
             "account is touched, and the app makes it again the next time it rents a GPU.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )  # fmt: skip
         if ok != QMessageBox.StandardButton.Yes:
             return
@@ -479,7 +496,7 @@ class RentedGpuCard(Card):
         self.connect_btn.setProperty("variant", "ghost" if on else "primary")
         self.connect_btn.style().unpolish(self.connect_btn)
         self.connect_btn.style().polish(self.connect_btn)
-        self.recheck.setEnabled(on)
+        self.recheck.setEnabled(on and not self._asking)
         self.recheck.setToolTip(
             "Ask RunPod whether the key still works and how much credit is left. Nothing is "
             "rented or charged."
@@ -489,7 +506,7 @@ class RentedGpuCard(Card):
         self.choices_box.setVisible(on)
         self.choose_first.setVisible(not on)
         self.remove.setVisible(on)
-        self.status.setText(self.glance_text())
+        self.status.setText("Checking with RunPod…" if on and self._asking else self.glance_text())
         self.spent.setText(spent_text(self.state))
         self.spent.setVisible(bool(self.spent.text()))
         # also when RunPod didn't say (None): then the console is the only place that shows it
@@ -544,10 +561,10 @@ def rental_note(state, minutes: float) -> str:
 
 
 def _recording_minutes(state) -> float:
-    from steno_dictation.jobs import JobError, parse_job, recording_minutes
+    from steno_dictation.jobs import JobError, recording_minutes
 
     try:
-        job = parse_job(state.job_yaml())
+        job = state.parsed()
         return sum(recording_minutes(job, v) for v in job.variants)
     except (JobError, ValueError):
         return 0.0
@@ -577,7 +594,8 @@ def confirm_rental(parent, state) -> bool:
         "pricing page has today's. Start the run?"
     )
     box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
-    box.setDefaultButton(QMessageBox.StandardButton.Yes)
+    # it spends money: a second Enter or Space, meant for the button before, mustn't agree to it
+    box.setDefaultButton(QMessageBox.StandardButton.Cancel)
     again = QCheckBox("Don't ask again")
     box.setCheckBox(again)
     box.exec()

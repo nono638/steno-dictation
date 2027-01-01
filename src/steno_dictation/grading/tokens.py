@@ -12,6 +12,8 @@ import re
 import unicodedata
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from fractions import Fraction
+from functools import lru_cache
 
 # A line may start with a list bullet, and Q, A, or a speaker may be in bold or brackets
 # ("**Q.** Where", "(Q) Where"): decoration, not words.
@@ -37,10 +39,14 @@ _COURT_ROLE = (r"court\s+reporter|court|witness|clerk|bailiff|reporter|defendant
                r"interpreter|juror|videographer|foreperson|marshal|deputy")  # fmt: skip
 # an attorney by whose side they're on: "PLAINTIFF'S COUNSEL", "ATTORNEY FOR THE DEFENDANT",
 # "THE PROSECUTOR" (2026-12-24)
-_SIDE = (r"(?:plaintiff|defendant|defen[sc]e|prosecution|state|government|people|petitioner|"
-         r"respondent|appellant|appellee|opposing|examining|cross[ -]examining)(?:'?s'?)?")
-_COUNSEL = (r"(?i:(?:the\s+)?(?:" + _SIDE + r"\s+)?(?:counsel|attorney|lawyer|prosecutor)"
-            r"(?:\s+(?:for|of)\s+(?:the\s+)?" + _SIDE + r")?)")
+_SIDE = (
+    r"(?:plaintiff|defendant|defen[sc]e|prosecution|state|government|people|petitioner|"
+    r"respondent|appellant|appellee|opposing|examining|cross[ -]examining)(?:'?s'?)?"
+)
+_COUNSEL = (
+    r"(?i:(?:the\s+)?(?:" + _SIDE + r"\s+)?(?:counsel|attorney|lawyer|prosecutor)"
+    r"(?:\s+(?:for|of)\s+(?:the\s+)?" + _SIDE + r")?)"
+)
 _JUROR = r"(?i:(?:prospective\s+)?juror(?:\s+(?:no\.?\s*|number\s+)?\d+)?)"
 _LABEL = re.compile(
     _START + rf"(?P<d>(?:(?i:by)\s+)?(?:THE\s+[A-Z]+(?:\s+[A-Z]+)?|(?i:the\s+(?:{_COURT_ROLE}))|"
@@ -58,21 +64,36 @@ _LABEL_INLINE = re.compile(
     r"(?P<d>(?:BY\s+)?(?:THE\s+[A-Z]+(?:\s+[A-Z]+)?|(?:MR|MS|MRS|DR|MISS)\.?(?:\s+[A-Z][A-Z'\-]*)"
     r"{1,3}))\s*:"
 )
+# a caliber: ".45-caliber" is said "forty-five caliber", so its point isn't a decimal point
+_CALIBER = (r"\d{2,3}[ \-]?(?i:cal(?:iber)?|revolver|pistol|handgun|rifle|magnum|automatic|"
+            r"semiautomatic|special|shells?|casings?|bullets?|rounds?|cartridges?|slugs?|gun)\b"
+            r"|30-0?6\b")  # fmt: skip
+# ".38" alone is a caliber too ("a .38 in his hand"), or a part of 1: written 38 or 0.38
+_CALIBERS = {".22", ".32", ".38", ".44", ".45", ".223", ".270", ".308", ".357", ".380"}
 _TOKEN = re.compile(
-    # "$5", "1,985" (but "July 5,2020" is two numbers), "9:30", "12TH" in all capitals too
-    r"(?P<num>(?:\$[ \t]?)?\d+(?:,\d{3}(?!\d)|[.:]\d+)*(?i:st|nd|rd|th|s)?(?:[ \t]?%)?)"
+    # "1/2" (but "9/11" and "1/2/2020" are separate numbers), "$5", ".08", "1,985" (but
+    # "July 5,2020" is two numbers), "9:30", "1990's", "12TH" in all capitals too
+    r"(?P<num>(?:(?<![\d/.])(?:1/2|[12]/3|[13]/4|[1357]/8)(?![\d/])"
+    rf"|(?:\$[ \t]?)?(?:\d+|(?<![\w.)\]])\.(?!{_CALIBER})\d+)(?:,\d{{3}}(?!\d)|[.:]\d+)*"
+    r"(?i:st|nd|rd|th|'?s(?![^\W_]))?)(?:[ \t]?%)?)"
     # the same abbreviation with or without its spaces and last period
     r"|(?P<abbr>\b(?i:ph)(?:\.[ ]?(?i:d)\b\.?|[ ]?(?i:d)\b)|(?<=\d )[aApP]\. [mM]\b\.?"
     r"|\b(?:U\. S|D\. C|M\. D)\b\.?|(?:[^\W\d_]\.){2,}(?:[^\W\d_]\b(?![.']))?"
     r"|\b(?:[aApP]\.[mM]|U\.S|D\.C|M\.D)\b)"
     r"|(?P<word>[^\W\d_]+(?:'[^\W\d_]+)*'?)"
-    r"|(?P<punct>--|[.?!,;:])"
+    rf"|(?P<punct>--|[?!,;:]|\.(?!{_CALIBER}))"
 )
 # words written with a period that isn't the end of a sentence
 ABBREVIATIONS = {
     "mr", "mrs", "ms", "dr", "st", "jr", "sr", "no", "vs", "v", "inc", "co", "mt", "ave", "rd",
     "etc", "approx", "dept", "fig", "lt", "sgt", "capt", "det", "ft", "oz", "lb", "lbs",
 }  # fmt: skip
+# 'in single quotes' (not "'em" or "'til", nor the apostrophes in "don't" and "the boys' car")
+_INSIDE = r"(?:[^'\"]|(?<=[^\W_])'(?=[^\W_])){1,300}?'(?![^\W_])"
+_QUOTED = re.compile(
+    r"(?<![^\W_])'(?!(?i:em|til|cause|tis|twas|n|bout|round)\b)(?=[^\W\d_])" + _INSIDE
+)
+_QUOTE_GOES_ON = re.compile(_INSIDE)
 _NUMBER_NEXT = re.compile(r"[ \t]*\d")  # "No. 5" is an abbreviation; "A. No." is the answer
 
 
@@ -113,11 +134,11 @@ def names_an_attorney(label: str) -> bool:
     return bool(_ATTORNEY.match(label))
 
 
-_PERIOD = re.compile(r"\.(?!(?<=\d\.)\d)")  # a period, unless it's a decimal point
+_PERIOD = re.compile(r"\.(?!(?<![^\W\d_]\.)\d)")  # a period, unless it's a decimal point
 
 
 def without_periods(text: str) -> str:
-    """ "a.m." -> "am", "Mr." -> "Mr"; a decimal point stays ("$5.00", "3.5")."""
+    """ "a.m." -> "am", "Mr." -> "Mr"; a decimal point stays ("$5.00", "3.5", ".5")."""
     return _PERIOD.sub("", text)
 
 
@@ -133,7 +154,8 @@ def clean(text: str) -> tuple[str, bool]:
     # non-breaking hyphen; then characters that show nothing (soft hyphen, zero-width space)
     text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
     text = text.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "\xa0": " ",
-                                         "—": "--", "–": "-", "‐": "-"}))  # fmt: skip
+                                         "—": "--", "–": "-", "‐": "-",
+                                         "\u2044": "/"}))  # fmt: skip
     lines = _drop_running_heads(_drop_page_numbers(text.split("\f")))
     numbers_alone = _line_numbers_alone(lines)
     if numbers_alone:
@@ -164,10 +186,13 @@ _COUNTED_NUMBERS = (
     re.compile(r"^[ \t]*(\d{1,2})(?=[^\W\d_]|[\"'(])"),
     re.compile(r"(?:^|[ \t]{2,})(\d{1,2})[ \t]*$"),
 )
-_TIME = r"[\[(]?(\d{1,2}:\d{2}:\d{2})(?:[:;.,]\d{2,3})?(?:[ ]?[AP]M)?[\])]?"
+_AM_PM = r"(?P<half>[ ]?[AaPp]\.?[Mm]\b\.?)?"
+_TIME = r"[\[(]?(\d{1,2}:\d{2}:\d{2})(?:[:;.,]\d{2,3})?" + _AM_PM + r"[\])]?"
 _TIMECODE = re.compile(rf"^[ \t]*{_TIME}(?:[ \t]+|$)")
 _TIMECODE_END = re.compile(rf"(?:^|[ \t]{{2,}}){_TIME}[ \t]*$")
-_CLOCK_TIME = re.compile(r"^[ \t]*[\[(]?(\d{1,2}:\d{2})[\])]?(?:[ \t]+|$)")  # "10:15  Q."
+_CLOCK_TIME = re.compile(  # "10:15  Q."
+    rf"^[ \t]*[\[(]?(\d{{1,2}}:\d{{2}}){_AM_PM}[\])]?(?:[ \t]+|$)"
+)
 _NUMBER_ALONE = re.compile(r"^[ \t]*(\d{1,2})[ \t]*$")
 _PAGE_NUMBER = re.compile(
     r"^[ \t]*(?:(?i:page)[ \t]+)?-?[ \t]*(\d{1,4})[ \t]*(?:(?i:of)[ \t]+\d{1,4}[ \t]*)?-?[ \t]*$"
@@ -220,12 +245,24 @@ def _drop_times(lines: list[str]) -> tuple[list[str], bool]:
     for pattern in (_TIMECODE, _TIMECODE_END, _CLOCK_TIME):
         found = [m[1] for ln in lines if (m := pattern.search(ln))]
         values = [[int(x) for x in t.split(":")] for t in found]
-        rising = all(a <= b for a, b in zip(values, values[1:], strict=False))
+        # (1:00 comes after 12:59, and 0:00 after 23:59)
+        rising = all(a <= b or (a[0], b[0]) in ((12, 1), (23, 0))
+                     for a, b in zip(values, values[1:], strict=False))  # fmt: skip
         needs = {_TIMECODE: rising or _mostly(lines, pattern), _TIMECODE_END: rising,
                  _CLOCK_TIME: rising and _mostly(lines, pattern)}  # fmt: skip
         if len(found) >= 3 and needs[pattern]:
-            return [pattern.sub("", ln, count=1) for ln in lines], True
+            halves = sum(bool(m and m["half"]) for m in map(pattern.search, lines))
+            if halves >= 0.9 * len(found):
+                return [pattern.sub("", ln, count=1) for ln in lines], True
+            return [pattern.sub(_without_time, ln, count=1) for ln in lines], True
     return lines, False
+
+
+def _without_time(m: re.Match) -> str:
+    """Where the margin's times have no AM or PM, one after a time was dictated: "10:15:26 am not
+    going", on a wrapped line."""
+    half = m["half"] or ""
+    return f"{half.strip()} " if half.startswith(" ") and m.group().strip()[-1] not in "])" else ""
 
 
 def _drop_page_numbers(pages: list[str]) -> list[list[str]]:
@@ -237,7 +274,11 @@ def _drop_page_numbers(pages: list[str]) -> list[list[str]]:
     chain: list[tuple[int, tuple[int, int]]] = []  # the numbers 1, 2, 3, ...: (nth line, place)
     for at, (p, n) in enumerate(places):
         m = _PAGE_NUMBER.match(split[p][n])
-        if m and int(m[1]) == len(chain) + 1 and (not chain or at - chain[-1][0] >= 20):
+        if not m or int(m[1]) != len(chain) + 1:
+            continue
+        # the foot of a short last page comes sooner
+        foot = at == len(places) - 1 and (len(chain) >= 2 or not split[p][n].strip().isdigit())
+        if not chain or at - chain[-1][0] >= 20 or foot:
             chain.append((at, (p, n)))
     counted = {place for _, place in chain} if len(chain) >= 2 else set()
     out = []
@@ -245,10 +286,15 @@ def _drop_page_numbers(pages: list[str]) -> list[list[str]]:
         filled = [n for n, ln in enumerate(lines) if ln.strip()]
         edges = {filled[0], filled[-1]} if filled else set()
 
-        def is_page_number(n, ln, edges=edges, p=p):
+        def is_page_number(n, ln, edges=edges, filled=filled, p=p):
             if not (m := _PAGE_NUMBER.match(ln)):
                 return False
-            said = "Page" in ln and (m[1] == "1" or " of " in ln)  # the only page
+            # the only page (in capitals, "PAGE 1" below the words can be dictated)
+            said = (
+                re.match(r"[ \t]*-.*-[ \t]*$", ln)
+                or ln.strip(" \t-").startswith("P")
+                and (" of " in ln.lower() or m[1] == "1" and ("Page" in ln or n == filled[0]))
+            )
             return ((p, n) in counted or len(ln) - len(ln.lstrip()) >= 30
                     or n in edges and (len(pages) > 1 or said))  # fmt: skip
 
@@ -303,10 +349,12 @@ def _drop_running_heads(pages: list[list[str]]) -> list[str]:
         if h := head(lines[n], True):
             places.setdefault(h, []).append(at)
     gone = set()
+    end = sum(bool(ln.strip()) for ln in lines) - 1
     for h, at in places.items():
         gaps = [b - a for a, b in zip(at, at[1:], strict=False)]
-        # (the foot of a short last page comes sooner)
-        if len(gaps) >= 2 and min(gaps[:-1]) >= 20 and max(gaps) - min(gaps[:-1]) <= 2:
+        # the foot (of up to four lines) of a short last page comes sooner
+        full_pages = gaps[:-1] if at[-1] >= end - 3 else gaps
+        if len(gaps) >= 2 and min(full_pages) >= 20 and max(gaps) - min(full_pages) <= 2:
             gone.add(h)
     return [ln for ln in lines if not (gone and head(ln, True) in gone)]
 
@@ -333,6 +381,7 @@ def tokenize(text: str) -> list[Token]:
     qa_text = bool(starts) or bool(_INLINE_Q.search(text))
     lower_qa = bool(starts) and all(m["d"].islower() for m in starts)  # "q where / a home"
     capitals = mostly_capitals(text)
+    closing = _closing_quotes(text)
     pos, last_qa, prev_line = 0, "", ""
     for n_line, line in enumerate(lines):
         body, before = 0, len(out)
@@ -375,6 +424,8 @@ def tokenize(text: str) -> list[Token]:
                 last_qa = name if name in ("Q", "A") else ""
                 continue
             word, start, end = t.group(), pos + t.start(), pos + t.end()
+            if end - 1 in closing:
+                word, end = word[:-1], end - 1  # the quotation mark in "He said 'stop' twice"
             if (t.lastgroup == "word" and word.lower() in ABBREVIATIONS
                     and line[t.end():t.end() + 1] == "."
                     and (word != "V" or capitals)  # "V. A. N. C. E.", not "Smith v. Jones"
@@ -396,6 +447,19 @@ def tokenize(text: str) -> list[Token]:
             prev_line = line
         pos += len(line) + 1
     return _drop_absorbed_periods(out)
+
+
+def _closing_quotes(text: str) -> set[int]:
+    """Where a single quotation mark ends a quotation right after a word, as an apostrophe would
+    ("stop'"): quotation marks are never graded, a possessive's apostrophe is."""
+    found, at = set(), 0
+    while m := _QUOTED.search(text, at):
+        at = m.end()
+        later = _QUOTE_GOES_ON.match(text, at) if text[at - 2] == "s" else None
+        if later and text[later.end() - 2] != "s":
+            at = later.end()  # "'the boys' car'": the first is the possessive's
+        found.add(at - 1)
+    return found
 
 
 def _line_designation(line: str) -> re.Match | None:
@@ -565,7 +629,8 @@ def _reconcile(kt: list[Token], at: list[Token]) -> tuple[list[Token], list[Toke
     at, merged = _label_candidates(kt, at)
     spelled = _spelled_words(kt)
     maybe_spelled = {j for j, t in enumerate(at) if _capital_letters(t) in spelled}
-    if not maybe_spelled and _designation_order(kt) == _designation_order(at):
+    unsure = any(":" not in at[j].mark for j in merged)
+    if not maybe_spelled and not unsure and _designation_order(kt) == _designation_order(at):
         return kt, at  # nothing to settle
     K, A = [_loose_key(t) for t in kt], [_loose_key(t) for t in at]
     pairs = {j1 + x: i1 + x for tag, i1, i2, j1, _ in _matches(K, A) if tag == "equal"
@@ -575,6 +640,7 @@ def _reconcile(kt: list[Token], at: list[Token]) -> tuple[list[Token], list[Toke
             _spell_out(t) if j in to_spell else merged.get(j, [t]))]  # fmt: skip
         return _reconcile(kt, original)
     _prefer_the_same_kind(kt, at, K, A, pairs)
+    _prefer_the_colon(kt, at, merged, pairs)
     no_capitals = not any(c.isupper() for t in at for c in t.text)
     upcoming = [len(kt)] * (len(at) + 1)  # where the key goes on after each transcript token
     for j in range(len(at) - 1, -1, -1):
@@ -586,7 +652,11 @@ def _reconcile(kt: list[Token], at: list[Token]) -> tuple[list[Token], list[Toke
         if t.designation:
             as_words = merged.get(j) or _as_words(t)
             unmatched = " ".join(["", *(w.key for w in kt[behind : upcoming[j + 1]]), ""])
-            if k and k.designation:
+            if k and k.designation and j in merged and ":" not in t.mark and _spoken(
+                    t, [w.key for w in as_words], kt[behind : pairs[j]], kt[pairs[j] + 1 :],
+                    at[j + 1 :]):  # fmt: skip
+                out += as_words
+            elif k and k.designation:
                 out.append(replace(t, name=k.name or k.text))
             elif k or (t.key not in ("¶Q", "¶A") or t.name) and \
                     f" {' '.join(w.key for w in as_words)} " in unmatched:  # fmt: skip
@@ -603,6 +673,20 @@ def _reconcile(kt: list[Token], at: list[Token]) -> tuple[list[Token], list[Toke
             out.append(t)
         behind = pairs[j] + 1 if j in pairs else behind
     return kt, out
+
+
+def _spoken(t: Token, words: list[str], before: list[Token], after: list[Token],
+            written: list[Token]) -> bool:  # fmt: skip
+    """Whether ``t``, lined up with one of the key's labels but written without a colon, is
+    that name said aloud, its label left out: at the end of what the key has ``before`` the label
+    ("Ready? Mr. Harris?" / "MR. HARRIS: ..."), or first in what comes ``after`` it ("THE COURT:
+    The Court is in recess.") and not in what's ``written`` next."""
+    n = len(words)
+    if [w.key for w in after[:n]] == words:
+        said = [w for x in written[:n] for w in _words_of(x.key.removeprefix("¶"))][:n]
+        return said != words
+    said_before = f" {' '.join(words)} " in " ".join(["", *(w.key for w in before), ""])
+    return said_before and (not t.first or t.mark[:1] in tuple("?!,"))
 
 
 def _loose_key(t: Token) -> str:
@@ -634,6 +718,23 @@ def _prefer_the_same_kind(kt: list[Token], at: list[Token], K: list[str], A: lis
                 taken.remove(i)
                 taken.add(near)
                 pairs[j] = near
+                break
+
+
+def _prefer_the_colon(kt: list[Token], at: list[Token], merged: dict[int, list[Token]],
+                      pairs: dict[int, int]) -> None:  # fmt: skip
+    """In "Ready, Mr. Harris? / MR. HARRIS: Mr. Harris. No." the one with the colon is the key's
+    speaker, not the name said just before or after it. Changes ``pairs``."""
+    for j, i in list(pairs.items()):
+        if j not in merged or ":" in at[j].mark or not kt[i].designation:
+            continue
+        for step in (1, -1):
+            near = j + step
+            while 0 <= near < len(at) and near not in pairs and (
+                    at[near].key != at[j].key or ":" not in at[near].mark):  # fmt: skip
+                near += step
+            if 0 <= near < len(at) and near not in pairs:
+                pairs[near] = pairs.pop(j)
                 break
 
 
@@ -684,7 +785,8 @@ def _words_of(label: str) -> tuple[str, ...]:
 def _reads_as_label(at: list[Token], j: int, n: int, capitals: bool, full: bool) -> bool:
     """Whether the words at[j:j+n], one of the key's speakers, are set apart like a label: at
     the start of a line or sentence, and followed by a colon (or, for the whole name, other
-    punctuation, a gap, or the end of the line, or written in capitals)."""
+    punctuation, a gap, or the end of the line, or written in capitals, or with each word's
+    first letter in capitals at the start of a line: "Mr. Harris I object")."""
     words, prev = at[j : j + n], at[j - 1] if j else None
     if any(t.designation or t.after for t in words[:-1]):
         return False
@@ -698,7 +800,8 @@ def _reads_as_label(at: list[Token], j: int, n: int, capitals: bool, full: bool)
         return False
     last = words[-1]
     gap = j + n < len(at) and not at[j + n].first and at[j + n].start - last.end >= 2
-    return full and (shouted or bool(last.after) or gap or (words[0].first and last.last))
+    named = words[0].first and all(t.text[:1].isupper() for t in words)
+    return full and (shouted or bool(last.after) or gap or named or (words[0].first and last.last))
 
 
 def _as_words(t: Token) -> list[Token]:
@@ -781,10 +884,40 @@ def _contractions() -> dict[str, set[str]]:
 CONTRACTION_GROUPS = _contractions()
 
 
-def contraction_equal(a: list[str], b: list[str]) -> bool:
-    """Whether two different phrases are the same contraction written differently."""
+# what these endings stand for after any other word: "John's here", "nobody'd seen it"
+_ANY_WORD = {"'s": ("is", "has"), "'d": ("would", "had"), "'ll": ("will", "shall"),
+             "'re": ("are",), "'ve": ("have",), "n't": ("not",)}  # fmt: skip
+_QUESTION_WORDS = ("how", "what", "when", "where", "who", "why")
+# what comes after "John's" when it means "John is" or "John has", and seldom when it's his
+_AFTER_IS = set(
+    "a an the not been got gone done here there in on at out up down under over with from to just "
+    "still now already always never also very so too dead alive right wrong home back about all "
+    "that what where my your his her our their no one ready sure left come seen said told known "
+    "taken given made had lost found heard".split()
+)
+
+
+def contraction_equal(a: list[str], b: list[str], then: str = "") -> bool:
+    """Whether two different phrases, the key's ``a`` and the transcript's ``b``, are the same
+    contraction written differently. ``then``: the key's next word, which tells "John's here" from
+    "John's car"."""
     pa, pb = " ".join(a), " ".join(b)
-    return pa != pb and bool(CONTRACTION_GROUPS.get(pa, set()) & CONTRACTION_GROUPS.get(pb, set()))
+    if pa == pb:
+        return False
+    if CONTRACTION_GROUPS.get(pa, set()) & CONTRACTION_GROUPS.get(pb, set()):
+        return True
+    short, full = (a, b) if len(a) < len(b) else (b, a)
+    if (len(short), len(full)) != (1, 2):
+        return False
+    word, verb = full
+    end = short[0][len(word) :] if short[0].startswith(word) else ""
+    if short[0] in CONTRACTION_GROUPS and not (end == "'d" and word in _QUESTION_WORDS):
+        return False  # the table says all it can stand for
+    if end == "'s" and short is a and then not in _AFTER_IS and not (
+            len(then) > 4 and then.endswith(("ing", "ed"))):  # fmt: skip
+        return False
+    return verb in _ANY_WORD.get(end, ()) or \
+        end == "'d" and verb == "did" and word in _QUESTION_WORDS  # fmt: skip
 
 
 def maybe_contraction(word: str) -> bool:
@@ -797,76 +930,101 @@ _UNITS = {w: i for i, w in enumerate(
     "fifteen sixteen seventeen eighteen nineteen".split())}  # fmt: skip
 _TENS = {w: 10 * i for i, w in enumerate(
     "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if w != "_"}  # fmt: skip
-_SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000}
+_SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000,
+           "trillion": 1_000_000_000_000}  # fmt: skip
 _ORDINALS = {
     "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7,
     "eighth": 8, "ninth": 9, "tenth": 10, "eleventh": 11, "twelfth": 12, "thirteenth": 13,
     "fourteenth": 14, "fifteenth": 15, "sixteenth": 16, "seventeenth": 17, "eighteenth": 18,
     "nineteenth": 19, "twentieth": 20, "thirtieth": 30, "fortieth": 40, "fiftieth": 50,
     "sixtieth": 60, "seventieth": 70, "eightieth": 80, "ninetieth": 90, "hundredth": 100,
+    "thousandth": 1000, "millionth": 1_000_000, "billionth": 1_000_000_000,
 }  # fmt: skip
+_CARDINALS = {n: w for words in (_UNITS, _TENS, _SCALES) for w, n in words.items()}
+_DECADES = {f"{w[:-1]}ies": n for w, n in _TENS.items()}  # "the nineties"
+_PARTS = {"half": 2, "third": 3, "thirds": 3, "quarter": 4, "quarters": 4, "fourth": 4,
+          "fourths": 4, "eighth": 8, "eighths": 8}  # fmt: skip
 _UNIT_WORDS = {"dollars": "$", "dollar": "$", "percent": "%"}
-NUMBER_WORDS = set(_UNITS) | set(_TENS) | set(_SCALES) | set(_ORDINALS) | {"and", "oh"} | {
-    "o'clock", "point", "cents", "cent"} | set(_UNIT_WORDS)  # fmt: skip
+NUMBER_WORDS = set(_UNITS) | set(_TENS) | set(_SCALES) | set(_ORDINALS) | set(_DECADES) | set(
+    _PARTS) | {"and", "oh", "a", "hundreds", "o'clock", "point", "cents", "cent"} | set(
+    _UNIT_WORDS)  # fmt: skip
 MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august",
           "september", "october", "november", "december"}  # fmt: skip
-_DIGITS = re.compile(r"^(?P<cur>\$)?(?P<n>\d+(?:,\d{3})*(?:\.\d+)?)(?P<ord>st|nd|rd|th)?"
-                     r"(?P<pct>%)?$")  # fmt: skip
+_DIGITS = re.compile(r"^(?P<cur>\$)?(?P<n>\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
+                     r"(?:(?P<ord>st|nd|rd|th)|(?P<many>'?s))?(?P<pct>%)?$")  # fmt: skip
+_DIGIT_FRACTION = re.compile(r"^(?P<n>[1-9]/[1-9])(?P<pct>%)?$")
 _CLOCK = re.compile(r"^(?P<h>\d{1,2}):(?P<m>\d{2})$")
 
 
 @dataclass(frozen=True)
 class Number:
-    value: str  # "1985", "9:30", "3.5"
+    value: str  # "1985", "9:30", "3.5", "1/3", "1990s"
     ordinal: bool = False
     unit: str = ""  # "$" or "%"
+    # Which words, where there are several for it: "a" ("a hundred"), "digits" ("nine one one"),
+    # "a half". Digits stand for any of them, but "a hundred" isn't "one hundred".
+    way: str = ""
 
 
 def is_numeric(word: str) -> bool:
-    return word in NUMBER_WORDS or word[:1].isdigit() or word[:2].startswith("$")
+    return word in NUMBER_WORDS or word[:1].isdigit() or word[:1] in ("$", ".")
 
 
 def number_values(words: list[str]) -> set[Number]:
     """What a run of tokens (lower case) can mean as a number: digits ("$5", "1,985", "9:30",
-    "1st") or words ("five dollars", "nineteen eighty-five", "nine thirty", "first").
-    Empty if it isn't a number."""
+    "1st", "2 1/2") or words ("five dollars", "nineteen eighty-five", "nine thirty", "first",
+    "two and a half"). Empty if it isn't a number."""
     if not words:
         return set()
+    if words[0] == "a" and words[1:2] and (words[1] in _SCALES or words[1] == "dollar"):
+        return {replace(n, way="a") for n in number_values(["one", *words[1:]])}
     if len(words) == 1 and (m := _CLOCK.match(words[0])):
         h, mi = int(m["h"]), int(m["m"])
         return {Number(f"{h}:{mi:02d}")}
     if len(words) == 1 and (m := _DIGITS.match(words[0])):
         unit = "$" if m["cur"] else "%" if m["pct"] else ""
-        return {Number(_amount(m["n"], unit), bool(m["ord"]), unit)}
+        if m["many"]:
+            return {Number(f"{_amount(m['n'], '')}s", False, unit)}
+        caliber = {Number(words[0][1:])} if words[0] in _CALIBERS else set()
+        return _in_digits(_amount(m["n"], unit), bool(m["ord"]), unit) | caliber
     if words[-1] in ("cents", "cent"):
         return _dollars_and_cents(words)
     unit = ""
     if words[-1] in _UNIT_WORDS:
         unit, words = _UNIT_WORDS[words[-1]], words[:-1]
-        if len(words) == 1 and (m := _DIGITS.match(words[0])) and not m["cur"] and not m["pct"]:
-            return {Number(_amount(m["n"], unit), False, unit)}  # "5 dollars"
+        if len(words) == 1 and (m := _DIGITS.match(words[0])) and not (
+                m["cur"] or m["pct"] or m["many"]):  # fmt: skip
+            return _in_digits(_amount(m["n"], unit), False, unit)  # "5 dollars"
     if len(words) == 2 and words[1] in _SCALES and words[1] != "hundred" and \
-            (m := _DIGITS.match(words[0])) and not m["ord"] and not m["pct"]:  # fmt: skip
+            (m := _DIGITS.match(words[0])) and not (
+                m["ord"] or m["pct"] or m["many"]):  # fmt: skip
         # "$2 million", "2.5 million dollars"
         if m["cur"] and unit:
             return set()
-        value = Decimal(m["n"].replace(",", "")) * _SCALES[words[1]]
+        value = Fraction(m["n"].replace(",", "")) * _SCALES[words[1]]
         unit = unit or ("$" if m["cur"] else "")
-        return {Number(_decimal_text(value), False, unit)}
-    if "point" in words:
-        return _decimal_words(words, unit)
+        return _in_digits(_fraction_text(value), False, unit)
+    # "one point two million", "two and a half million"
+    times = _SCALES[words[-1]] if words[1:] and words[-1] in _SCALES else 1
+    part = words[:-1] if times > 1 else words
+    said = _decimal_words(part, unit) if "point" in part else _fraction(part, unit)
+    if said or "point" in words:
+        return {replace(n, value=_fraction_text(Fraction(n.value) * times)) for n in said} \
+            if times > 1 else said  # fmt: skip
+    if words and words[-1] in (*_DECADES, "hundreds"):
+        return _decade(words, unit)
+    if len(words) >= 3 and all(_UNITS.get(w, 10) < 10 for w in words):
+        return {Number("".join(str(_UNITS[w]) for w in words), False, unit, "digits")}
     if words and words[-1] == "o'clock":
         h = _count(words[:-1])  # "nine o'clock", "9 o'clock"
         return {Number(f"{h}:00")} if h is not None and 1 <= h <= 12 else set()
     if not words or any(w not in NUMBER_WORDS or w in _UNIT_WORDS for w in words):
         return set()
+    if words[-1] in _ORDINALS:
+        # "twenty-first" as "twenty one": "two hundredth" is the 200th, "one third" none
+        n = _cardinal([*words[:-1], _CARDINALS[_ORDINALS[words[-1]]]])
+        return {Number(str(n), True, unit)} if n is not None else set()
     out = set()
-    ordinal = words[-1] in _ORDINALS
-    if ordinal:
-        base = _cardinal(words[:-1]) if len(words) > 1 else 0
-        if base is not None:
-            out.add(Number(str(base + _ORDINALS[words[-1]]), True, unit))
-        return out
     n = _cardinal(words)
     if n is not None:
         out.add(Number(str(n), False, unit))
@@ -902,17 +1060,71 @@ def same_whole_hour(a: set[Number], b: set[Number]) -> bool:
 _HOURS = {str(h) for h in range(1, 13)}
 
 
-def _decimal_text(value: Decimal) -> str:
-    """2500000 for 2.5 million; "2500000.5" keeps its fraction."""
-    return str(int(value)) if value == value.to_integral_value() else format(value.normalize(), "f")
+def _in_digits(value: str, ordinal: bool, unit: str) -> set[Number]:
+    """A number written in digits: whoever says it can choose the words."""
+    return {Number(value, ordinal, unit, way) for way in ("", "a", "digits", *_parts_of(value))}
+
+
+@lru_cache(maxsize=1000)
+def _parts_of(value: str) -> tuple[str, ...]:
+    """What can be said for the fraction in "2.5" or "1/4", or in 2,500,000 as so many millions:
+    "a half", "one half", "two quarters", ..."""
+    found = []
+    for scale in (1, *(n for w, n in _SCALES.items() if w != "hundred")):
+        part = Fraction(value) / scale % 1
+        for name, of in _PARTS.items():
+            n = part * of
+            if n.denominator == 1 and n and (n > 1) == (name.endswith("s")):
+                found += [f"{_CARDINALS[int(n)]} {name}", *([f"a {name}"] if n == 1 else [])]
+    return tuple(dict.fromkeys(found))
+
+
+def _fraction(words: list[str], unit: str) -> set[Number]:
+    """ "two and a half", "three quarters", "one third", "2 1/2"."""
+    if not words:
+        return set()
+    if (m := _DIGIT_FRACTION.match(words[-1])) and not (unit and m["pct"]):
+        part, rest, unit = Fraction(m["n"]), words[:-1], "%" if m["pct"] else unit
+        ways = ("", *_parts_of(m["n"]))
+    elif words[-1] in _PARTS and words[1:]:
+        n, of = 1 if words[-2] == "a" else _UNITS.get(words[-2], 0), _PARTS[words[-1]]
+        if not 0 < n < of or (n > 1) != words[-1].endswith("s") or words[-3:-2] not in (
+                [], ["and"]):  # fmt: skip
+            return set()
+        part, rest, ways = Fraction(n, of), words[:-2], (" ".join(words[-2:]),)
+    else:
+        return set()
+    if rest[1:] and rest[-1] == "and":
+        rest = rest[:-1]
+    whole = _count(rest) if rest else 0
+    if whole is None:
+        return set()
+    return {Number(_fraction_text(whole + part), False, unit, way) for way in ways}
+
+
+def _fraction_text(value: Fraction) -> str:
+    """2500000 for 2.5 million; "2500000.5" keeps its fraction; "1/3" has no last decimal."""
+    if value.denominator == 1:
+        return str(value.numerator)
+    if 10**12 % value.denominator:
+        return str(value)
+    return format((Decimal(value.numerator) / value.denominator).normalize(), "f")
+
+
+def _decade(words: list[str], unit: str) -> set[Number]:
+    """ "the nineties", "nineteen nineties", "eighteen hundreds" -> 90s, 1990s, 1800s."""
+    before = _cardinal(words[:-1]) if words[1:] else None
+    if words[1:] and (before is None or not 10 <= before <= 99) or words == ["hundreds"]:
+        return set()
+    return {Number(f"{before or ''}{_DECADES.get(words[-1], '00')}s", False, unit)}
 
 
 def _decimal_words(words: list[str], unit: str) -> set[Number]:
     """ "three point five" -> 3.5; "point five" -> 0.5. Each digit after "point" is said
-    alone ("three point one four")."""
+    alone ("three point one four", "point oh eight")."""
     cut = words.index("point")
     whole = _cardinal(words[:cut]) if cut else 0
-    digits = [_UNITS.get(w) for w in words[cut + 1 :]]
+    digits = [0 if w == "oh" else _UNITS.get(w) for w in words[cut + 1 :]]
     if whole is None or not digits or any(d is None or d > 9 for d in digits):
         return set()
     return {Number(f"{whole}." + "".join(map(str, digits)), False, unit)}
@@ -948,6 +1160,7 @@ def _amount(digits: str, unit: str) -> str:
     """ "1,500" -> "1500"; dollars with no cents are the whole amount ("$5.00" = "$5", said
     "five dollars"). Other decimals keep their zeros: "5.0" may be a measurement's precision."""
     n = digits.replace(",", "")
+    n = f"0{n}" if n.startswith(".") else n  # ".08" is "0.08"
     return n.split(".")[0] if unit == "$" and re.fullmatch(r"\d+\.0+", n) else n
 
 

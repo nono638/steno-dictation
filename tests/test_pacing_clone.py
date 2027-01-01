@@ -442,6 +442,13 @@ def test_background_noise_is_seeded_and_at_the_requested_level():
     assert np.sqrt(np.mean(a[lead] ** 2)) == pytest.approx(10 ** (-40 / 20), rel=0.35)
 
 
+def test_a_repeat_number_below_zero_records_too():
+    """The writer takes one, so the run used to fail only after writing the scripts."""
+    take = pace_take(SCRIPT, VOICES, PacingConfig(target_wpm=225, seed=-5, noise_dbfs=-60),
+                     tts=FakeClone(), log=lambda s: None)  # fmt: skip
+    assert take.nominal_wpm == pytest.approx(225, rel=1e-3)
+
+
 # --- pace_take: how each stage reaches the target -----------------------------------------------
 
 

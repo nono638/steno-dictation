@@ -567,7 +567,8 @@ def test_theme_switches_and_layout_persists(qtbot, tmp_path):
 
     win = make_window(qtbot, tmp_path)
     win.set_theme("dark")
-    assert THEME.palette.name == "dark" and win.state.settings["theme"] == "dark"
+    qtbot.waitUntil(lambda: THEME.palette.name == "dark", timeout=10000)  # in a moment
+    assert win.state.settings["theme"] == "dark"
     win.navigate("results")
     win.save_layout()
     win2 = make_window(qtbot, tmp_path, restore=True)
@@ -1408,10 +1409,10 @@ def test_setup_downloads_the_writer_only_when_clicked_and_cancel_stops_it(
     assert page.rows["ollama"].ok and "0.12.0" in page.rows["ollama"].status.text()
     assert row.action.text() == "Download" and not pulls
     row.action.click()
-    qtbot.waitUntil(lambda: row.status.text() == "downloading: 50%", timeout=5000)
+    qtbot.waitUntil(lambda: row.status.text() == "downloading: 50%", timeout=20000)
     assert row.bar.value() == 500 and row.action.text() == "Cancel" and pulls == [name]
     row.action.click()  # Cancel
-    qtbot.waitUntil(lambda: page._pull is None, timeout=5000)
+    qtbot.waitUntil(lambda: page._pull is None, timeout=20000)
     assert row.bar.isHidden() and "Cancelled before it finished" in row.status.text()
 
 
@@ -1681,7 +1682,7 @@ def test_grade_against_an_answer_key_file(qtbot, tmp_path, monkeypatch):
 def test_a_transcript_that_cant_be_opened_says_so(qtbot, tmp_path, monkeypatch):
     page, _, _ = _grade_with_key_file(qtbot, tmp_path, monkeypatch)
     page.load_file(tmp_path / "transcript.odt")
-    assert _problems(page, "Couldn't open the transcript")
+    qtbot.waitUntil(lambda: bool(_problems(page, "Couldn't open the transcript")), timeout=10000)
     assert page.transcript.toPlainText() == ""
 
 
@@ -1839,9 +1840,11 @@ def test_settings_theme_and_commercial_use_are_app_choices(qtbot, tmp_path):
     page = win.pages["settings"]
     try:
         page.theme_group.button(2).click()
-        assert THEME.palette.name == "dark" and win.state.settings["theme"] == "dark"
+        qtbot.waitUntil(lambda: THEME.palette.name == "dark", timeout=10000)  # in a moment
+        assert win.state.settings["theme"] == "dark"
         page.theme_group.button(1).click()
-        assert THEME.palette.name == "light" and win.state.settings["theme"] == "light"
+        qtbot.waitUntil(lambda: THEME.palette.name == "light", timeout=10000)
+        assert win.state.settings["theme"] == "light"
     finally:
         THEME.apply("light")
     page.commercial.setChecked(True)

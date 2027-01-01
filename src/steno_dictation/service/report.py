@@ -79,7 +79,8 @@ def _scrub(text: str) -> str:
             text = re.sub(re.escape(form), "<home>", text, flags=re.IGNORECASE)
     user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
     short = Path(_short_path(Path.home())).name if _short_path(Path.home()) else ""
-    for name in {user, short} - {""}:
+    # the folder's own name too: a renamed account signs in under another one
+    for name in {user, short, Path.home().name} - {""}:
         if len(name) >= 3:  # shorter would match inside ordinary words
             text = re.sub(rf"\b{re.escape(name)}\b", "<user>", text, flags=re.IGNORECASE)
     if "~" in short:  # CHRIST~1: the part before ~ is the start of the user's name too

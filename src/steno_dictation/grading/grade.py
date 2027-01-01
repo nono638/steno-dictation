@@ -22,6 +22,7 @@ from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from steno_dictation.grading.rules import PRESETS, Rules
 from steno_dictation.grading.tokens import (
@@ -62,9 +63,10 @@ _FULL_CELLS = 40_000_000  # key words x transcript words: past this, the banded 
 _BAND = 1500  # words each way beyond the length difference: how far the banded search looks
 _BANDED_CELLS = 250_000_000  # bytes: a 60-minute take at 225 WPM with half of it written fits
 _MAX_PHRASE = 4
-# phrase sizes tried (key words, transcript words): up to 4 a side, or up to 8 words for 1 or 2,
-# a number in words for digits ("two thousand three hundred forty-five dollars" for "$2,345")
-_SIZES = [(a, b) for a in range(1, 9) for b in range(1, 9) if max(a, b) <= _MAX_PHRASE or
+# phrase sizes tried (key words, transcript words): up to 4 a side, or up to 12 words for 1 or 2,
+# a number in words for digits ("one hundred and twenty-five thousand three hundred and forty-two
+# dollars" for "$125,342")
+_SIZES = [(a, b) for a in range(1, 13) for b in range(1, 13) if max(a, b) <= _MAX_PHRASE or
           min(a, b) <= 2]  # fmt: skip
 
 
@@ -499,13 +501,28 @@ def _opcodes(pairs: list[tuple[int, int, bool]], n: int, m: int) -> list[tuple]:
 def _open_number_anchors(opcodes: list[tuple], K: list[str], A: list[str]) -> list[tuple]:
     """A short exact match made only of number words, next to a stretch with a number in it,
     goes back into that stretch: in "$2 million" / "two million dollars" the shared "million"
-    would otherwise cut the phrase in two before the stretch search can see it whole. That
-    search still pairs the words when they really are the same."""
+    would otherwise cut the phrase in two before the stretch search can see it whole. So would
+    the number words beside an "and" only one of them has, in "He paid two hundred and five" /
+    "He paid two hundred five". That search still pairs the words when they really are the
+    same."""
 
     def numeric(op):
         return any(is_numeric(w) for w in K[op[1] : op[2]] + A[op[3] : op[4]])
 
-    ops = list(opcodes)
+    ands = {x for x, op in enumerate(opcodes) if op[0] != "equal" and
+            K[op[1] : op[2]] + A[op[3] : op[4]] == ["and"]}  # fmt: skip
+    ops: list[tuple] = []
+    for x, op in enumerate(opcodes):
+        tag, i1, i2, j1, _ = op
+        if tag != "equal" or i2 - i1 <= 2 or not {x - 1, x + 1} & ands:
+            ops.append(op)
+            continue
+        # apart from the rest: its number words (two at most) right after and before the "and"
+        first = _leading_numbers(K[i1 : i1 + 2]) if x - 1 in ands else 0
+        last = _leading_numbers(K[i2 - 2 : i2][::-1]) if x + 1 in ands else 0
+        cuts = sorted({0, first, max(first, i2 - i1 - last), i2 - i1})
+        ops += [(tag, i1 + c, i1 + d, j1 + c, j1 + d)
+                for c, d in zip(cuts, cuts[1:], strict=False)]  # fmt: skip
     opened = set()
     for x, (tag, i1, i2, _, _) in enumerate(ops):
         if tag == "equal" and i2 - i1 <= 2 and all(is_numeric(w) for w in K[i1:i2]):
@@ -539,6 +556,10 @@ def _open_number_anchors(opcodes: list[tuple], K: list[str], A: list[str]) -> li
     return out
 
 
+def _leading_numbers(words: list[str]) -> int:
+    return next((n for n, w in enumerate(words) if not is_numeric(w)), len(words))
+
+
 def _same(K: list[str], A: list[str], i0: int, i1: int, j0: int, j1: int,
           hyphens: tuple[list[bool], list[bool]] | None = None,
           side: tuple[list, list] | None = None,
@@ -551,7 +572,8 @@ def _same(K: list[str], A: list[str], i0: int, i1: int, j0: int, j1: int,
         return None
     if side and any(mark for mark, _ in side[0][i0 : i1 - 1] + side[1][j0 : j1 - 1]):
         return None  # "It was all. Right after": a sentence ends inside, so it isn't a phrase
-    if (len(k) == 1 or len(a) == 1) and len(k) + len(a) <= 3 and contraction_equal(k, a):
+    if (len(k) == 1 or len(a) == 1) and len(k) + len(a) <= 3 and contraction_equal(
+            k, a, K[i1] if i1 < len(K) else ""):  # fmt: skip
         return "contraction", "contractions"
     if (len(k), len(a)) != (1, 1) and len(k) + len(a) <= 4 and _joined(k) == _joined(a):
         # "coworker" for "co-worker" (or the other way) is only a hyphen, and exams don't
@@ -560,7 +582,7 @@ def _same(K: list[str], A: list[str], i0: int, i1: int, j0: int, j1: int,
         only_hyphens = all(kh[i0 : i1 - 1]) and all(ah[j0 : j1 - 1]) and bool(hyphens)
         return "split", "never" if only_hyphens else "splits"
     if all(is_numeric(w) for w in k + a):
-        kv, av = number_values(k), number_values(a)
+        kv, av = _values(tuple(k)), _values(tuple(a))
         if kv & av:
             return "number", "numbers"
         # "seven a.m." for "7:00 a.m."
@@ -578,6 +600,21 @@ def _same(K: list[str], A: list[str], i0: int, i1: int, j0: int, j1: int,
         ):
             return "wrong", ""  # "nineteen eighty-six" for "1985": one wrong number
     return None
+
+
+@lru_cache(maxsize=50_000)
+def _values(words: tuple[str, ...]) -> frozenset:
+    """``number_values``: each phrase is compared with many, and reading it takes longest."""
+    return frozenset(number_values(list(words)))
+
+
+def _number_lengths(words: list[str]) -> list[set[int]]:
+    """For each word, how many words from there on can be read as one number (1 to 12)."""
+    out = []
+    for i in range(len(words)):
+        run = _leading_numbers(words[i : i + _SIZES[-1][0]])
+        out.append({n for n in range(1, run + 1) if _values(tuple(words[i : i + n]))})
+    return out
 
 
 _JOINED_SPELLINGS = {"alright": "allright"}  # joined with a letter fewer: still "all right"
@@ -605,6 +642,8 @@ def _gap(K, A, i1, i2, j1, j2, hyphens, side) -> list[_Op]:
         return out
     phrasey = [is_numeric(w) or maybe_contraction(w) for w in K[i1:i2]]
     phrasey_a = [is_numeric(w) or maybe_contraction(w) for w in A[j1:j2]]
+    # a phrase of more than 4 words in all can only be a number: where it starts, and how long
+    numbers, numbers_a = _number_lengths(K[i1:i2]), _number_lengths(A[j1:j2])
     inf = float("inf")
     cost = [[inf] * (m + 1) for _ in range(n + 1)]
     back: list[list[tuple | None]] = [[None] * (m + 1) for _ in range(n + 1)]
@@ -619,6 +658,8 @@ def _gap(K, A, i1, i2, j1, j2, hyphens, side) -> list[_Op]:
             if i < n and j < m:
                 for a, b in _SIZES:
                     if a > n - i or b > m - j:
+                        continue
+                    if a + b > 4 and not (a in numbers[i] and b in numbers_a[j]):
                         continue
                     if a == b == 1 and not (phrasey[i] or phrasey_a[j]):
                         continue
@@ -759,7 +800,9 @@ def _classify(ops: list[_Op], kt: list[Token], at: list[Token]) -> list[Differen
     for op in ops:
         if op.tag == "equal":
             k, a = kt[op.i[0]], at[op.j[0]]
-            kn, an = without_periods(k.text), without_periods(a.text)
+            # ("$ 5" for "$5", "p. m." for "p.m.": spacing is never an error)
+            k_text, a_text = ("".join(t.text.split()) for t in (k, a))
+            kn, an = without_periods(k_text), without_periods(a_text)
             cases = []
             if k.designation:
                 pass  # how a speaker's name is written ("Mr. Harris:") is layout, never an error
@@ -771,7 +814,7 @@ def _classify(ops: list[_Op], kt: list[Token], at: list[Token]) -> list[Differen
                 moved_start = k_start[op.i[0]] != a_start[op.j[0]] and kn[1:] == an[1:]
                 if kn != an and not moved_start and not _clock(k.text):
                     cases.append(("capitals", mark("capital", op.i, op.j, "Capital letter")))
-                if k.text.lower() != a.text.lower():
+                if k_text.lower() != a_text.lower():
                     cases.append(("sentence", mark("punctuation", op.i, op.j,
                                                    "Period in an abbreviation")))  # fmt: skip
                 add(*cases)

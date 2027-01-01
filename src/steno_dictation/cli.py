@@ -10,6 +10,7 @@ from steno_dictation import __version__
 from steno_dictation._paths import OUTPUT_DIR
 from steno_dictation.commands import library, pipeline, practice, setup, steps
 from steno_dictation.commands.common import add_llm_args as _add_llm_args
+from steno_dictation.commands.common import check_limits as _check_limits
 from steno_dictation.commands.common import csv as _csv
 from steno_dictation.commands.common import plain_failure as _plain_failure
 from steno_dictation.commands.common import say as _say  # noqa: F401 - what tests call it
@@ -61,10 +62,16 @@ def cmd_bench(args) -> int:
     return 0
 
 
+@_plain_failure
 def cmd_count(args) -> int:
+    from steno_dictation.errors import UserError
+    from steno_dictation.jobs import read_script
     from steno_dictation.wordcount import count_words
 
-    text = args.text if args.text is not None else Path(args.file).read_text(encoding="utf-8-sig")
+    if args.text is None and not Path(args.file).is_file():
+        raise UserError(f"There's no file {args.file}. To count words typed here: --text "
+                        '"..."')  # fmt: skip
+    text = args.text if args.text is not None else read_script(Path(args.file))
     wc = count_words(text)
     print(f"actual words:   {wc.actual_words}")
     print(f"syllables:      {wc.syllables}")
@@ -206,9 +213,13 @@ def _gpu_free_mb() -> float | None:
         return None
 
 
+@_plain_failure
 def cmd_family(args) -> int:
+    from steno_dictation.errors import UserError
     from steno_dictation.vocab import expand
 
+    if not all(t.strip() for t in args.terms):
+        raise UserError("Type a word or a short phrase.")
     for term in args.terms:
         fam = expand(term)
         lead = " ".join(fam.prefix)
@@ -224,6 +235,7 @@ def cmd_gui(args) -> int:
     return gui_main(["steno-gui", *([str(args.job)] if args.job else [])])
 
 
+@_plain_failure
 def cmd_source(args) -> int:
     from steno_dictation.generate.sources import SourceError, load_source
 
@@ -247,18 +259,69 @@ def _llm_from_args(args):
     return get_llm(args.llm_provider, args.llm_model, args.llm_url, **kw)
 
 
+def _script_file(args) -> Path:
+    """Where the script goes: the file named, or a new one (in the folder named, or in
+    outputs/scripts), so another idea's script, maybe changed by hand, is never replaced unasked."""
+    folder = Path(args.out) if args.out else OUTPUT_DIR / "scripts"
+    if args.out and not folder.is_dir():
+        return folder
+    name, n = f"{args.category}_{args.seed}", 1
+    while (path := folder / f"{name}{f'-{n}' if n > 1 else ''}.txt").exists():
+        n += 1
+    return path
+
+
+def _check_can_save(out: Path) -> None:
+    """Found out before the writing, which takes minutes and may cost money."""
+    import json
+    import uuid
+
+    from steno_dictation.errors import UserError
+
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        probe = out.with_name(f".{out.stem}.{uuid.uuid4().hex[:8]}.tmp")
+        probe.write_bytes(b"")
+        probe.unlink()
+        for f in (out, out.with_suffix(".json"), out.with_suffix(".llm.json")):
+            if f.exists():
+                f.replace(f)  # refused while another program has it open...
+                f.open("r+b").close()  # ...or if it's read-only
+    except OSError as e:
+        log.warning("can't write %s", out, exc_info=e)
+        raise UserError(f"--out: {out} can't be written. Another program may have it open, or it "
+                        "may be read-only or not a name Windows allows. Close that program or give "
+                        "another name. Nothing was written.") from e  # fmt: skip
+    about = out.with_suffix(".json")  # the script's cast goes here
+    if about.is_file() and not out.exists():
+        try:
+            ours = "cast" in json.loads(about.read_text(encoding="utf-8-sig"))
+        except (ValueError, TypeError):
+            ours = False
+        if not ours:
+            raise UserError(f"--out: {about} is another file, and the script's details would "
+                            "replace it. Give another name.")  # fmt: skip
+
+
 @_plain_failure
 def cmd_generate(args) -> int:
+    from steno_dictation.errors import UserError
     from steno_dictation.generate import ScriptGenerator, ScriptRequest
     from steno_dictation.vocab import KeywordRule
-    from steno_dictation.vocab.check import USES, conflict_message, conflicts
+    from steno_dictation.vocab.check import USES, check_format, conflict_message, conflicts
     from steno_dictation.wordcount import CountMethod
 
-    rules = tuple(KeywordRule(t, USES) for t in args.include or []) + tuple(
-        KeywordRule(t, exclude=True) for t in args.exclude or []
+    _check_limits(args, "minutes", "wpm", "temperature")
+    include, exclude = _csv(args.include or []), _csv(args.exclude or [])
+    for option, terms in (("--include", include), ("--exclude", exclude)):
+        for t in terms:
+            if problem := check_format(t):
+                raise UserError(f"{option}: '{t}': {problem}")
+    rules = tuple(KeywordRule(t, USES) for t in include) + tuple(
+        KeywordRule(t, exclude=True) for t in exclude
     )
-    if args.include and args.exclude:
-        pairs = conflicts(list(args.include), list(args.exclude))
+    if include and exclude:
+        pairs = conflicts(include, exclude)
         if pairs:
             print(conflict_message(pairs))
             return 1
@@ -279,15 +342,14 @@ def cmd_generate(args) -> int:
                         args.seed, docs, args.source_mode, args.keep_names,
                         temperature=args.temperature)  # fmt: skip
     llm = _llm_from_args(args)
+    out = _script_file(args)
+    _check_can_save(out)
     if docs and not llm.local:
         print(f"note: the source text is sent to {llm.name} ({llm.model}) to write the script")
     try:
         res = ScriptGenerator(llm).generate(req)
     finally:
         llm.unload()
-    out = (
-        Path(args.out) if args.out else OUTPUT_DIR / "scripts" / f"{args.category}_{args.seed}.txt"
-    )
     import json
 
     from steno_dictation.fileio import atomic_write_text
@@ -295,13 +357,21 @@ def cmd_generate(args) -> int:
     # who's who, so `steno take` gives each person a voice of the right gender (script_meta)
     meta = {"caption": res.caption, "cast": res.cast, "topic": res.topic, "llm": res.llm,
             "category": args.category, "seed": args.seed, "words": round(res.words, 1)}  # fmt: skip
+    try:
+        atomic_write_text(out, res.text)
+    except OSError as e:  # opened by another program while the script was written
+        log.warning("can't write %s", out, exc_info=e)
+        was, args.out = out, None
+        out = _script_file(args)
+        print(f"{was} can't be written now (another program may have it open), so the script is "
+              "in a file of its own.")  # fmt: skip
+        atomic_write_text(out, res.text)
     atomic_write_text(out.with_suffix(".json"), json.dumps(meta, indent=2))
     atomic_write_text(out.with_suffix(".llm.json"), json.dumps(res.calls, indent=1))
-    atomic_write_text(out, res.text)
     print(f"{res.words:.0f} words ({args.method}); {res.keywords.summary()}")
     for n in res.notes:
         print(f"  note: {n}")
-    print(f"script: {out}  (render: steno take {out} --wpm {args.wpm:g})")
+    print(f'script: {out}  (render: steno take "{out}" --wpm {args.wpm:g})')
     return 0
 
 
@@ -348,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     k = sub.add_parser("keys", help="API keys for cloud LLMs: status, set, help")
     k.add_argument("action", nargs="?", default="status",
                    choices=["status", "set", "init", "path", "help"])  # fmt: skip
-    k.add_argument("provider", nargs="?", help="anthropic or openai (for 'set')")
+    k.add_argument("provider", nargs="?", help="anthropic, openai, or runpod (for 'set')")
     k.set_defaults(func=cmd_keys)
 
     lm = sub.add_parser("llm", help="check Ollama: server, installed models, GPU fit")
@@ -375,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument(
         "--source",
         nargs="+",
+        action="extend",
         help="material to draw on: URL, file (.txt .md .html .pdf .docx .rtf), or text",
     )
     gen.add_argument(
@@ -392,8 +463,10 @@ def main(argv: list[str] | None = None) -> int:
     gen.add_argument("--minutes", type=float, default=5.0)
     gen.add_argument("--wpm", type=float, default=225.0)
     gen.add_argument("--speakers", type=int, default=2, choices=[2, 3, 4])
-    gen.add_argument("--include", nargs="+", help="words that must appear (any form), 3 times each")
-    gen.add_argument("--exclude", nargs="+", help="words that must not appear (any form)")
+    gen.add_argument("--include", nargs="+", action="extend",
+                     help="words that must appear (any form), 3 times each")  # fmt: skip
+    gen.add_argument("--exclude", nargs="+", action="extend",
+                     help="words that must not appear (any form)")  # fmt: skip
     gen.add_argument("--guidance", help="extra content guidance")
     gen.add_argument("--method", choices=["syllabic", "actual"], default="syllabic")
     gen.add_argument("--seed", type=int, default=0)
@@ -403,7 +476,11 @@ def main(argv: list[str] | None = None) -> int:
         default=0.9,
         help="LLM writing temperature (higher = more varied; 0.6-1.2 typical)",
     )
-    gen.add_argument("--out", help="script file to write")
+    gen.add_argument(
+        "--out",
+        help="script file to write (replaced if it's there), or a folder "
+        "(default outputs/scripts, under a new name each time)",
+    )
     _add_llm_args(gen)
     gen.set_defaults(func=cmd_generate)
 

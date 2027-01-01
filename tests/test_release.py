@@ -479,7 +479,8 @@ def test_also_delete_settings_keeps_the_jobs():
     the jobs are instead of "Documents"."""
     iss = _installer_file("steno-dictation.iss")
     keep = iss[iss.index("procedure DeleteDataKeepingJobs") :]
-    assert "CompareText(Name, 'jobs')" in keep and "'{#JobsFolderFile}'" in keep
+    assert "CompareText(Copy(Name, 1, 4), 'jobs')" in keep  # and a cut-short move's leftovers
+    assert re.search(r'#define JobsFolderFile "jobs', iss)
     uninstall = iss[iss.index("procedure CurUninstallStepChanged") :]
     assert "DeleteDataKeepingJobs(Data)" in uninstall and "DelTree(Data" not in uninstall
     assert "JobsFolder()" in uninstall and "Documents" not in uninstall

@@ -13,11 +13,12 @@ and the UI shows it as checkboxes so users can drop odd relatives.
 Multi-word terms ("blood spatter") inflect the head (last) word; the rest is fixed.
 """
 
+import queue
 import re
 import threading
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from concurrent.futures import Future
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 
@@ -48,19 +49,18 @@ class WordFamily:
     forms: tuple[str, ...]  # every accepted surface form of the head, lowercase
     in_dictionary: bool = True  # False: only rule-based inflections were possible
     removed: tuple[str, ...] = field(default=())  # forms the user unchecked
+    in_compounds: bool = False  # also found inside a hyphenated word: "knife" in "knife-wielding"
 
     def without(self, *forms: str) -> "WordFamily":
         """The family minus forms the user unchecked in the UI."""
         drop = {_straight(f).lower() for f in forms}
-        return WordFamily(
-            self.term,
-            self.head,
-            self.prefix,
-            self.lemmas,
-            tuple(f for f in self.forms if f not in drop),
-            self.in_dictionary,
-            tuple(sorted({*self.removed, *drop})),
-        )
+        return replace(self, forms=tuple(f for f in self.forms if f not in drop),
+                       removed=tuple(sorted({*self.removed, *drop})))  # fmt: skip
+
+    def to_avoid(self) -> "WordFamily":
+        """The family as a word to avoid (Noah, 2026-12-31): a hyphenated word with one of its
+        forms in it counts too, and is found whole."""
+        return replace(self, in_compounds=True)
 
     def find(self, text: str) -> list[str]:
         """Every occurrence in ``text`` (as written), in order."""
@@ -73,13 +73,19 @@ class WordFamily:
         heads = "|".join(sorted(map(_pattern, self.forms), key=len, reverse=True))
         lead = "".join(rf"{_pattern(w.rstrip('.'))}{_DOT if w.endswith('.') or _short(w) else ''}"
                        r"[\s-]+" for w in self.prefix)  # fmt: skip
-        # not inside a longer word ("non-driver", "driver-side"), but quotation marks, a dash
-        # typed "--", and the plural's apostrophe ("the drivers' statements") aren't part of one
-        pattern = re.compile(rf"(?<!\w)(?<!\w['’-]){lead}(?:{heads})(?:['’]s)?(?!['’-]?\w)", re.I)
+        # not inside a longer word ("non-driver", "driver-side") unless ``in_compounds``, but
+        # quotation marks, a dash typed "--", and the plural's apostrophe ("the drivers'
+        # statements") aren't part of one
+        before, after = (_BEFORE, _AFTER) if self.in_compounds else ("", "")
+        pattern = re.compile(rf"(?<!\w)(?<!\w['’-]){before}{lead}(?:{heads})(?:['’]s)?{after}"
+                             r"(?!['’-]?\w)", re.I)  # fmt: skip
         return [m.span() for m in pattern.finditer(text)]
 
 
 _DOT = r"\.?"
+# the rest of a hyphenated word, either side ("jack-o'-lantern")
+_BEFORE = r"(?:\w+(?:['’]\w*)?-)*"
+_AFTER = r"(?:-\w+(?:['’]\w+)?)*"
 
 
 def _straight(text: str) -> str:
@@ -122,7 +128,35 @@ def _en():
 
 # ``wn`` keeps one SQLite connection per process, usable only on the thread that opened it, so
 # every lookup runs on this one thread, whoever asks (the GUI asks from background threads).
-_WORDNET_THREAD = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wordnet")
+class _OneThread:
+    """Runs one call at a time on a thread of its own, a daemon: Python waits at exit for a
+    ``ThreadPoolExecutor``'s threads, so closing the app during a lookup (or the word list's
+    download) left it running unseen, and the next start handed itself to that dying copy."""
+
+    def __init__(self, name: str):
+        self._name, self._calls = name, queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+        self._starting = threading.Lock()
+
+    def submit(self, fn, *args) -> Future:
+        with self._starting:
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
+                self._thread.start()
+        answer = Future()
+        self._calls.put((answer, fn, args))
+        return answer
+
+    def _run(self) -> None:
+        while True:
+            answer, fn, args = self._calls.get()
+            try:
+                answer.set_result(fn(*args))
+            except BaseException as e:  # noqa: BLE001 - raised where the answer is read
+                answer.set_exception(e)
+
+
+_WORDNET_THREAD = _OneThread("wordnet")
 
 
 def _known(word: str) -> bool:

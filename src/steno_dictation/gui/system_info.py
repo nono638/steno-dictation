@@ -26,18 +26,27 @@ class SystemInfo(QObject):
         self.sample = None
         self.error: str | None = None
         self.busy = False
+        self._again = False  # asked again while busy
         self._monitor = None
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self.tick)
 
     def refresh(self) -> None:
+        """Look at this computer again. Asked while a look is going (a key was just saved, a
+        download just ended): that one started too early to see it, so another follows."""
         if self.busy:
+            self._again = True
             return
         self.busy = True
         run_in_background(_probe, self._probed)
 
     def _probed(self, result, error) -> None:
         self.busy = False
+        if self._again:
+            self._again = False
+            self.refresh()
+            if self.hw is not None:
+                return  # out of date already: it mustn't replace what's known by now
         if error is not None:
             import logging
 

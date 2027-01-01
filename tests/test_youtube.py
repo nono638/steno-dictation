@@ -181,3 +181,13 @@ def test_minutes_and_clock_times_round_the_way_they_read():
 def test_chapters_are_for_a_real_introduction(tmp_path, intro, said):
     d = youtube.video_text(_take(tmp_path, intro_s=intro)).description
     assert ("The speakers introduce themselves" in d) is said
+
+
+@pytest.mark.parametrize("missing", ["result", "timeline"])
+def test_the_speed_can_come_from_either_file(tmp_path, missing):
+    t = _take(tmp_path)
+    path = getattr(t, missing)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["target_wpm"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert youtube.video_text(t).title.startswith("225 WPM ")

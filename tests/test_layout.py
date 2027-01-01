@@ -335,3 +335,56 @@ def test_a_recording_outside_a_job_cant_claim_a_media_name(tmp_path):
     t = Take(tmp_path / "takes" / "lincoln_180")  # `steno take`: no job, no media folder
     with pytest.raises(ValueError, match="not in a job's recordings folder"):
         claim_media_name(t, "180wpm Literary 1-voice Lincoln")
+
+
+# --- mutation sweep, 2026-12-31 ---------------------------------------------------------------
+def test_a_media_name_is_cut_no_shorter_than_windows_makes_it():
+    """For every length of folder: unchanged while its files fit in Windows' 259 characters,
+    then the most whole words that do."""
+    from steno_dictation import naming
+
+    name = "225wpm actual Jury Charge 12-voice Comprehensive Pharmacological Testimony"
+    words = [name[:i] for i, c in enumerate(name) if c == " "] + [name]
+    longest = " answer key.txt"
+    seen = set()
+    for depth in range(120, 198):
+        folder = "C:\\" + "x" * depth
+        room = 259 - len(folder) - 1 - len(longest) - len(".12345678.tmp.") - len(" (99)")
+        assert room >= naming.MIN_NAME
+        fitted = naming.fit_name(name, folder, longest)
+        assert fitted == max((w for w in words if len(w) <= room), key=len), depth
+        seen.add(fitted)
+    assert name in seen and len(seen) > 4
+
+
+def test_a_media_name_that_starts_with_one_long_word_is_cut_inside_it():
+    """Cutting at a word would leave next to nothing ("225wpm")."""
+    from steno_dictation import naming
+
+    name = "225wpm Supercalifragilisticexpialidocious Testimony"
+    fitted = naming.fit_name(name, "C:\\" + "x" * 200, " answer key.txt")
+    assert fitted == name[: len(fitted)] and len(fitted) >= naming.MIN_NAME
+
+
+def test_a_recording_with_no_media_name_yet_points_at_no_other_file(tmp_path):
+    t = Take(recording_dir(tmp_path, "qa-1"))
+    t.folder.mkdir(parents=True)
+    assert t.media_name is None and t.media_folder is not None
+    assert t.mp3 == t.folder / "qa-1.mp3" and t.video == t.folder / "qa-1.mp4"
+
+
+def test_a_copy_of_a_recordings_folder_keeps_its_media_when_the_recording_is_made_again(tmp_path):
+    """Copied in File Explorer to keep it before "Make them again": both folders then say the
+    same media name, and the MP3, video, and answer key under it were deleted."""
+    import shutil
+
+    one = Take(recording_dir(tmp_path, "qa-1"))
+    one.details.mkdir(parents=True)
+    claim_media_name(one, "225wpm Q&A 2-voice Fire")
+    files = [one.mp3, one.video, one.answer_key]
+    for p in files:
+        p.write_bytes(b"the recording they kept")
+    copy = Take(shutil.copytree(one.folder, recording_dir(tmp_path, "qa-1 - Copy")))
+    assert claim_media_name(one, "225wpm Q&A 2-voice Fire") == "225wpm Q&A 2-voice Fire (2)"
+    assert [copy.mp3, copy.video, copy.answer_key] == files
+    assert all(p.read_bytes() == b"the recording they kept" for p in files)

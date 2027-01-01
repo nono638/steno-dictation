@@ -481,6 +481,7 @@ def test_a_check_that_failed_partway_goes_on_where_it_stopped(fake, tmp_path, mo
     again = [b["input"] for b in fake.bodies[before:]]
     pieces = len(again) + 2
     assert again and {b["op"] for b in again} == {"asr"} and pieces > 2
+    assert again[0] == seen[2]["input"]  # the piece that failed: the same sound, cut the same way
     assert not layout.rented_dir(out).exists()
     assert all(b["input"] not in again for b in seen[:2])  # not sent, or paid for, again
 
@@ -489,8 +490,11 @@ def test_a_finished_job_never_asks_to_rent(ready, tmp_path, monkeypatch, capsys)
     monkeypatch.setattr("steno_dictation.service.jobservice.RUN_LOCK", tmp_path / "lock")
     make_job(tmp_path)
     job = tmp_path / "j.yaml"
-    job.write_text("name: r\ncompute: runpod\nmp3: false\nvariants:\n- {name: t, wpm: 160, "
-                   f"script: '{(tmp_path / 'mine.txt').as_posix()}'}}\n", encoding="utf-8")
+    job.write_text(
+        "name: r\ncompute: runpod\nmp3: false\nvariants:\n- {name: t, wpm: 160, "
+        f"script: '{(tmp_path / 'mine.txt').as_posix()}'}}\n",
+        encoding="utf-8",
+    )
     argv = ["batch", str(job), "--out", str(tmp_path / "o")]
     assert cli.main([*argv, "--yes"]) == 0
     jobs = len(ready.jobs)
@@ -509,8 +513,11 @@ def test_a_stopped_command_says_when_the_rented_work_couldnt_be_stopped(
     monkeypatch.setattr("steno_dictation.service.jobservice.RUN_LOCK", tmp_path / "lock")
     make_job(tmp_path)
     job = tmp_path / "j.yaml"
-    job.write_text("name: r\ncompute: runpod\nmp3: false\nvariants:\n- {name: t, wpm: 160, "
-                   f"script: '{(tmp_path / 'mine.txt').as_posix()}'}}\n", encoding="utf-8")
+    job.write_text(
+        "name: r\ncompute: runpod\nmp3: false\nvariants:\n- {name: t, wpm: 160, "
+        f"script: '{(tmp_path / 'mine.txt').as_posix()}'}}\n",
+        encoding="utf-8",
+    )
     ready.script = ["forever"]
 
     def pulled(seconds):
@@ -523,3 +530,38 @@ def test_a_stopped_command_says_when_the_rented_work_couldnt_be_stopped(
     with pytest.raises(KeyboardInterrupt):
         cli.main(["batch", str(job), "--yes", "--out", str(tmp_path / "o")])
     assert "couldn't reach RunPod to stop" in capsys.readouterr().err
+
+
+# --- mutation sweep, 2026-12-31 ---------------------------------------------------------------
+def test_checks_skipped_after_the_second_recordings_are_counted(fake, tmp_path):
+    _hang_checks(fake, after=1)
+    events = []
+    run_job(make_job(tmp_path, 4), tmp_path / "out", log=lambda s: None,
+            events=lambda kind, **d: events.append((kind, d)))  # fmt: skip
+    warned = " ".join(d["text"] for k, d in events if k == "warning")
+    assert "The speech check of 2 more recording(s) was skipped" in warned
+    _hang_checks(fake, after=0)  # the last one's check: none are left to skip
+    events.clear()
+    (tmp_path / "one").mkdir()
+    run_job(make_job(tmp_path / "one"), tmp_path / "one" / "out", log=lambda s: None,
+            events=lambda kind, **d: events.append((kind, d)))  # fmt: skip
+    assert not any("more recording" in d["text"] for k, d in events if k == "warning")
+
+
+@pytest.mark.parametrize("where", ["named", "usual"])
+def test_what_a_rented_run_paid_for_waits_in_its_own_job_folder(fake, tmp_path, monkeypatch,
+                                                                where):  # fmt: skip
+    """The next run finds it there and doesn't pay again."""
+    from steno_dictation import jobs
+
+    monkeypatch.setattr(jobs, "OUTPUT_DIR", tmp_path / "outputs")
+    usual = tmp_path / "outputs" / "jobs" / "r"
+    out = tmp_path / "out" if where == "named" else usual
+    fake.script = ["ok", "ok", "engine", "engine"]
+    with pytest.raises(RunPodError):
+        run_job(make_job(tmp_path), out if where == "named" else None, log=lambda s: None)
+    assert any(layout.rented_dir(out).iterdir())
+    assert where == "usual" or not usual.exists()
+    run_job(make_job(tmp_path), out if where == "named" else None, log=lambda s: None)
+    assert layout.Take(layout.recording_dir(out, "take0")).wav.is_file()
+    assert not layout.rented_dir(out).exists()

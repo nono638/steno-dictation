@@ -485,3 +485,190 @@ def test_a_writer_that_may_not_fit_the_disk_is_a_warning(computer, capsys):
     computer.free_gb = 5.0
     assert main(["setup", "writer", "--yes"]) == 0
     assert "warning: only 5.0 GB is free" in capsys.readouterr().out
+
+
+# --- from the 2026-12-31 mutation sweep ----------------------------------------------------------
+def _marks(capsys) -> dict[str, str]:
+    """What ``steno setup`` puts before each thing: ok, MISSING, check, or -. (Not the other
+    engines: a checkout has Kokoro, a release doesn't.)"""
+    capsys.readouterr()
+    main(["setup"])
+    lines = capsys.readouterr().out.splitlines()
+    return {ln[9:].split("  ")[0].strip(): ln[:9].strip() for ln in lines
+            if ln[:9].strip() in ("ok", "MISSING", "check", "-")
+            and "Other voice engines" not in ln}  # fmt: skip
+
+
+def test_each_thing_is_marked_as_ready_missing_or_optional(computer, capsys, monkeypatch):
+    assert _marks(capsys) == {
+        "Graphics card": "ok", "Voice engine": "MISSING", "Voice data": "MISSING", "Ollama": "ok",
+        "Script writer": "MISSING", "Cloud keys": "-", "MP3s and videos": "ok", "Pictures": "-",
+        "Disk space": "ok", "Jobs": "-", "Logs": "-"}  # fmt: skip
+    _have(computer, "qwen3tts", "imagegen")
+    computer.writers, computer.free_gb = ["gemma4:26b"], 12.0  # room, but not much
+    marks = _marks(capsys)
+    assert marks.pop("Disk space") == "check" and set(marks.values()) == {"ok", "-"}
+    assert {k for k, v in marks.items() if v == "-"} == {"Cloud keys", "Jobs", "Logs"}
+    computer.free_gb, computer.running = 1.0, False
+    marks = _marks(capsys)
+    assert {k for k, v in marks.items() if v == "MISSING"} == {
+        "Disk space", "Ollama", "Script writer"}  # fmt: skip
+    assert "Not needed" not in _status(capsys)[1]["by_id"]["ollama"]["status"]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_ANT)  # then Ollama is a choice
+    marks = _marks(capsys)
+    assert marks["Ollama"] == marks["Script writer"] == marks["Cloud keys"] == "-"
+    assert "Not needed" in _status(capsys)[1]["by_id"]["ollama"]["status"]
+    monkeypatch.setattr(compute, "runpod_only", lambda: True)
+    assert _marks(capsys)["RunPod"] == "MISSING"
+    monkeypatch.setenv("RUNPOD_API_KEY", "rpa_" + "x" * 40)
+    assert _marks(capsys)["RunPod"] == "ok"
+
+
+def test_what_isnt_there_yet_isnt_called_a_broken_install(computer, capsys, monkeypatch):
+    _, data = _status(capsys)
+    assert "Not installed yet" in data["by_id"]["voice_engine"]["status"]
+    monkeypatch.setattr(installer, "engine_state", lambda e: "repair")
+    _, data = _status(capsys)
+    assert data["by_id"]["voice_engine"]["ok"] is False and not data["can_record"]
+
+
+@pytest.mark.parametrize("there, tool, fix", [
+    ([], True, True), ([], False, False), (["Installing the qwen3tts engine"], False, True),
+])  # fmt: skip
+def test_voice_data_needs_the_installer_tool_only_for_its_engine(computer, capsys, monkeypatch,
+                                                                 there, tool, fix):  # fmt: skip
+    computer.there |= set(there)
+    monkeypatch.setattr(installer, "uv_available", lambda: tool)
+    _, data = _status(capsys)
+    assert data["by_id"]["voice_data"]["fix"] == ["steno setup install voices"] * fix
+
+
+def test_the_other_voice_engines_that_are_there_are_named(computer, capsys):
+    _have(computer, "qwen3tts", "chatterbox")
+    _, data = _status(capsys)
+    said = data["by_id"]["other_engines"]["status"]
+    assert "Chatterbox" in said and "Qwen" not in said and "--engine" in said
+    engines = {e["id"]: e for e in data["engines"]}
+    assert engines["chatterbox"]["state"] == "ready" == engines["qwen3tts"]["state"]
+    assert engines["qwen3tts"]["model_downloaded"] is True
+    assert engines["omnivoice"]["state"] == "missing" and engines["omnivoice"]["name"] not in said
+
+
+def test_ollama_on_another_computer_is_said_to_be_there(computer, capsys, monkeypatch):
+    def status(host):
+        monkeypatch.setattr(recommend, "ollama_status", lambda h=None: recommend.OllamaStatus(
+            False, host, None, ()))  # fmt: skip
+        return _status(capsys)[1]["by_id"]["ollama"]["status"]
+
+    assert "looked at" not in status("http://127.0.0.1:11434")
+    assert "(looked at http://192.168.1.20:11434)" in status("http://192.168.1.20:11434")
+
+
+def test_keys_to_add_are_the_ones_that_arent_there(computer, capsys, monkeypatch):
+    def said():
+        return _status(capsys)[1]["by_id"]["cloud_keys"]["status"]
+
+    assert "To add one" not in said()  # the commands are under it
+    computer.writers = ["gemma4:26b"]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_ANT)
+    assert "steno keys set NAME (openai, runpod)" in said() and "needed" not in said()
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-proj-" + "x" * 40)
+    monkeypatch.setenv("RUNPOD_API_KEY", "rpa_" + "x" * 40)
+    assert "To add one" not in said()
+
+
+@pytest.mark.parametrize("can_rent", [True, False])
+def test_renting_is_offered_without_a_card_only_if_it_can_be_done(computer, capsys, monkeypatch,
+                                                                  can_rent):  # fmt: skip
+    from steno_dictation.service import runpod
+
+    monkeypatch.setattr(runpod, "available", lambda: can_rent)
+    computer.gpus = ()
+    status = _status(capsys)[1]["by_id"]["graphics_card"]["status"]
+    assert ("--compute runpod" in status) == can_rent
+
+
+def test_the_end_says_what_can_be_done_already_and_how(computer, capsys, monkeypatch):
+    _have(computer, "qwen3tts")
+    main(["setup"])
+    assert "steno take SCRIPT --wpm 225" in capsys.readouterr().out
+    computer.there.clear()
+    main(["setup"])
+    assert "can be made already" not in capsys.readouterr().out
+    computer.writers = ["gemma4:26b"]
+    _have(computer, "qwen3tts")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_ANT)
+    assert main(["setup"]) == 0  # Ollama is the usual writer: nothing to add to a command
+    assert "--llm-provider" not in capsys.readouterr().out
+    monkeypatch.setattr(compute, "runpod_only", lambda: True)
+    monkeypatch.setenv("RUNPOD_API_KEY", "rpa_" + "x" * 40)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert main(["setup"]) == 2
+    out = capsys.readouterr().out
+    assert "steno make --script SCRIPT --compute runpod" in out and "(--compute runpod)" in out
+    assert "One for Claude or ChatGPT is needed" in out
+
+
+def test_pictures_say_what_drawing_them_takes_and_voices_dont(computer, capsys):
+    for part in ("voices", "pictures"):
+        assert main(["setup", "install", part, "--yes"]) == 0
+        out = capsys.readouterr().out
+        assert ("free graphics memory" in out) == (part == "pictures")
+        assert ("Z-Image" in out) == (part == "pictures") and "isn't downloaded again" not in out
+    assert main(["setup", "install", "pictures", "--again", "--yes"]) == 0
+    assert "What's already there isn't downloaded again" in capsys.readouterr().out
+
+
+def test_card_support_waits_for_a_run_and_needs_room(computer, capsys, monkeypatch):
+    from steno_dictation.service.locks import FileLock
+
+    saved = []
+    monkeypatch.setattr(installer, "INSTALLED", True)
+    monkeypatch.setattr(installer, "local_gpu_sync", lambda: installer.Command(
+        "uv", [], {}, Path("."), "Adding graphics card support"))  # fmt: skip
+    monkeypatch.setattr(compute, "save_compute", saved.append)
+    monkeypatch.setattr(compute, "local_gpu_installed", lambda: False)
+    monkeypatch.setattr(compute, "runpod_only", lambda: True)
+    argv = ["setup", "install", "graphics-card", "--yes"]
+    run = FileLock(jobservice.RUN_LOCK)
+    run.acquire("a run")
+    try:
+        assert main(argv) == 1 and computer.commands == []
+    finally:
+        run.release()
+    computer.free_gb = 1.0
+    assert main(argv) == 1 and computer.commands == [] and saved == []
+    assert "enough disk space" in capsys.readouterr().out
+    computer.free_gb = 500.0
+    monkeypatch.setattr(compute, "local_gpu_installed", lambda: True)
+    assert main(argv) == 0 and computer.commands == []  # it's there
+    assert main([*argv, "--again"]) == 0 and len(computer.commands) == 1  # repaired when asked
+
+
+def test_the_other_writers_are_all_listed_and_a_low_disk_only_if_it_is(computer, capsys):
+    computer.free_gb = 20.0  # 18 for the writer, and the 2 that always stay free
+    assert main(["setup", "writer", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "warning" not in out
+    others = [ln.split()[0] for ln in out.splitlines() if ln.startswith("  gemma")]
+    assert others == [n for n, *_ in recommend.GEMMA_TIERS if n != "gemma4:26b"]
+    computer.free_gb, computer.writers = 19.9, []
+    assert main(["setup", "writer", "--yes"]) == 0
+    assert "warning: only 19.9 GB is free" in capsys.readouterr().out
+
+
+def test_room_is_asked_for_only_what_is_still_to_come(computer, capsys, monkeypatch, tmp_path):
+    """Neither all of it again for a repair, nor nothing because a bit of it is there."""
+    argv = ["setup", "install", "voices", "--yes"]
+    computer.there, computer.free_gb = {VOICES[1]}, 3.0  # the voice data is there
+    assert main(argv) == 1 and "about 7 GB is needed" in capsys.readouterr().out
+    with monkeypatch.context() as m:
+        m.setattr(installer, "engine_state", lambda engine: "repair")
+        m.setattr(installer, "engine_ready", lambda engine: False)
+        assert main(argv) == 0 and computer.commands == VOICES[:1]
+    computer.there, computer.commands[:] = {VOICES[0]}, []
+    blobs = tmp_path / "hub" / "blobs"
+    blobs.mkdir(parents=True)
+    (blobs / "started").write_bytes(b"12345678")
+    assert main(argv) == 1 and computer.commands == []
+    assert "enough disk space" in capsys.readouterr().out

@@ -3,6 +3,7 @@ real recording folders (made once by a real run with a fake engine). Fakes stand
 models: the voices, Whisper, the writer, and the picture engine."""
 
 import json
+import re
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -439,7 +440,10 @@ def test_pictures_are_described_then_drawn_with_one_model_at_a_time(demo, studio
 def test_descriptions_can_be_changed_before_they_are_drawn(demo, studio, capsys):
     a = str(demo.a.folder)
     assert main(["pictures", a, "--describe-only"]) == 0
-    assert studio.drawn == [] and str(demo.a.illustrations) in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert (
+        studio.drawn == [] and str(demo.a.illustrations) in out and "without --describe-only" in out
+    )
     _prompt(demo.a, "a lighthouse")
     assert main(["pictures", a, "--describe-only"]) == 0  # has them: keeps the change
     assert main(["pictures", a]) == 0
@@ -712,8 +716,9 @@ def test_take_waits_its_turn_for_the_graphics_card(script, tmp_path, capsys):
     assert main(argv) == 0
 
 
-def test_a_mistyped_voice_is_said_plainly(script, capsys):
-    assert main(["take", str(script.path), "--wpm", "150", "--voice", "irish_f"]) == 1
+@pytest.mark.parametrize("typed", ["irish_f", "A=", "=irish_f"])
+def test_a_mistyped_voice_is_said_plainly(script, capsys, typed):
+    assert main(["take", str(script.path), "--wpm", "150", "--voice", typed]) == 1
     assert "SPEAKER=VOICE" in capsys.readouterr().out and script.said == []
 
 
@@ -742,3 +747,167 @@ def test_a_file_name_for_out_can_leave_out_its_ending_or_be_a_folder(tmp_path):
     assert steps._file_named(tmp_path, usual) == tmp_path / usual
     assert steps._file_named(tmp_path / "Dr. Bell", usual) == tmp_path / "Dr. Bell.mp4"
     assert steps._file_named(tmp_path / "x.MP4", usual) == tmp_path / "x.MP4"
+
+
+# --- from the 2026-12-31 mutation sweep ------------------------------------------------------
+def test_a_job_another_run_is_writing_in_is_left_alone(demo, tmp_path, capsys):
+    """Each folder's lock, whichever of the recordings is in it."""
+    other, third = (tmp_path / "outputs" / "jobs" / n for n in ("other", "third"))
+    for folder in (other, third):
+        shutil.copytree(demo.folder, folder)
+    before = _files(tmp_path / "outputs")
+    for busy in (demo.folder, other, third):
+        lock = _hold(busy)
+        try:
+            assert main(["check", "demo", "other", "third"]) == 1, busy
+        finally:
+            lock.release()
+        assert "another run" in capsys.readouterr().out
+    assert Whisper.models == [] and _files(tmp_path / "outputs") == before
+    assert main(["check", "demo", "other", "third"]) == 0  # and every lock was let go
+
+
+@pytest.mark.parametrize("ear, said", [
+    (lambda words: [], "0.0%"),
+    (lambda words: [(s, e, f"{w} uh huh okay") for s, e, w in words], "0.0%"),
+])  # fmt: skip
+def test_words_heard_right_when_hardly_any_were(demo, monkeypatch, capsys, ear, said):
+    monkeypatch.setattr(Whisper, "ear", staticmethod(ear))
+    main(["check", str(demo.a.folder)])
+    assert f"words heard right: {said}\n" in capsys.readouterr().out
+
+
+def test_where_words_are_missing_is_said_as_the_recordings_own_time(demo, monkeypatch, capsys):
+    """Introductions and all: it's where to listen in the MP3."""
+    at = []
+
+    def ear(words):
+        at.append(words[20][0])
+        return words[:20] + words[30:]
+
+    monkeypatch.setattr(Whisper, "ear", staticmethod(ear))
+    assert main(["check", str(demo.a.folder)]) == 0
+    intro = json.loads(demo.a.timeline.read_text(encoding="utf-8"))["intro_s"]
+    (line,) = [ln for ln in capsys.readouterr().out.splitlines() if "into the recording" in ln]
+    m, s = re.search(r"(\d+):(\d\d)", line).groups()
+    assert int(m) * 60 + int(s) == pytest.approx(at[0] + intro, abs=1.5)
+
+
+def test_an_off_pace_recording_was_still_checked(demo, tmp_path, capsys):
+    """Exit code 2, and never listed as not done."""
+    timeline = json.loads(demo.b.timeline.read_text(encoding="utf-8"))
+    demo.b.timeline.write_text(json.dumps({**timeline, "target_wpm": 300}), encoding="utf-8")
+    state = json.loads(demo.b.render.read_text(encoding="utf-8"))
+    state["config"]["target_wpm"] = 300
+    demo.b.render.write_text(json.dumps(state), encoding="utf-8")
+    assert main(["check", "demo", "--timing-only"]) == 2
+    out = capsys.readouterr().out
+    assert "off pace" in out and "(300 asked for)" in out and "Not done" not in out
+    assert main(["check", "demo", "nope", "--timing-only"]) == 1  # one couldn't be: that first
+
+
+def test_a_recording_with_no_sound_file_cant_be_checked(demo, capsys):
+    demo.a.wav.unlink()
+    Whisper.folders = [demo.b.folder]
+    assert main(["check", "demo"]) == 1
+    out = capsys.readouterr().out
+    assert f"‘{demo.a.media_name}’ can't be checked" in out
+    assert out.count("Not done: ") == 1 and f"Not done: ‘{demo.a.media_name}’" in out
+
+
+def test_a_description_without_its_picture_name_is_not_written_over(demo, studio, capsys):
+    a = str(demo.a.folder)
+    assert main(["pictures", a, "--describe-only"]) == 0
+    plan = _plan(demo.a)
+    plan["scenes"][0]["image"] = ""
+    demo.a.illustrations.write_text(json.dumps(plan), encoding="utf-8")
+    assert main(["pictures", a]) == 1
+    assert "can't be read" in capsys.readouterr().out and studio.drawn == []
+    # new pictures of descriptions that can't be read: refused too; new descriptions: fine
+    assert main(["pictures", a, "--redo"]) == 1 and _plan(demo.a) == plan
+    assert main(["pictures", a, "--describe-only"]) == 1 and _plan(demo.a) == plan
+    assert main(["pictures", a, "--redo", "--describe-only"]) == 0 and _plan(demo.a) != plan
+
+
+def test_pictures_come_out_the_same_unless_new_ones_are_asked_for(demo, studio, capsys):
+    a = str(demo.a.folder)
+    assert main(["pictures", a]) == 0
+    assert studio.drawn[0][1] == 0 and "seed" not in capsys.readouterr().out
+    studio.drawn.clear()
+    assert main(["pictures", a, "--redo"]) == 0
+    assert f"seed: {studio.drawn[0][1]}\n" in capsys.readouterr().out  # to get them again
+    assert studio.drawn[0][1] > 0
+    seed = studio.drawn[0][1]
+    studio.drawn.clear()
+    assert main(["pictures", a, "--redo", "--seed", str(seed)]) == 0
+    assert studio.drawn[0][1] == seed
+
+
+def test_the_lowest_and_highest_mp3_bitrates(demo, monkeypatch, capsys):
+    from steno_dictation.pipeline import export
+
+    asked = []
+    monkeypatch.setattr(export, "write_mp3", lambda wav, out, rate: asked.append(rate))
+    for rate in ("32", "320K"):
+        assert main(["mp3", str(demo.a.folder), "--bitrate", rate]) == 0
+    assert asked == ["32k", "320k"]
+    for rate in ("31", "321k"):
+        with pytest.raises(SystemExit):
+            main(["mp3", str(demo.a.folder), "--bitrate", rate])
+    assert asked == ["32k", "320k"]
+
+
+def test_youtube_texts_of_several_recordings_say_whose_they_are(demo, capsys):
+    """Each named after its own script: only ``b`` is of a script file."""
+    assert main(["youtube", "demo"]) == 0
+    out = capsys.readouterr().out
+    for files in (demo.a, demo.b):
+        assert f"== {files.media_name}\n{files.youtube.read_text(encoding='utf-8')}" in out
+    assert main(["youtube", str(demo.a.folder)]) == 0
+    assert "== " not in capsys.readouterr().out
+
+
+def test_a_take_is_checked_once_and_says_so(script, demo):
+    """What a later run or ``steno check`` goes by."""
+    Whisper.folders = [script.out.folder]
+    argv = ["take", str(script.path), "--wpm", "150", "--no-mp3"]
+    for more, checked in ((["--no-asr"], False), ([], True)):
+        assert main([*argv, *more]) == 0
+        state = json.loads(script.out.render.read_text(encoding="utf-8"))
+        assert state["checked"] is checked and state["intro_samples"] == 0
+
+
+@pytest.mark.parametrize("names", [["{a}", "nope"], ["{a}", "{a}"], ["{a}", "{mp3}"]])
+def test_out_is_used_for_the_one_recording_that_was_meant(demo, tmp_path, monkeypatch, names):
+    """A wrong name, or the same recording twice, doesn't send the video elsewhere."""
+    import steno_dictation.video as video
+
+    made = []
+    monkeypatch.setattr(video, "make_video", lambda folder, out, *a, **k: made.append(out))
+    names = [n.format(a=demo.a.folder, mp3=demo.a.mp3) for n in names]
+    main(["video", *names, "--out", str(tmp_path / "x")])
+    assert made == [tmp_path / "x.mp4"]
+
+
+def test_every_voice_option_of_a_take_counts(script, monkeypatch):
+    import steno_dictation.jobs as jobs
+
+    given = []
+    monkeypatch.setattr(jobs, "cast_voices", lambda s, e, picked, c: given.append(picked) or
+                        {"MR. ROE": "a", "A": "b"})  # fmt: skip
+    monkeypatch.setattr("steno_dictation.pipeline.cast.gender_problems", lambda *a: [])
+    argv = ["take", str(script.path), "--wpm", "150", "--no-asr", "--no-mp3"]
+    assert main([*argv, "--voice", "A=b", "--voice", "MR. ROE=a"]) == 0
+    assert given == [{"A": "b", "MR. ROE": "a"}]
+
+
+@pytest.mark.parametrize("option, value, said", [
+    ("--wpm", "0", "0 isn't between 60 and 350"),
+    ("--wpm", "nan", "nan isn't between 60 and 350"),
+    ("--noise-dbfs", "45", "45 isn't between -80 and -30"),
+])  # fmt: skip
+def test_a_take_has_the_limits_a_job_has(script, capsys, option, value, said):
+    argv = ["take", str(script.path), "--wpm", "150", "--no-asr", "--no-mp3", option, value]
+    assert main(argv) == 1
+    out, err = capsys.readouterr()
+    assert f"{option}: {said}" in out + err and script.said == []

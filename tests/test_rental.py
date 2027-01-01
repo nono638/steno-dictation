@@ -442,7 +442,7 @@ def test_widening_to_dearer_gpus_works_out_the_time_limit_and_price_again(fake, 
 
 def test_a_waiting_job_that_cant_be_taken_back_isnt_sent_twice(fake, tmp_path):
     fake.script = ["stuck"]
-    fake.faults = [["POST", "/cancel/", "drop", 1]]
+    fake.faults = [["POST", "/cancel/", "drop", 2]]  # it's tried twice
     r = rent(tmp_path)
     seen = []
     real = fake._run

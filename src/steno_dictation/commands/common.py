@@ -63,6 +63,20 @@ def voice_choices(pairs: list[str]) -> dict[str, str]:
     return out
 
 
+def check_limits(args, *names: str) -> None:
+    """The limits a job has for these options (``--wpm``, ``--minutes``, ...), in a command that
+    makes no job: said before any model starts."""
+    from steno_dictation.errors import UserError
+    from steno_dictation.jobs import Variant, settings_schema
+
+    limits = {s["name"]: (s["lo"], s["hi"]) for s in settings_schema(Variant) if "lo" in s}
+    for name in names:
+        value, (lo, hi) = getattr(args, name), limits[name]
+        if value is not None and not lo <= value <= hi:  # (NaN isn't either)
+            option = f"--{name.replace('_', '-')}"
+            raise UserError(f"{option}: {value:g} isn't between {lo:g} and {hi:g}.")
+
+
 def print_json(data) -> None:
     """``--json``: for scripts. Paths, dates, and the like as text; one document, nothing else.
     Plain ASCII (\\u escapes), so it survives being piped whatever character set Windows uses."""

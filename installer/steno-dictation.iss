@@ -385,6 +385,8 @@ end;
 
 { Delete the data folder except what holds or finds the jobs: "jobs" (where they go if the home
   folder is inside OneDrive) and the folder chosen in Settings ({#JobsFolderFile}). }
+{ Keeps everything whose name starts with "jobs": the folder, the file that says where the chosen
+  one is, and what a move that was cut short set aside ("jobs (unfinished move)", jobsfolder.py). }
 procedure DeleteDataKeepingJobs(const Data: String);
 var
   Found: TFindRec;
@@ -394,8 +396,8 @@ begin
   try
     repeat
       Name := Found.Name;
-      if (Name <> '.') and (Name <> '..') and (CompareText(Name, 'jobs') <> 0) and
-         (CompareText(Name, '{#JobsFolderFile}') <> 0) then
+      if (Name <> '.') and (Name <> '..') and
+         (CompareText(Copy(Name, 1, 4), 'jobs') <> 0) then
       begin
         if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
           DelTree(Data + '\' + Name, True, True, True)

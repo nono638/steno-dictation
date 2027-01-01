@@ -558,7 +558,7 @@ def test_a_recording_is_never_lost_to_its_mp3(tmp_path, monkeypatch):
     t = Take(out / "recordings" / "take0")
     assert t.wav.is_file() and t.answer_key.is_file() and not t.mp3.exists()
     assert len(warnings) == 1 and len(made) == 1  # said once, not once per place it's tried
-    assert "MP3 of" in warnings[0] and "couldn't be made" in warnings[0]
+    assert f"MP3 of ‘{t.media_name}’ couldn't be made" in warnings[0]
     assert "recording itself is saved" in warnings[0] and "ffmpeg" not in warnings[0]
 
     def works(wav, mp3, **kw):
@@ -598,7 +598,7 @@ def pictures_break_videos(monkeypatch):
 
     asked = []
 
-    def make_video(take_dir, log=print, scenes=None):
+    def make_video(take_dir, log=print, scenes=None, retry=True):
         asked.append(scenes)
         if scenes is None:
             raise RuntimeError("ffmpeg failed (1): Invalid PNG")
@@ -748,3 +748,28 @@ def test_a_clip_of_silence_or_faint_hiss_counts_as_no_sound(monkeypatch, hiss):
     line = take.utterances[3]
     a, b = int(line.start_s * SR), int(line.end_s * SR)
     assert np.abs(take.audio[a:b]).max() > 0.05
+
+
+@pytest.mark.parametrize("extra, tries", [("", 2), ("auto_retry: false\n", 1)])
+def test_with_retries_off_everything_gets_one_try(tmp_path, monkeypatch, extra, tries):
+    import steno_dictation.pipeline.export as export
+    import steno_dictation.pipeline.pacing as pacing
+
+    asked = []
+
+    def broken(cmd, timeout, tries):
+        asked.append(tries)
+        raise RuntimeError("ffmpeg failed (1)")
+
+    def pace(*args, **kw):
+        lines.append(kw.get("retry", True))
+        return pace_take(*args, **kw)
+
+    lines = []
+    monkeypatch.setattr(pacing, "pace_take", pace)
+    monkeypatch.setattr(export, "run_ffmpeg", broken)
+    job = _job(tmp_path, f"mp3: true\nvideo: true\nillustrate: false\n{extra}")
+    warnings, _, _ = _run(job, tmp_path / "out", monkeypatch)
+    assert asked == [tries, tries]  # the MP3, the video
+    assert lines == [tries == 2]  # a silent line
+    assert "MP3" in warnings[0] and "videos couldn't be made" in warnings[1]

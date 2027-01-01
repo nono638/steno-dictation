@@ -76,8 +76,8 @@ def use_budget(words: float) -> int:
 def conflicts(include: list, exclude: list) -> list[tuple[str, str]]:
     """(required, forbidden) pairs that no script can satisfy: the forbidden word's family
     turns up in the required one, as the same word ("testify", "testimony") or inside the
-    phrase ("blood spatter", "spatter"). Items are words or ``KeywordRule``s (forms the user
-    unchecked don't count)."""
+    phrase ("blood spatter", "spatter") or hyphenated word ("knife-wielding", "knife"). Items
+    are words or ``KeywordRule``s (forms the user unchecked don't count)."""
     from steno_dictation.vocab.families import expand
 
     def family(x):
@@ -92,7 +92,7 @@ def conflicts(include: list, exclude: list) -> list[tuple[str, str]]:
         for b in exclude:
             if check_format(getattr(b, "term", b)):
                 continue
-            if any(family(b).find(p) for p in phrases):
+            if any(family(b).to_avoid().find(p) for p in phrases):
                 out.append((getattr(a, "term", a), getattr(b, "term", b)))
     return out
 

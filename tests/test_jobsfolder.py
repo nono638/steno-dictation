@@ -242,3 +242,276 @@ def test_a_late_file_that_cant_be_copied_is_kept(where, monkeypatch):
     late = old / "jobs" / "late.txt"
     moved = jobsfolder.move_jobs(old, new, progress=lambda d, t: d == t and late.write_text("x"))
     assert moved.left_behind == [late] and late.read_text() == "x"
+
+
+# --- mutation sweep, 2026-12-31 ---------------------------------------------------------------
+def test_free_space_is_read_on_the_drive_the_new_folder_will_be_on(where, monkeypatch):
+    """The folder isn't there yet, and Windows can't say how full a missing folder is: the
+    nearest one that exists answers for it. Otherwise the copy fills the drive."""
+    old, new = where
+    asked = []
+
+    def usage(path):
+        asked.append(Path(path))
+        if not Path(path).exists():
+            raise FileNotFoundError(path)
+        return namedtuple("usage", "total used free")(10**12, 10**12, 1000)
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    with pytest.raises(UserError, match="enough free space"):
+        jobsfolder.move_jobs(old, new / "deeper" / "still")
+    assert asked == [new.parent.parent]
+    asked.clear()
+    new.mkdir(parents=True)
+    with pytest.raises(UserError, match="enough free space"):
+        jobsfolder.move_jobs(old, new)
+    assert asked == [new]
+
+
+def test_the_space_message_says_how_much_and_some_is_left_over(tmp_path, monkeypatch):
+    gb = 1024**3
+    free = [0]
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(0, 0, free[0]))
+    free[0] = int(1.5 * gb)
+    with pytest.raises(UserError, match=r"jobs need 2\.3 GB and the drive has 1\.5 GB free"):
+        jobsfolder._check_space(tmp_path, int(2.3 * gb))
+    free[0] = 2 * gb + 50 * 1024**2  # it would fit, and leave the drive full
+    with pytest.raises(UserError):
+        jobsfolder._check_space(tmp_path, 2 * gb)
+    free[0] = 3 * gb
+    jobsfolder._check_space(tmp_path, 2 * gb)
+
+
+@pytest.mark.parametrize("reason, pending", [
+    ("env", False),  # STENO_OUTPUT_DIR decides at the next start too
+    ("chosen", True), ("earlier", True), ("default", True),
+])  # fmt: skip
+def test_a_chosen_folder_waits_for_the_next_start_unless_the_environment_decides(
+    where, monkeypatch, reason, pending
+):
+    old, new = where
+    jobsfolder.save_choice(new)
+    monkeypatch.setattr(_paths, "OUTPUT_DIR_REASON", reason)
+    assert jobsfolder.pending_folder(old) == (new if pending else None)
+
+
+@pytest.mark.parametrize("name", ["Archive", "Zebra"])
+def test_any_folder_with_files_in_it_gets_a_folder_for_the_jobs(tmp_path, name):
+    (tmp_path / name).mkdir()
+    (tmp_path / name / "notes.txt").write_text("mine", encoding="utf-8")
+    assert jobsfolder.target_for(tmp_path / name) == tmp_path / name / _paths.APP_NAME
+
+
+def _half_copy(old: Path, new: Path) -> None:
+    """``new`` as a move that was cut short left it: marked, with everything copied so far."""
+    shutil.copytree(old, new)  # keeps the times, as the move does
+    (new / jobsfolder.MOVING).write_text("moving", encoding="utf-8")
+    (new / jobsfolder.COPYING).write_bytes(b"\x02" * 10)
+
+
+def test_what_people_put_or_changed_in_a_half_copy_is_never_deleted(where):
+    """Only a plain copy of a file that's still in the old folder is: the same size, and the
+    same time (to the 2 seconds a USB drive keeps)."""
+    import os
+
+    old, new = where
+    _half_copy(old, new)
+    (new / "!read me first.txt").write_text("mine", encoding="utf-8")  # sorts before our marks
+    job, grade = "jobs/fire/job.yaml", "practice/2026-11-01 0900/grade.json"
+    wav = "jobs/theft/recordings/qa-1/qa-1.wav"
+    when = (old / job).stat().st_mtime_ns
+    (new / job).write_bytes(b"name\n")  # shorter, its time put back (a restored backup, say)
+    os.utime(new / job, ns=(when, when))
+    os.utime(new / grade, ns=(when, when - 60 * 10**9))  # a minute older
+    os.utime(old / wav, ns=(when, when))
+    os.utime(new / wav, ns=(when, when + 10**9))  # a second off: the drive's rounding
+    before = _tree(old)
+    moved = jobsfolder.move_jobs(old, new)
+    assert _tree(new) == before and not old.exists()
+    assert moved.set_aside == new.with_name(f"{new.name} (unfinished move)")
+    assert _tree(moved.set_aside) == {"!read me first.txt": b"mine", job: b"name\n", grade: b"{}"}
+
+
+def test_each_half_copy_is_set_aside_under_a_name_of_its_own(where, tmp_path):
+    old, new = where
+    keep = tmp_path / "keep"
+    shutil.copytree(old, keep)
+    names = []
+    for k in range(3):
+        if new.exists():
+            shutil.rmtree(new)
+        _half_copy(keep, new)
+        (new / "mine.txt").write_text(str(k), encoding="utf-8")
+        shutil.copytree(keep, old, dirs_exist_ok=True)
+        moved = jobsfolder.move_jobs(old, new)
+        names.append(moved.set_aside.name.removeprefix(new.name))
+    assert names == [" (unfinished move)", " (unfinished move 2)", " (unfinished move 3)"]
+    kept = [new.with_name(new.name + n) / "mine.txt" for n in names]
+    assert [f.read_text(encoding="utf-8") for f in kept] == ["0", "1", "2"]
+
+
+def test_folders_only_the_half_copy_has_dont_come_back(where):
+    old, new = where
+    _half_copy(old, new)
+    (new / "jobs" / "deleted since" / "recordings").mkdir(parents=True)
+    moved = jobsfolder.move_jobs(old, new)
+    assert moved.set_aside is None and not (new / "jobs" / "deleted since").exists()
+
+
+def test_a_folder_with_only_empty_folders_in_it_will_do(where):
+    old, new = where
+    (new / "jobs" / "fire").mkdir(parents=True)
+    before = _tree(old)
+    jobsfolder.move_jobs(old, new)
+    assert _tree(new) == before and not old.exists()
+
+
+@pytest.mark.parametrize("wrong", [b"", b"\x00" * 20_000], ids=["cut off", "too long"])
+def test_one_file_that_copied_wrong_stops_the_move_and_is_named(where, monkeypatch, wrong):
+    old, new = where
+    before = _tree(old)
+    real = shutil.copy2
+
+    def copy(src, dst):
+        real(src, dst)
+        if Path(src).suffix in (".mp3", ".wav"):
+            Path(dst).write_bytes(wrong)
+
+    monkeypatch.setattr(shutil, "copy2", copy)
+    with pytest.raises(UserError, match=r"^2 file\(s\).*the first: 225wpm Q&A 2-voice Fire\.mp3"):
+        jobsfolder.move_jobs(old, new)
+    assert _tree(old) == before and not new.exists() and not _paths.JOBS_FOLDER_FILE.exists()
+
+
+def test_a_job_made_while_the_jobs_are_copied_moves_whole(where):
+    old, new = where
+    late = old / "jobs" / "new one" / "scripts" / "qa-1" / "script.txt"
+
+    def progress(done, total):
+        if done == total and not late.exists():
+            late.parent.mkdir(parents=True)
+            late.write_text("Q. Hi?\n", encoding="utf-8")
+
+    assert jobsfolder.move_jobs(old, new, progress=progress).left_behind == []
+    assert (new / late.relative_to(old)).read_text(encoding="utf-8") == "Q. Hi?\n"
+    assert not old.exists()
+
+
+# --- bugs found by the 2026-12-31 sweep --------------------------------------------------------
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows can't delete a read-only file")
+def test_a_cancelled_move_says_so_and_goes_even_if_a_copy_is_read_only(where):
+    """A copy of a read-only file is read-only too: it stayed in the new folder, which then
+    "already has files in it", or the person got "Windows wouldn't let the app change a file"."""
+    import stat
+
+    old, new = where
+    for rel in ("a note.txt", "jobs/fire/b note.txt"):
+        (old / rel).write_text("mine", encoding="utf-8")
+        (old / rel).chmod(stat.S_IREAD)
+    before = _tree(old)
+    for there in (False, True):
+        if there:
+            new.mkdir(parents=True)
+        done = []
+        with pytest.raises(jobsfolder.MoveCancelled):
+            jobsfolder.move_jobs(old, new, progress=lambda d, t, done=done: done.append(d),
+                                 cancelled=lambda done=done: len(done) > 4)  # fmt: skip
+        assert len(done) > 4 and _tree(old) == before
+        assert not any(new.iterdir()) if there else not new.exists()
+    for f in old.rglob("*note.txt"):  # so pytest can clear the folder
+        f.chmod(stat.S_IWRITE)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows can't delete an open file")
+def test_a_copy_that_cant_be_taken_back_doesnt_block_the_next_move(where):
+    old, new = where
+    before = _tree(old)
+    held = []
+
+    def cancelled():
+        copies = list(new.glob("jobs/fire/*.yaml"))
+        if copies and not held:
+            held.append(open(copies[0], "rb"))  # a virus checker, say
+        return bool(held)
+
+    with pytest.raises(jobsfolder.MoveCancelled):
+        jobsfolder.move_jobs(old, new, cancelled=cancelled)
+    held[0].close()
+    assert _tree(old) == before
+    assert jobsfolder.problem(old, new) is None
+    assert jobsfolder.move_jobs(old, new).set_aside is None
+    assert _tree(new) == before and not old.exists()
+
+
+def test_a_file_put_in_the_new_folder_during_a_move_survives_its_cancel(where):
+    old, new = where
+    new.mkdir(parents=True)
+
+    def cancelled():
+        (new / "my own.txt").write_text("mine", encoding="utf-8")
+        return bool(list(new.glob("jobs/*/job.yaml")))
+
+    with pytest.raises(jobsfolder.MoveCancelled):
+        jobsfolder.move_jobs(old, new, cancelled=cancelled)
+    assert {k: v for k, v in _tree(new).items() if k != jobsfolder.MOVING} == {
+        "my own.txt": b"mine"
+    }
+
+
+def test_a_late_change_that_doesnt_copy_whole_leaves_the_good_copy_there(where, monkeypatch):
+    """The disk fills on the last file: the new folder's copy of the job was cut off, and the
+    person was told only that an old file couldn't be deleted."""
+    old, new = where
+    job, real = old / "jobs" / "fire" / "job.yaml", shutil.copy2
+    late = []
+
+    def copy(src, dst):
+        if late and Path(src) == job:
+            Path(dst).write_bytes(b"na")
+            raise OSError(28, "No space left on device")
+        return real(src, dst)
+
+    def progress(done, total):
+        if done == total:
+            late.append(job.write_bytes(b"name: fire\nidea: edited\n"))
+
+    monkeypatch.setattr(shutil, "copy2", copy)
+    moved = jobsfolder.move_jobs(old, new, progress=progress)
+    assert _tree(new)["jobs/fire/job.yaml"] == b"name: fire\n"  # whole, as it was copied
+    assert _tree(old) == {"jobs/fire/job.yaml": b"name: fire\nidea: edited\n"}
+    assert moved.left_behind == moved.not_copied == [job]  # the only copy of the change
+    assert not (new / jobsfolder.COPYING).exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows can't delete an open file")
+def test_a_folder_that_couldnt_be_remembered_can_be_tried_again(where, monkeypatch):
+    """Everything was copied, and then the choice couldn't be saved, with one copy in use."""
+    old, new = where
+    before, save = _tree(old), jobsfolder.save_choice
+    held = []
+
+    def no_room(folder):
+        held.append(open(folder / "jobs" / "fire" / "job.yaml", "rb"))
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(jobsfolder, "save_choice", no_room)
+    with pytest.raises(OSError, match="No space"):
+        jobsfolder.move_jobs(old, new)
+    held[0].close()
+    assert _tree(old) == before and jobsfolder.problem(old, new) is None
+    monkeypatch.setattr(jobsfolder, "save_choice", save)
+    jobsfolder.move_jobs(old, new)
+    assert _tree(new) == before and not old.exists()
+
+
+def test_a_move_cut_short_goes_on_in_a_folder_of_any_name(tmp_path):
+    """Picked again, the folder wasn't empty, so the jobs went to another one inside it."""
+    from steno_dictation import jobsfolder
+
+    picked = tmp_path / "Jobs"
+    picked.mkdir()
+    (picked / "half a copy.txt").write_text("x", encoding="utf-8")
+    assert jobsfolder.target_for(picked) != picked  # the person's own folder
+    (picked / jobsfolder.MOVING).write_text("", encoding="utf-8")
+    assert jobsfolder.target_for(picked) == picked

@@ -371,10 +371,13 @@ def _write_line(path: Path, spec: KeySpec, new: str | None) -> None:
     if new is not None and not done:
         out.append(new)
     tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("\n".join(out).rstrip("\n") + "\n")
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("\n".join(out).rstrip("\n") + "\n")
+        os.replace(tmp, path)
+    finally:  # the file couldn't be changed: no second copy of the keys stays next to it
+        tmp.unlink(missing_ok=True)
     _FILE_CACHE.clear()
 
 

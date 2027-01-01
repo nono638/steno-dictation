@@ -211,7 +211,8 @@ voices & speed, chooses which scripts to record and how fast."""
         )
         avoid.setToolTip(
             rich_tip(
-                "No form of these words appears in any script. A script that has one isn't "
+                "No form of these words appears in any script, even inside a hyphenated word: "
+                "avoiding “knife” also rules out “knife-wielding”. A script that has one isn't "
                 "recorded until it's fixed."
             )
         )
@@ -300,7 +301,9 @@ voices & speed, chooses which scripts to record and how fast."""
 
     def browse_ideas(self) -> None:
         dlg = IdeasDialog(job_categories(self.state), self)
-        if dlg.exec() == IdeasDialog.DialogCode.Accepted and dlg.chosen is not None:
+        picked = dlg.exec() == IdeasDialog.DialogCode.Accepted
+        dlg.deleteLater()  # it would stay with the page: one more at every click
+        if picked and dlg.chosen is not None:
             self.use_idea(dlg.chosen.idea)
 
     def use_idea(self, text: str) -> None:
@@ -344,12 +347,12 @@ voices & speed, chooses which scripts to record and how fast."""
     def _check_crowded(self) -> None:
         """Warn when the shortest script can't take all the required uses well (they still get
         in: the writer adds lines, so some sound forced and the script runs long)."""
-        from steno_dictation.jobs import JobError, parse_job, script_targets
+        from steno_dictation.jobs import JobError, script_targets
         from steno_dictation.vocab.check import use_budget
 
         try:
-            job = parse_job(self.state.job_yaml())
-        except (JobError, ValueError):
+            job = self.state.parsed()
+        except JobError:
             return  # the run bar shows what's wrong; keep the last verdict
         uses = sum(k.min for k in job.include)
         words = min(script_targets(job), default=0)
@@ -370,7 +373,19 @@ voices & speed, chooses which scripts to record and how fast."""
 
         rules = job_rules(self.state)  # with the forms unchecked, like the run checks them
         inc, exc = [r for r in rules if not r.exclude], [r for r in rules if r.exclude]
-        run_in_background(lambda: conflicts(inc, exc), self._show_conflicts)
+        words = self._word_rules()
+
+        def show(pairs, error):
+            if self._word_rules() == words:  # not for words changed, or a job opened, since
+                self._show_conflicts(pairs, error)
+
+        run_in_background(lambda: conflicts(inc, exc), show)
+
+    def _word_rules(self) -> list:
+        """What decides whether the words clash (not how often one must appear)."""
+        from steno_dictation.gui.script_viewer import job_rules
+
+        return [(r.term, r.exclude, r.removed_forms) for r in job_rules(self.state)]
 
     def _show_conflicts(self, pairs, error) -> None:
         if error is not None or not pairs:

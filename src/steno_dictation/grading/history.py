@@ -19,6 +19,7 @@ choose from (made and managed by the user) are in ``practice/tags.json``. Nothin
 the computer.
 """
 
+import contextlib
 import csv
 import json
 import logging
@@ -30,6 +31,7 @@ from functools import cache
 from pathlib import Path
 
 from steno_dictation import naming
+from steno_dictation.errors import UserError
 from steno_dictation.fileio import _replace, atomic_path, atomic_write_text
 from steno_dictation.grading.grade import Analysis, Grade, analyze, percent, shown_accuracy
 from steno_dictation.grading.rules import PRESET_NAMES, PRESETS, Rules, all_rules, column_name
@@ -76,16 +78,20 @@ class Recording:
         take = Take(folder)
         found = [t for t in list_takes(take.folder.parent.parent) if t.folder == take.folder]
         meta = read_json(take.meta)
-        category = meta.get("category", "")
-        if not category and take.script.exists():
+        category = meta.get("category")
+        category = category if isinstance(category, str) else ""
+        if not category:
             from steno_dictation.pipeline.script import parse_script
 
-            text = take.script.read_text(encoding="utf-8-sig")
-            category = category_of(parse_script(text).speakers)
+            try:
+                text = take.script.read_text(encoding="utf-8-sig")
+                category = category_of(parse_script(text).speakers)
+            except (OSError, ValueError):
+                pass  # no script, or it can't be read: its kind isn't known
         r = found[0] if found else None
         dur = r.duration_s if r else None
         return cls(
-            title=take.media_name or take.name,
+            title=str(take.media_name or take.name),
             job=take.folder.parent.parent.name,
             wpm=r.target_wpm if r else None,
             method=r.method if r else "syllabic",
@@ -147,6 +153,7 @@ def save(grade: Grade, transcript: str, recording: Recording, html: str = "",
     when = when or datetime.now()
     root = Path(root) if root else practice_dir()
     name = naming.safe_filename(f"{when:%Y-%m-%d %H%M%S} {recording.title}")
+    name = naming.fit_name(name, root, f"/{TRANSCRIPT}")  # (Windows' longest path)
     folder = root / name
     n = 2
     while folder.exists():
@@ -205,12 +212,13 @@ def preset_scores(analysis: Analysis, pass_percent: float) -> dict:
     return out
 
 
-def replace_grade(folder: Path, grade: Grade, html: str = "") -> Attempt:
+def replace_grade(folder: Path, grade: Grade, html: str = "",
+                  analysis: Analysis | None = None) -> Attempt:  # fmt: skip
     """Make ``grade`` (the same transcript by other rules) the saved one. The transcript, the
-    date, the recording, and what the student added stay."""
+    date, the recording, and what the student added stay. ``analysis``: see ``save``."""
     folder = Path(folder)
-    d = json.loads((folder / GRADE_FILE).read_text(encoding="utf-8"))
-    d.update(_graded(grade, _analyze(grade, _raw_transcript(folder))))
+    d = _to_change(folder)
+    d.update(_graded(grade, analysis or _analyze(grade, _raw_transcript(folder))))
     text = json.dumps(d, indent=2, ensure_ascii=False)
     view = folder / GRADED_VIEW
     before = view.read_bytes() if view.is_file() else None
@@ -225,6 +233,19 @@ def replace_grade(folder: Path, grade: Grade, html: str = "") -> Attempt:
             view.unlink(missing_ok=True)
         raise
     return _attempt(folder, d)
+
+
+def _to_change(folder: Path) -> dict:
+    """An attempt's ``grade.json``, about to be changed. OSError if it's gone or locked;
+    UserError if it's damaged (changing it then would lose what's left)."""
+    try:
+        d = json.loads((folder / GRADE_FILE).read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            return d
+    except ValueError:
+        pass
+    raise UserError("This saved result's file is damaged, so it can't be changed. It isn't "
+                    f"listed any more. It's in this folder: {folder}")  # fmt: skip
 
 
 def _raw_transcript(folder: Path) -> str | None:
@@ -286,7 +307,7 @@ def reread(attempt: Attempt) -> Attempt:
     try:
         return _attempt(attempt.folder, json.loads(
             (attempt.folder / "grade.json").read_text(encoding="utf-8")))  # fmt: skip
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return attempt
 
 
@@ -297,7 +318,7 @@ def update(folder: Path, *, tags=_UNSET, feeling=_UNSET, note=_UNSET, discarded=
     key from elsewhere doesn't know them). The score and the errors aren't editable: grade
     again to change those."""
     f = Path(folder) / GRADE_FILE
-    d = json.loads(f.read_text(encoding="utf-8"))
+    d = _to_change(Path(folder))
     u = d.get("user") or {}
 
     def pick(new, old):
@@ -343,16 +364,27 @@ def rename_tag(old: str, new: str, root: Path | None = None) -> None:
 
 def rename_tags(renamed: dict[str, str], root: Path | None = None) -> None:
     """Rename several tags (old -> new) at once, so two tags can swap names: one after the
-    other would merge them on every attempt."""
+    other would merge them on every attempt. All or nothing: if one can't be saved, the ones
+    before it get their old tags back, so doing it again doesn't swap those twice."""
     renamed = {o: n.strip() for o, n in renamed.items() if n.strip() and n.strip() != o}
     if not renamed:
         return
     names = tag_names(root)
     save_tag_names([renamed.get(n, n) for n in names]
                    + [new for old, new in renamed.items() if old not in names], root)  # fmt: skip
-    for a in attempts(root):
-        if renamed.keys() & set(a.tags):
-            update(a.folder, tags=[renamed.get(t, t) for t in a.tags])
+    done = []
+    try:
+        for a in attempts(root):
+            if renamed.keys() & set(a.tags):
+                update(a.folder, tags=[renamed.get(t, t) for t in a.tags])
+                done.append(a)
+    except OSError:
+        for a in done:
+            with contextlib.suppress(OSError):
+                update(a.folder, tags=a.tags)
+        with contextlib.suppress(OSError):
+            save_tag_names(names, root)
+        raise
 
 
 def remove_tag(name: str, root: Path | None = None) -> int:

@@ -14,6 +14,12 @@ from steno_dictation.errors import UserError
 
 TRANSCRIPT_TYPES = (".txt", ".rtf", ".docx", ".pdf")
 MAX_BYTES = 20_000_000
+# What can't be a transcript is refused, never cut short: text like this would take minutes to
+# show or compare. An hour at 225 words a minute is 13,500 words, about 75,000 characters.
+MAX_CHARS = 600_000
+MAX_PAGES = 300  # of a PDF: about 40 seconds to read
+MAX_EXTRA_WORDS = 5_000  # more than the answer key has
+_ENDLESS = re.compile(r"[^\s]{1000}|[^\S\n]{1000}")  # no word, line, or indent is this long
 
 
 def read_transcript(path: Path) -> str:
@@ -26,31 +32,74 @@ def read_transcript(path: Path) -> str:
     if path.stat().st_size > MAX_BYTES:
         raise UserError(f"{path.name} is too big to be a transcript.")
     if suffix in (".txt", ".rtf"):
-        text = _text_or_rtf(path, suffix)
+        text = _text_or_rtf(path)
         if not text.strip():
             raise UserError(f"{path.name} is empty: there's no transcript in it. Save it from your "
                             "CAT software again, then open that file.")  # fmt: skip
-        return text
-    if suffix == ".docx":
-        text = _docx_text(path)
-    else:
-        import pdfplumber
-
-        with pdfplumber.open(path) as pdf:
-            # form feeds between pages, so page numbers and running heads can be told apart
-            text = "\f".join(p.extract_text() or "" for p in pdf.pages)
+        return check_text(text, path.name)
+    try:
+        text = _docx_text(path) if suffix == ".docx" else _pdf_text(path)
+    except (UserError, OSError, MemoryError, ImportError):
+        raise  # these say what to do (the file is open in Word, say)
+    except Exception as e:
+        kind = "a Word document" if suffix == ".docx" else "a PDF"
+        raise UserError(f"{path.name} can't be read: it's damaged, locked with a password, or not "
+                        f"really {kind}. Save the transcript from your CAT software as text or "
+                        "RTF, then open that file.") from e  # fmt: skip
     if not text.strip():
         raise UserError(f"{path.name} has no text in it (it may be a scanned picture). Save the "
                         "transcript from your CAT software as text or RTF instead.")  # fmt: skip
+    return check_text(text, path.name)
+
+
+def check_text(text: str, name: str = "This text") -> str:
+    """``text``, or a UserError if no transcript looks like that."""
+    if len(text) > MAX_CHARS:
+        raise UserError(f"{name} is too long to be one transcript: {len(text):,} characters "
+                        f"(at most {MAX_CHARS:,}). Keep only the transcript of one "
+                        "dictation.")  # fmt: skip
+    if _ENDLESS.search(text):
+        raise UserError(f"{name} doesn't look like a transcript: it has a thousand characters "
+                        "or spaces in a row with no words between them. Save the transcript "
+                        "from your CAT software again, as text or RTF.")  # fmt: skip
     return text
 
 
-def _text_or_rtf(path: Path, suffix: str) -> str:
-    if suffix == ".txt":
-        return decode_text(path.read_bytes())
+def check_length(transcript: str, key: str) -> None:
+    """UserError if ``transcript`` is so much longer than its answer key that it can't be of
+    that dictation. (Comparing them could take minutes.)"""
+    words, dictated = len(transcript.split()), len(key.split())
+    if words > dictated + MAX_EXTRA_WORDS:
+        raise UserError(f"This transcript has {words:,} words, but the recording's answer key "
+                        f"has only {dictated:,}, so it wasn't graded. Pick the recording you "
+                        "wrote from in step 1, or keep only that dictation's transcript in the "
+                        "box.")  # fmt: skip
+
+
+def _pdf_text(path: Path) -> str:
+    import pdfplumber
+
+    with pdfplumber.open(path) as pdf:
+        if len(pdf.pages) > MAX_PAGES:
+            raise UserError(f"{path.name} has {len(pdf.pages):,} pages, too many for one "
+                            f"dictation (at most {MAX_PAGES}). Save only the pages with "
+                            "this transcript, then open that file.")  # fmt: skip
+        # form feeds between pages, so page numbers and running heads can be told apart
+        return "\f".join(p.extract_text() or "" for p in pdf.pages)
+
+
+def _text_or_rtf(path: Path) -> str:
+    raw = path.read_bytes()
+    # by what's in it: text saved as .rtf would lose its line breaks, and RTF saved as .txt
+    # would be graded with its control words
+    if not raw.removeprefix(codecs.BOM_UTF8).lstrip().startswith(b"{\\rtf"):
+        return decode_text(raw)
     from striprtf.striprtf import rtf_to_text
 
-    text = rtf_to_text(_without_bullets(_without_hidden(_rtf_source(path.read_bytes()))))
+    src, encoding = _rtf_source(raw)
+    text = rtf_to_text(_without_bullets(_without_hidden(src)), encoding, errors="replace")
+    # an emoji is two \u codes, which only together are a character that can be saved
+    text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", errors="replace")
     return text.replace("|", "\t")  # striprtf ends each table cell with "|"
 
 
@@ -74,21 +123,30 @@ codecs.register_error(_CP1252_FALLBACK, _cp1252_byte)
 
 def _docx_text(path: Path) -> str:
     """Every paragraph's text in document order: body paragraphs, tables (a row's cells on one
-    line, split by tabs), content controls, tracked insertions, and simple fields; tracked
-    deletions left out. python-docx's ``paragraphs`` sees only plain body paragraphs."""
+    line, split by tabs), content controls, tracked insertions, and simple fields; hidden text
+    and tracked deletions (also where moved text was) left out. python-docx's ``paragraphs``
+    sees only plain body paragraphs."""
     import docx
     from docx.oxml.ns import qn
 
     tags = ("p", "tbl", "tr", "tc", "sdt", "r", "del")
     W_P, W_TBL, W_TR, W_TC, W_SDT, W_R, W_DEL = (qn(f"w:{t}") for t in tags)
     W_CONTENT = qn("w:sdtContent")
+    # text that isn't the student's: deleted, moved away from here, or the second copy of a text
+    # box that Word keeps for old versions
+    GONE = {W_DEL, qn("w:moveFrom"),
+            "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"}  # fmt: skip
     TEXT = {qn("w:t"): None, qn("w:tab"): "\t", qn("w:br"): "\n", qn("w:cr"): "\n",
             qn("w:noBreakHyphen"): "-"}  # fmt: skip
+
+    def hidden(r) -> bool:
+        v = r.find(f"{qn('w:rPr')}/{qn('w:vanish')}")
+        return v is not None and v.get(qn("w:val"), "1") not in ("0", "false", "off")
 
     def paragraph(p) -> str:
         parts = []
         for r in p.iter(W_R):
-            if any(a.tag == W_DEL for a in r.iterancestors()):
+            if hidden(r) or any(a.tag in GONE for a in r.iterancestors()):
                 continue
             for el in r:
                 if el.tag in TEXT:
@@ -102,6 +160,8 @@ def _docx_text(path: Path) -> str:
                 out.append(paragraph(child))
             elif child.tag == W_TBL:
                 for tr in child.iter(W_TR):
+                    if next(tr.iterancestors(W_TBL)) is not child:
+                        continue  # a table in a cell is part of that cell
                     cells = [" ".join(paragraph(p) for p in tc.iter(W_P))
                              for tc in tr.iterchildren(W_TC)]  # fmt: skip
                     out.append("\t".join(cells))
@@ -194,21 +254,23 @@ def _utf16(raw: bytes) -> str:
     return ""
 
 
-_ANSICPG = re.compile(rb"\\ansicpg(\d+)")
+_ANSICPG = re.compile(r"\\ansicpg(\d+)")
+_MAC_ROMAN = "10000"  # Word for Mac; Python has it under another name
 
 
-def _rtf_source(raw: bytes) -> str:
-    """RTF is 7-bit text with characters escaped, but some programs write them as raw bytes:
-    in the code page the file names (``\\ansicpg``; RTF's default is Windows-1252), or as
-    UTF-8 (not what RTF says, but some do)."""
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        pass
-    m = _ANSICPG.search(raw[:4096])
+def _rtf_source(raw: bytes) -> tuple[str, str]:
+    """The RTF, and the encoding of its escaped characters (``\\'92``): the code page the file
+    names (``\\ansicpg``, taken out: striprtf reads one it doesn't know as UTF-8, and stops), or
+    RTF's default, Windows-1252. RTF is 7-bit text, but some programs write characters as raw
+    bytes: in that code page, or as UTF-8 (not what RTF says, but some do)."""
+    m = _ANSICPG.search(raw[:4096].decode("latin-1"))
     encoding = f"cp{int(m[1])}" if m else "cp1252"
     try:
         codecs.lookup(encoding)
     except LookupError:
-        encoding = "cp1252"
-    return raw.decode(encoding, errors="replace")
+        encoding = "mac_roman" if m[1] == _MAC_ROMAN else "cp1252"
+    try:
+        src = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        src = raw.decode(encoding, errors="replace")
+    return _ANSICPG.sub("", src, count=1), encoding

@@ -221,3 +221,38 @@ def test_a_folder_with_a_percent_sign_in_its_name_gets_its_video(tmp_path, pictu
         scenes.append((png, 1.5 * i))
     out = make_video(take, scenes=scenes, log=lambda s: None, retry=False)
     assert _frame(out, 2.5).any()
+
+
+@pytest.mark.parametrize("retry", [None, True, False])
+def test_an_hour_long_video_has_hours_to_be_made_and_one_more_try(tmp_path, monkeypatch, retry):
+    """A slow computer draws one at about the speed it plays."""
+    import steno_dictation.pipeline.export as export
+    import steno_dictation.video as video
+
+    asked = []
+    monkeypatch.setattr(export, "run_ffmpeg", lambda cmd, timeout, tries: asked.append(
+        (timeout, tries)) or open(cmd[-1], "wb").close())  # fmt: skip
+    folder, info = _take(tmp_path / "t", 3.0), video.take_info
+    for seconds in (3.0, 3600.0):
+        long_one = replace(info(folder), duration_s=seconds)
+        monkeypatch.setattr(video, "take_info", lambda *a, i=long_one: i)
+        video.make_video(folder, log=lambda s: None, **({} if retry is None else {"retry": retry}))
+    (short, tries), (long, _) = asked
+    assert short >= 300 and long >= 2 * 3600
+    assert tries == (1 if retry is False else 2)
+
+
+def test_the_timer_says_how_long_the_dictation_is_without_the_introductions(tmp_path, monkeypatch):
+    import steno_dictation.pipeline.export as export
+    import steno_dictation.video as video
+
+    cmds = []
+    monkeypatch.setattr(export, "run_ffmpeg", lambda cmd, *a: cmds.append(
+        cmd[cmd.index("-filter_complex") + 1]) or open(cmd[-1], "wb").close())  # fmt: skip
+    folder, info = _take(tmp_path / "t", 3.0), video.take_info
+    for intro in (0.0, 12.0):
+        at = replace(info(folder), duration_s=3725.4 + intro, intro_s=intro)
+        monkeypatch.setattr(video, "take_info", lambda *a, i=at: i)
+        video.make_video(folder, log=lambda s: None)
+    assert all(r" / 62\:05'" in c for c in cmds)
+    assert ["Meet the speakers" in c for c in cmds] == [False, True]

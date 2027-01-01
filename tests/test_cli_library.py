@@ -522,3 +522,180 @@ def test_delete_says_which_result_windows_kept_and_deletes_the_rest(capsys, monk
     said = run(capsys, "progress", "delete", "2026-11-01", "2026-11-05", "--yes", code=1)
     assert kept.name in said.err and "deleted 1 result\n" in said.out
     assert kept.exists() and not graded[1].folder.exists()
+
+
+# --- from the 2026-12-31 mutation sweep ------------------------------------------------------
+def test_the_jobs_table_shows_what_each_has(capsys):
+    for job, passed in (("apiary", True), ("zoo", False)):
+        recording(job, "a", FIRE, passed=passed)
+        recording(job, "b", BOAT, passed=passed).video.write_bytes(b"mp4")
+        recording(job, "c", FIRE + BOAT).video.write_bytes(b"mp4")
+        script(layout.draft_dir(layout.job_dir(job), "qa-1"), FIRE)
+        for n in range(4):
+            script(layout.job_dir(job) / layout.EARLIER / "20261201-101500" / f"qa-{n}")
+    found = {j["name"]: j for j in json.loads(run(capsys, "list", "jobs", "--json").out)}
+    for job, off in (("apiary", 0), ("zoo", 2)):
+        counts = ("scripts", "earlier_scripts", "recordings", "off_pace", "videos")
+        # (recording a reads the draft's text, so that's one script, and b's and c's two more)
+        assert [found[job][k] for k in counts] == [3, 4, 3, off, 2], job
+    out = run(capsys, "list", "jobs").out
+    assert re.search(r"^zoo +3 +3 +2 +2 +\d{4}-\d\d-\d\d \d\d:\d\d$", out, re.M)
+    assert re.search(r"^apiary +3 +3 +2 +\d{4}-\d\d-\d\d \d\d:\d\d$", out, re.M)  # none off pace
+
+
+def test_a_job_that_doesnt_match_doesnt_hide_the_ones_after_it(capsys):
+    for n, job in enumerate(("ferry-a", "fire", "ferry-b")):
+        recording(job, "a", BOAT if "ferry" in job else FIRE)
+        os.utime(layout.job_dir(job), (1_700_000_000 + n, 1_700_000_000 + n))
+    found = json.loads(run(capsys, "list", "jobs", "--search", "ferry", "--json").out)
+    assert [j["name"] for j in found] == ["ferry-b", "ferry-a"]
+
+
+def test_scripts_without_a_topic_show_their_caption_or_say_so(capsys):
+    job = layout.job_dir("fire-case")
+    script(layout.draft_dir(job, "qa-1"), FIRE, caption="Hale v. Dockside Storage")
+    script(layout.draft_dir(job, "qa-2"), BOAT)
+    out = run(capsys, "list", "scripts").out
+    assert re.search(r"^Hale v\. Dockside Storage +qa-1 ", out, re.M)
+    assert re.search(r"^\(no topic saved\) +qa-2 ", out, re.M)
+    (layout.jobs_dir() / "empty").mkdir()
+    assert "No scripts yet in empty." in run(capsys, "list", "scripts", "--job", "empty").out
+
+
+def test_a_long_job_name_makes_room_for_the_recordings_name(capsys):
+    """The whole job name is in the folder under it."""
+    title = "225wpm actual Q&A 4-voice Warehouse Fire Expert"
+    recording("a-long-name-about-a-warehouse", "a", FIRE, title)
+    assert title in run(capsys, "list").out
+
+
+def test_a_grades_errors_say_which_line_they_are_on(capsys, tmp_path):
+    take = recording("ferry", "qa-180", BOAT)
+    f = tmp_path / "mine.txt"
+    f.write_text(BOAT.replace("pump", "pipe").replace("window", "widow"), encoding="utf-8")
+    capsys.readouterr()
+    main(["grade", str(take.folder), str(f), "--json"])
+    errors = json.loads(capsys.readouterr().out)["error_list"]
+    assert [e["line"] for e in errors] == [3, 5]
+
+
+def test_any_attorney_name_is_a_choice(capsys, tmp_path):
+    take = recording("ferry", "qa-180", BOAT)
+    f = tmp_path / "mine.txt"
+    f.write_text(BOAT.replace("MS. ORTIZ", "PLAINTIFF'S COUNSEL"), encoding="utf-8")
+    errors = []
+    for more in ([], ["--any-attorney-name"]):
+        capsys.readouterr()
+        main(["grade", str(take.folder), str(f), "--json", *more])
+        errors.append(json.loads(capsys.readouterr().out)["errors"])
+    assert errors[0] > 0 and errors[1] == 0
+
+
+def test_an_answer_key_can_be_a_word_document(capsys, tmp_path):
+    import docx
+
+    doc = docx.Document()
+    for line in BOAT.splitlines():
+        doc.add_paragraph(line)
+    doc.save(tmp_path / "key.docx")
+    f = tmp_path / "mine.txt"
+    f.write_text(BOAT, encoding="utf-8")
+    assert "100.0%" in run(capsys, "grade", tmp_path / "key.docx", f).out
+
+
+@pytest.mark.parametrize("n, more", [(10, ""), (11, "and 1 more"), (13, "and 3 more")])
+def test_an_unclear_id_shows_ten_that_it_could_be(capsys, n, more):
+    analysis = analyze(BOAT, BOAT)
+    for i in range(n):
+        history.save(analysis.grade(), BOAT, history.Recording(f"R{i}", "ferry", 180.0), "",
+                     datetime(2026, 11, 1, 10, i), analysis=analysis)  # fmt: skip
+    said = run(capsys, "progress", "show", "2026-11-01", code=1).out
+    assert said.count("2026-11-01 10") == 10
+    assert said.rstrip().endswith(more) and bool(more) == ("\n  and " in said)
+
+
+def test_two_results_that_an_id_could_be_are_never_deleted(capsys, graded):
+    run(capsys, "progress", "delete", "2026-11-09", "--yes")
+    said = run(capsys, "progress", "delete", "2026-11", "--yes", code=1).out
+    assert "could be any of these" in said and len(history.attempts()) == 2
+
+
+def test_what_an_edit_prints_is_how_the_result_is_now(capsys, graded):
+    name = graded[1].folder.name  # no tags, feeling, or note
+    out = run(capsys, "progress", "edit", name, "--restore").out
+    assert name in out and not any(w in out for w in ("tag", "feeling", "note", "discarded"))
+    for feeling in (1, 10):
+        out = run(capsys, "progress", "edit", name, "--feeling", feeling).out
+        assert f"feeling: {feeling}/10" in out
+    out = run(capsys, "progress", "edit", name, "--note", "Tired", "--add-tag", "A,B").out
+    assert "new tags: A, B" in out and "tags: A, B\n" in out and "note: Tired\n" in out
+    assert "new tag" not in run(capsys, "progress", "edit", name, "--add-tag", "b").out
+    run(capsys, "progress", "edit", name, "--remove-tag", "A")  # alone, it's a change too
+    assert history.attempts()[1].tags == ("B",)
+    for wrong in ("0", "11", "good", "5.5"):
+        with pytest.raises(SystemExit) as e:
+            main(["progress", "edit", name, "--feeling", wrong])
+        assert e.value.code == 2 and "1 to 10" in capsys.readouterr().err
+    assert history.attempts()[1].feeling == 10
+
+
+def test_a_tag_may_look_like_a_date_if_no_result_has_it(capsys, graded):
+    run(capsys, "progress", "edit", "2026-11-01", "--add-tag", "2026-12-24")
+    run(capsys, "progress", "edit", "2026-11-01", "--add-tag", "Morning")
+    assert history.attempts()[0].tags == ("Serious", "2026-12-24", "Morning")
+
+
+def test_an_export_says_only_what_is_so(capsys, graded, tmp_path):
+    f = tmp_path / "grades.csv"
+    assert "exported 1 graded attempt: " in run(capsys, "progress", "export", f, "--last", 1).out
+    run(capsys, "progress", "edit", "2026-11-05", "--restore")
+    assert "Discarded" not in run(capsys, "progress", "export", f).out  # there are none
+
+
+def test_every_option_of_the_same_name_counts(capsys, graded):
+    """A repeated option replaced the one before it, without a word."""
+    run(capsys, "progress", "edit", "2026-11-05", "--add-tag", "A", "--add-tag", "B")
+    assert history.attempts()[1].tags == ("A", "B")
+    run(capsys, "progress", "edit", "2026-11-05", "--remove-tag", "A", "--remove-tag", "B")
+    assert history.attempts()[1].tags == ()
+    ids = [graded[0].folder.name, graded[2].folder.name]
+    assert _ids(capsys, "--tag", "Serious", "--tag", "Not serious") == ids
+
+
+@pytest.mark.parametrize("percent", ["200", "-5", "0", "nan", "most"])
+def test_a_pass_mark_that_makes_no_sense_grades_nothing(capsys, mine, percent):
+    """200 was "not passed yet: 0 errors (-10 allowed at 200%)", and -5 passed anything."""
+    take = recording("ferry", "qa-180", BOAT)
+    with pytest.raises(SystemExit) as e:
+        main(["grade", str(take.folder), str(mine), "--save", f"--pass-percent={percent}"])
+    assert e.value.code == 2 and history.attempts() == []
+    assert f"'{percent}' isn't a percentage" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("percent, code", [("98.5", 2), ("100", 2), ("50", 0)])
+def test_a_pass_mark_that_makes_sense_is_used(capsys, mine, percent, code):
+    take = recording("ferry", "qa-180", BOAT)  # mine: 98.2%
+    run(capsys, "grade", take.folder, mine, "--pass-percent", percent, code=code)
+
+
+@pytest.mark.parametrize("name", ["notes", "notes.bak", "notes.docx"])
+def test_an_export_never_replaces_a_file_that_isnt_a_spreadsheet(capsys, graded, tmp_path, name):
+    (tmp_path / name).write_text("my notes", encoding="utf-8")
+    assert "something.csv" in run(capsys, "progress", "export", tmp_path / name, code=1).err
+    assert (tmp_path / name).read_text(encoding="utf-8") == "my notes"
+
+
+def test_the_question_before_deleting_says_how_many(capsys, monkeypatch, graded):
+    asked = []
+    monkeypatch.setattr("sys.stdin", type("Terminal", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr("builtins.input", lambda text: asked.append(text) or "")
+    run(capsys, "progress", "delete", "2026-11-01", code=1)
+    run(capsys, "progress", "delete", "2026-11-01", "2026-11-09", code=1)
+    assert "delete this result?" in asked[0] and "delete these 2 results?" in asked[1]
+    assert len(history.attempts()) == 3
+
+
+def test_a_scripts_type_is_the_one_it_was_written_as(capsys):
+    script(layout.draft_dir(layout.job_dir("charge"), "jury-1"), FIRE, category="jury_charge")
+    (found,) = json.loads(run(capsys, "list", "scripts", "--json").out)
+    assert found["category"] == "jury_charge"  # not guessed from its lines

@@ -4,6 +4,7 @@ is called a recording: one script read at one speed. The page id stays "audio"."
 
 import re
 import time
+from dataclasses import fields
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -24,6 +25,7 @@ from steno_dictation.gui.widgets import (
 from steno_dictation.jobs import DraftSpec, Variant, follows_script, speed_mismatch
 
 SHORT_TYPES = {"qa": "Q&A", "jury_charge": "Jury charge", "literary": "Literary"}
+MOST_SCRIPTS = next(f.metadata["hi"] for f in fields(DraftSpec) if f.name == "count")
 COUNTED_AS = {"actual": "Actual words", "both": "Both (2 recordings)"}  # empty = NCRA
 
 
@@ -303,6 +305,7 @@ Then **Generate audio/video** (step 5) records them."""
         for d in self.state.get("drafts") or []:
             name = d.get("name")
             count = d.get("count") or len(d.get("temperatures") or []) or 1
+            count = min(number(count, 1, int), MOST_SCRIPTS)  # a job file can ask for billions
             if name:
                 out.append(name)
                 if count > 1:
@@ -315,11 +318,11 @@ Then **Generate audio/video** (step 5) records them."""
         self._update()
 
     def _update(self, *_) -> None:
-        from steno_dictation.jobs import JobError, parse_job
+        from steno_dictation.jobs import JobError
 
         try:  # validation is debounced, so state.error may lag the latest edit
-            job = None if self.state.error else parse_job(self.state.job_yaml())
-        except (JobError, ValueError):
+            job = None if self.state.error else self.state.parsed()
+        except JobError:
             job = None
         n = len(job.variants) if job else 0
         if job is None:

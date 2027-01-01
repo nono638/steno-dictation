@@ -24,10 +24,11 @@ def run_in_background(fn, on_done) -> None:
 
     def deliver(result, error):
         _pending.discard(relay)
+        relay.deleteLater()  # here, on the GUI thread; its connection would keep it for good
         try:
             on_done(result, error)
         except RuntimeError as e:  # the receiving widget was deleted
-            if "already deleted" not in str(e):
+            if "already deleted" not in str(e) and "has been deleted" not in str(e):
                 raise
 
     relay.finished.connect(deliver, Qt.ConnectionType.QueuedConnection)
@@ -43,6 +44,64 @@ def run_in_background(fn, on_done) -> None:
         relay.finished.emit(result, error)
 
     threading.Thread(target=work, daemon=True, name="gui-background").start()
+
+
+CANCELLED = object()  # ``wait_for``: the person pressed Cancel
+SHOW_AFTER_S = 0.15  # most calls are quicker than this: no window flashes up
+
+
+def wait_for(parent, fn, text: str):
+    """``fn()`` on another thread, for something that must be known before going on. If it takes
+    a moment, a small window says what's happening: the app keeps drawing and answering, and
+    nothing behind that window can be clicked. Returns what ``fn`` returned (or raises what it
+    raised), or ``CANCELLED``."""
+    from PySide6.QtWidgets import (
+        QDialog,
+        QHBoxLayout,
+        QLabel,
+        QProgressBar,
+        QPushButton,
+        QVBoxLayout,
+    )
+
+    answer, came = [], threading.Event()
+
+    def work():
+        try:
+            answer.append((fn(), None))
+        except Exception as e:  # noqa: BLE001 - raised again below, on the GUI thread
+            answer.append((None, e))
+        came.set()
+
+    dlg = None
+    run_in_background(work, lambda *_: dlg is not None and dlg.accept())
+    if not came.wait(SHOW_AFTER_S):
+        dlg = QDialog(parent)
+        dlg.setWindowTitle("One moment")
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel(text))
+        bar = QProgressBar()
+        bar.setRange(0, 0)
+        lay.addWidget(bar)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.setAutoDefault(False)  # a second Enter or Space on the button that opened this
+        cancel.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # window mustn't cancel it (Esc does)
+        cancel.clicked.connect(dlg.reject)
+        row.addWidget(cancel)
+        lay.addLayout(row)
+        dlg.setMinimumWidth(320)
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
+        if not came.is_set():
+            return CANCELLED
+    result, error = answer[0]
+    if error is not None:
+        raise error
+    return result
 
 
 class GarbageCollector(QObject):

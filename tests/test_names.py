@@ -9,7 +9,7 @@ from collections import Counter
 import pytest
 
 from steno_dictation.generate import ScriptGenerator, ScriptRequest, script_gen
-from steno_dictation.generate.names import LISTS, last_name, load, pick
+from steno_dictation.generate.names import LISTS, OTHERS, last_name, load, pick
 from steno_dictation.generate.script_gen import (
     build_cast,
     clean_chunk,
@@ -55,6 +55,7 @@ def test_names_are_spread_out_repeatable_and_all_different():
     for n in picks:
         everyone = [n.examiner, n.opposing, n.judge, n.woman, n.man, *n.women, *n.men]
         assert len({last_name(p) for p in everyone}) == len(everyone)
+        assert len(n.women) == len(n.men) == OTHERS
     witnesses = Counter(n.woman for n in picks)
     assert len(witnesses) > 90 and max(witnesses.values()) < 15
     assert {n.witness_is for n in picks} == {"female", "male"}

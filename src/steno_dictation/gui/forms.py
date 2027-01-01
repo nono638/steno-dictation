@@ -42,7 +42,7 @@ def number(value, default, kind=float):
         return default
     try:
         return kind(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # (inf, or 400 digits)
         return default
 
 
@@ -91,6 +91,7 @@ class FieldEditor(QObject):
                 w.addItem(none_label, None)
             for c in choices:
                 w.addItem((labels or {}).get(c, str(c)), c)
+            self._own_items = w.count()
             w.currentIndexChanged.connect(lambda _: self.changed.emit(self.value()))
         elif self.tp is bool:
             w = QCheckBox()
@@ -159,6 +160,8 @@ class FieldEditor(QObject):
             if v is None and not self.optional:
                 v = self.default
             if isinstance(w, QComboBox):
+                while w.count() > self._own_items:  # an unknown value added for the last one
+                    w.removeItem(w.count() - 1)
                 i = w.findData(v)
                 if i < 0 and v is not None:
                     w.addItem(str(v), v)  # keep unknown values visible (validation flags them)
@@ -167,10 +170,8 @@ class FieldEditor(QObject):
             elif isinstance(w, QCheckBox):
                 w.setChecked(bool(v))
             elif isinstance(w, (QSpinBox, QDoubleSpinBox)):
-                try:
-                    w.setValue(w.minimum() if v is None else (int(v) if self.tp is int else v))
-                except (TypeError, ValueError):
-                    w.setValue(w.minimum())
+                v = number(v, w.minimum(), self.tp)
+                w.setValue(max(w.minimum(), min(v, w.maximum())))  # more than Qt's numbers hold
             elif isinstance(w, QPlainTextEdit):
                 if w.toPlainText() != (v or ""):
                     w.setPlainText(v or "")

@@ -11,6 +11,7 @@ ranges come from here for the CLI now and the UI later.
 """
 
 import contextlib
+import functools
 import hashlib
 import json
 import re
@@ -80,6 +81,7 @@ DRAFT_TEMPS = (0.6, 1.2)  # default spread for a draft set: varied but still on-
 # 2026-10-23: hear "how NCRA speed compares to the intuitive wpm speed most people think of").
 METHOD_CHOICES = ("syllabic", "actual", "both")
 REMAKE_SEED_STEP = 7919  # each "Make them again" of a recording gets the voice seed + n × this
+SEED_DIGITS = 18  # more doesn't fit the numbers the writers and voices take
 
 
 def default_temperatures(n: int) -> list[float]:
@@ -370,7 +372,7 @@ def _build(cls, data, where: str):
             v = [_build(Variant, x, f"{where}.variants[{i}]") for i, x in enumerate(v or [])]
         elif k == "drafts":
             v = [_build(DraftSpec, x, f"{where}.drafts[{i}]") for i, x in enumerate(v or [])]
-        elif k == "temperatures":
+        elif k == "temperatures" and v is not None:
             if not isinstance(v, list) or not all(
                 isinstance(t, (int, float)) and 0 <= t <= 2 for t in v
             ):
@@ -381,6 +383,9 @@ def _build(cls, data, where: str):
         else:
             meta = known[k].metadata
             v = _typed(known[k], v, f"{where}.{k}")
+            if k == "seed" and abs(v) >= 10**SEED_DIGITS:
+                raise JobError(f"{where}.seed: the repeat number (seed) is too long. Use at most "
+                               f"{SEED_DIGITS} digits.")  # fmt: skip
             if "choices" in meta and v not in meta["choices"]:
                 raise JobError(f"{where}.{k}: '{v}' is not one of {', '.join(meta['choices'])}")
             if meta.get("clamp") and v > meta["hi"]:
@@ -401,7 +406,8 @@ def _typed(f, v, where: str):
     if kind is str and isinstance(v, (int, float)) and not isinstance(v, bool):
         return str(v)  # "name: 2024"
     number = isinstance(v, (int, float)) and not isinstance(v, bool)
-    ok = {bool: isinstance(v, bool), int: number and float(v).is_integer(), float: number,
+    ok = {bool: isinstance(v, bool), float: number,
+          int: number and (isinstance(v, int) or v.is_integer()),
           str: isinstance(v, str), list: isinstance(v, list),
           dict: isinstance(v, dict)}  # fmt: skip
     if not ok.get(kind, True):
@@ -427,7 +433,7 @@ def _names_a_file(text: str) -> bool:
 
 def _source_spec(data, where: str) -> SourceSpec:
     if isinstance(data, str):  # shorthand: a URL, a file path, or text
-        data = {"url": data} if re.match(r"^https?://", data) else (
+        data = {"url": data} if re.match(r"^https?://", data, re.I) else (
             {"file": data} if _names_a_file(data) else {"text": data}
         )  # fmt: skip
     spec = _build(SourceSpec, data, where)
@@ -442,21 +448,55 @@ _SECRET_KEYS = re.compile(r"(api[_-]?key|secret|token|password)", re.I)
 def check_no_credentials(text: str, where: str = "job"):
     """Refuse job text holding an API key or a credential-like setting; return the parsed
     YAML. Job files get shared, so this runs even before a job is validated."""
+    _refuse_keys(text)
+    data = yaml.safe_load(text) or {}
+    _refuse_secret_settings(data, where)
+    return data
+
+
+def _refuse_keys(text: str) -> None:
     if looks_like_key(text):
         raise JobError(
             "this job file appears to contain an API key. Remove it: keys belong in the keys "
             "file (`steno keys set ...`), never in job files, which get shared."
         )
-    data = yaml.safe_load(text) or {}
+
+
+def _refuse_secret_settings(data, where: str) -> None:
     if isinstance(data, dict):
         for k in _walk_keys(data):
             if _SECRET_KEYS.search(k):
                 raise JobError(f"{where}: '{k}' looks like a credential; use `steno keys` instead")
-    return data
 
 
 def parse_job(text: str, where: str = "job") -> Job:
-    data = check_no_credentials(text, where)
+    return _checked_job(check_no_credentials(text, where), where)
+
+
+def job_from_data(data: dict, where: str = "job") -> Job:
+    """``parse_job`` for settings that aren't text yet (the window's job, checked at every key
+    press): the same checks, without writing and reading YAML, which takes seconds once a long
+    source text is pasted in. The job may share lists with ``data``: give it a copy."""
+    for text in _strings(data):
+        _refuse_keys(text)
+    _refuse_secret_settings(data, where)
+    return _checked_job(data, where)
+
+
+def _strings(value):
+    """Every text in job data, names of settings included."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield str(k)
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def _checked_job(data, where: str) -> Job:
     job = _build(Job, data, where)
     if not _job_name_ok(job.name):
         raise JobError(f"{where}.name: '{job.name}' can't name the job's folder. Leave out "
@@ -594,8 +634,15 @@ def _walk_keys(d):
                     yield from _walk_keys(x)
 
 
+def read_job_text(path: Path) -> str:
+    """A job file's text, whichever program saved it (Notepad and PowerShell can make UTF-16)."""
+    from steno_dictation.grading.files import decode_text
+
+    return decode_text(Path(path).read_bytes())
+
+
 def load_job(path: Path) -> Job:
-    return parse_job(Path(path).read_text(encoding="utf-8-sig"), str(path))
+    return parse_job(read_job_text(path), str(path))
 
 
 def job_to_yaml(job: Job) -> str:
@@ -760,6 +807,7 @@ def _write_draft_index(job: Job, drafts_dir: Path) -> None:
 
 
 def _fmt_duration(s: float) -> str:
+    s = round(s, 1)  # first: 119.97 s is 2:00.0, not 1:60.0
     return f"{int(s // 60)}:{s % 60:04.1f}"
 
 
@@ -865,7 +913,15 @@ def made_from(job: Job, category: str, words: float, speakers: int, temperature:
               seed: int) -> str:  # fmt: skip
     """``made-from.yaml``: what a script was written from (the job's inputs at the time), so
     it still says so after the job changes or the script moves to earlier-scripts."""
-    data = {
+    data = _made_from_data(job, category, words, speakers, temperature, seed)
+    head = ("# What this script was written from: the job's inputs when it was written.\n"
+            "# The exact prompts and replies are in writer-log.json.\n")  # fmt: skip
+    return head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+
+
+def _made_from_data(job: Job, category: str, words: float, speakers: int, temperature: float,
+                    seed: int) -> dict:  # fmt: skip
+    return {
         "written": time.strftime("%Y-%m-%d %H:%M"),
         "job": job.name,
         "idea": job.idea,
@@ -883,9 +939,6 @@ def made_from(job: Job, category: str, words: float, speakers: int, temperature:
         "seed": seed,
         "instructions": job.briefs.get(category) or "(the standard ones)",
     }
-    head = ("# What this script was written from: the job's inputs when it was written.\n"
-            "# The exact prompts and replies are in writer-log.json.\n")  # fmt: skip
-    return head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
 
 
 # What decides whether a recording's own script still fits the job. The writer and the seed
@@ -949,14 +1002,38 @@ def own_script_fits(job: Job, v: Variant, out_dir: Path) -> bool:
     if is_copy(layout.Take(path.parent)):
         return False
     try:
-        was = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+        stat = path.stat()
+        was = _read_made_from(path, stat.st_mtime_ns, stat.st_size)
     except (OSError, ValueError, yaml.YAMLError):
         return True
     if not isinstance(was, dict):
         return True
-    now = yaml.safe_load(made_from(job, v.category, v.length() * v.wpm, v.speakers,
-                                   v.temperature, 0))  # fmt: skip
-    return all(was[k] == now[k] for k in _SCRIPT_INPUTS if k in was)
+    now = _made_from_data(job, v.category, v.length() * v.wpm, v.speakers, v.temperature, 0)
+    # (YAML changes a few odd characters: compare what the file would say)
+    return all(was[k] == _as_saved(now[k]) for k in _SCRIPT_INPUTS if k in was)
+
+
+@functools.lru_cache(maxsize=32)
+def _read_made_from(path: Path, _changed: int, _size: int):
+    """A ``made-from.yaml``, read once while it stays the same: the window asks at every key
+    press, and one with a long source takes a second."""
+    return yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+
+
+def _as_saved(value):
+    """``value`` as it comes back from ``made-from.yaml``."""
+    if isinstance(value, str):
+        return _text_as_saved(value)
+    if isinstance(value, dict):
+        return {k: _as_saved(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_as_saved(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=256)
+def _text_as_saved(text: str) -> str:
+    return yaml.safe_load(yaml.safe_dump([text], allow_unicode=True, width=100))[0]
 
 
 class _OldScript:
@@ -1364,7 +1441,10 @@ def _run_job(job: Job, out_dir: Path | None, scripts_only: bool, regenerate: boo
     for i, (v, _, files, text, *_) in enumerate(checks):
         label = v.label()
         emit("item", phase="check", label=label, index=i, total=len(checks))
-        take, intro = takes.pop(label, None) or load_take(files, text)
+        just_made = takes.pop(label, None)
+        if rental:  # as it's saved: a later run finds the pieces already paid for by their sound
+            just_made = None
+        take, intro = just_made or load_take(files, text)
         asr = None
         for attempt in range(1, (CHECK_TRIES if job.auto_retry else 1) + 1):
             try:
@@ -1569,12 +1649,13 @@ def _make_videos(job: Job, take_dirs: list[Path], log, emit) -> list[tuple[str, 
     if job.illustrate:
         _draw_pictures(job, take_dirs, log, emit)
     emit("phase", name="video", items=len(take_dirs))
+    once = {} if job.auto_retry else {"retry": False}
     failed = []
     for i, take_dir in enumerate(take_dirs):
         take_dir = Path(take_dir)
         emit("item", phase="video", label=take_dir.name, index=i, total=len(take_dirs))
         try:
-            make_video(take_dir, log=log)
+            make_video(take_dir, log=log, **once)
             continue
         except Exception as e:  # noqa: BLE001 - reported below; the other videos still get made
             first = e

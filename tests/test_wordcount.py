@@ -262,6 +262,10 @@ def test_syllabic_consonants_in_a_sentence(misaki):
     assert misaki.count("I didn't see the button on the little bottle.") == 13
 
 
+def test_a_sound_without_a_vowel_still_counts(misaki):
+    assert misaki.count("Psst") == 1 and misaki.count("Pfft, he said.") == 3
+
+
 def test_fire_and_hour_keep_their_counts(misaki):
     """Dictionaries disagree (1 or 2); the counter says 2, as before 2026-11-11."""
     assert (misaki.count("fire"), misaki.count("hour")) == (2, 2)

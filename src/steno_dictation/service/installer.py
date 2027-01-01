@@ -40,7 +40,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import queue
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -87,6 +89,7 @@ CHECKS = {
 }
 NOT_LOADING = 42  # the exit code when everything was installed but its check failed
 _pull_pause_s = float(DOWNLOAD_PAUSE_S)  # tests shorten it
+CANCEL_CHECK_S = 0.1  # how often a writer's download looks whether it was cancelled
 
 
 @dataclass(frozen=True)
@@ -429,7 +432,8 @@ def pull_model(
     cancelled: Callable[[], bool] = lambda: False,
 ) -> None:
     """Download an Ollama model (the person asked for it). ``on_progress(status, fraction)``.
-    Raises ``LLMUnavailable`` if Ollama isn't running, ``LLMError`` if the pull fails."""
+    Raises ``LLMUnavailable`` if Ollama isn't running, ``LLMError`` if the pull fails. Returns
+    within a moment of ``cancelled()``, even while Ollama says nothing (a stalled download)."""
     import httpx
 
     from steno_dictation.llm.base import LLMError, LLMUnavailable, is_loopback
@@ -439,24 +443,19 @@ def pull_model(
     timeout = httpx.Timeout(connect=5.0, read=300.0, write=30.0, pool=5.0)
     for attempt in range(1, DOWNLOAD_TRIES + 1):
         try:
-            with httpx.stream(
-                "POST", f"{base}/api/pull", json={"model": name, "stream": True}, timeout=timeout,
-                trust_env=not is_loopback(base),  # this computer's Ollama: never by proxy
-            ) as r:  # fmt: skip
-                if r.status_code >= 400:
-                    r.read()
-                    raise LLMError(f"Ollama couldn't download {name}: {r.text[:300]}")
-                for line in r.iter_lines():
-                    if cancelled():
-                        return
-                    if not line:
-                        continue
-                    msg = json.loads(line)
-                    if "error" in msg:
-                        raise LLMError(f"Ollama couldn't download {name}: {msg['error']}")
-                    total, done = msg.get("total"), msg.get("completed")
-                    frac = done / total if total and done is not None else None
-                    on_progress(str(msg.get("status", "")), frac)
+            for line in _pull_lines(name, cancelled, {
+                "url": f"{base}/api/pull", "json": {"model": name, "stream": True},
+                "timeout": timeout,
+                "trust_env": not is_loopback(base),  # this computer's Ollama: never by proxy
+            }):  # fmt: skip
+                if not line:
+                    continue
+                msg = json.loads(line)
+                if "error" in msg:
+                    raise LLMError(f"Ollama couldn't download {name}: {msg['error']}")
+                total, done = msg.get("total"), msg.get("completed")
+                frac = done / total if total and done is not None else None
+                on_progress(str(msg.get("status", "")), frac)
             return
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
             raise LLMUnavailable(NOT_RUNNING.format(host=base)) from e
@@ -471,6 +470,64 @@ def pull_model(
                 if cancelled():
                     return
                 time.sleep(0.1)
+
+
+def _pull_lines(name: str, cancelled: Callable[[], bool], request: dict):
+    """Ollama's progress lines, read on a thread of their own: a read can wait minutes for the
+    next one, and Cancel mustn't. Ends early once ``cancelled()``, and hangs up either way:
+    that's what makes Ollama stop downloading."""
+    import httpx
+
+    from steno_dictation.llm.base import LLMError
+
+    lines: queue.Queue = queue.Queue()  # each line, then None or the exception it ended with
+    over = threading.Event()
+    replies = []
+
+    def read() -> None:
+        try:
+            with httpx.stream("POST", **request) as r:
+                replies.append(r)
+                if over.is_set():  # cancelled just before the reply came
+                    return
+                if r.status_code >= 400:
+                    r.read()
+                    raise LLMError(f"Ollama couldn't download {name}: {r.text[:300]}")
+                for line in r.iter_lines():
+                    if over.is_set():
+                        return
+                    lines.put(line)
+            lines.put(None)
+        except Exception as e:  # noqa: BLE001 - raised again below, on the caller's thread
+            lines.put(e)
+
+    threading.Thread(target=read, daemon=True, name="ollama-pull-reader").start()
+    try:
+        while not cancelled():
+            try:
+                line = lines.get(timeout=CANCEL_CHECK_S)
+            except queue.Empty:
+                continue
+            if line is None:
+                return
+            if isinstance(line, Exception):
+                raise line
+            yield line
+    finally:
+        over.set()
+        for r in replies:
+            _hang_up(r)
+
+
+def _hang_up(reply) -> None:
+    """Close the connection under a reply another thread may be waiting on: that ends its wait."""
+    stream = getattr(reply, "extensions", {}).get("network_stream")
+    sock = stream.get_extra_info("socket") if stream is not None else None
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:  # closed already
+            pass
 
 
 def pull_problem(e: Exception, name: str) -> str:

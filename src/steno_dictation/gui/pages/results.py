@@ -16,8 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from steno_dictation.applog import log_problem
+from steno_dictation.errors import UserError
 from steno_dictation.grading.files import read_transcript
 from steno_dictation.gui.forms import rich_tip
+from steno_dictation.gui.grading_widgets import filling
 from steno_dictation.gui.inputs import ComboBox, Timeline
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.pages.base import Page, register
@@ -37,6 +39,7 @@ from steno_dictation.gui.widgets import (
 from steno_dictation.layout import SUMMARY, Take, media_dir
 from steno_dictation.service.results import TakeResult, list_all_takes, list_takes
 
+SEARCH_MS = 200  # after the last letter typed in the search box: each look reads every job
 COLUMNS = ("Recording", "Length", "Speed (WPM)", "Pace check", "Clarity", "Script", "Job")
 PLAY_TIP = ("Play or pause the recording. Drag the slider, or click on it, to move "
             "through it.")  # fmt: skip
@@ -219,7 +222,10 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             "words narrow it down: 225 Q&A fire."))  # fmt: skip
         self.search.setPlaceholderText("Search, e.g. 225 Q&A fire")
         self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self.refresh)
+        self._search_timer = QTimer(self, singleShot=True, interval=SEARCH_MS)
+        self._search_timer.timeout.connect(self.refresh)
+        self.search.textChanged.connect(self._typed)
+        self.search.returnPressed.connect(self.refresh)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         for c, tip in enumerate(COLUMN_TIPS):
@@ -293,13 +299,13 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
                   self.youtube_btn, self.grade_btn):  # fmt: skip
             flow.addWidget(b)
         player.body.addWidget(files)
-        summary = button("Open the job summary", "link",
-                         tip="One page listing everything this job made: each script and "
-                             "recording with its speed and checks.")  # fmt: skip
-        summary.clicked.connect(lambda: self._open_path(self.state.output_dir() / SUMMARY))
+        self.summary_btn = button("Open the job summary", "link",
+                                  tip="One page listing everything this job made: each script "
+                                      "and recording with its speed and checks.")  # fmt: skip
+        self.summary_btn.clicked.connect(lambda: self._open_path(self.state.output_dir() / SUMMARY))
         self.content.addWidget(takes)
         self.content.addWidget(player)
-        self.content.addWidget(summary, 0, Qt.AlignmentFlag.AlignLeft)
+        self.content.addWidget(self.summary_btn, 0, Qt.AlignmentFlag.AlignLeft)
         state.run_changed.connect(self._run_changed)
         state.path_changed.connect(self.refresh)
         state.job_reset.connect(self._job_reset)
@@ -309,12 +315,17 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         self.refresh()
 
     # --- data ----------------------------------------------------------------------------------
+    def _typed(self, *_) -> None:
+        self._search_timer.start()
+
     def refresh(self, *_) -> None:
+        self._search_timer.stop()
         was = self._current() if hasattr(self, "_takes") else None
         self._shown_dir = self.state.output_dir()
         self.where.set_path(
             media_dir(self._shown_dir), "Every recording's video, MP3, and answer key."
         )
+        self.summary_btn.setEnabled((self._shown_dir / SUMMARY).exists())
         everything = self.scope.currentData() == "all"
         found = (list_all_takes(self._shown_dir.parent) if everything
                  else list_takes(self._shown_dir))  # fmt: skip
@@ -329,6 +340,18 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             "start).")  # fmt: skip
         self.table.setVisible(bool(self._takes))
         self.table.blockSignals(True)  # no pick while the rows change: what's playing would stop
+        with filling(self.table):
+            self._fill_rows()
+        again = next((r for r, t in enumerate(self._takes)
+                      if was is not None and t.folder == was.folder), None)  # fmt: skip
+        if again is not None:  # the same recording stays picked, wherever it is now
+            self.table.selectRow(again)
+        elif self._takes and not self.table.selectedItems():
+            self.table.selectRow(0)
+        self.table.blockSignals(False)
+        self._selected()
+
+    def _fill_rows(self) -> None:
         self.table.setRowCount(len(self._takes))
         for r, t in enumerate(self._takes):
             target = wpm_cell(t)
@@ -345,14 +368,6 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
                     item.setForeground(QColor(THEME.color("warn_text")))
                     item.setToolTip(rich_tip(gap_tip(t.gap_notes)) if t.gap_notes else "")
                 self.table.setItem(r, c, item)
-        again = next((r for r, t in enumerate(self._takes)
-                      if was is not None and t.folder == was.folder), None)  # fmt: skip
-        if again is not None:  # the same recording stays picked, wherever it is now
-            self.table.selectRow(again)
-        elif self._takes and not self.table.selectedItems():
-            self.table.selectRow(0)
-        self.table.blockSignals(False)
-        self._selected()
 
     def _let_go(self) -> None:
         """Stop playing, and close the recording's file."""
@@ -507,7 +522,13 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
         if t is not None:
             from steno_dictation.gui.youtube_dialog import YouTubeDialog
 
-            YouTubeDialog(Take(t.folder), self).exec()
+            try:
+                dialog = YouTubeDialog(Take(t.folder), self)
+            except Exception as e:  # noqa: BLE001 - its saved data is damaged: explained
+                show_problem(self, "Couldn't read this recording's details", e)
+                return
+            dialog.exec()
+            dialog.deleteLater()
 
     def _copy_key(self) -> None:
         t = self._current()
@@ -531,8 +552,13 @@ in to YouTube. The same text is saved next to the video as *… youtube.txt*."""
             self._open_path(fn(t))
 
     def _open_path(self, path: Path | None) -> None:
-        if path is not None and Path(path).exists():
+        if path is None:
+            return
+        if Path(path).exists():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        else:
+            show_problem(self, "Couldn't open it", UserError(
+                f"{Path(path).name} isn't there. It may have been moved or deleted."))  # fmt: skip
 
     def shown(self) -> None:
         self.refresh()

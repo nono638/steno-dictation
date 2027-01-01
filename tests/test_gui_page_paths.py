@@ -320,6 +320,25 @@ def test_after_a_move_the_app_closes_and_names_files_left_behind(qtbot, tmp_path
     assert closed == [1] and "The app closes now" in told[0]
 
 
+def test_files_only_the_old_folder_has_are_never_called_leftovers(qtbot, tmp_path, monkeypatch):
+    """2027-01-01: "delete the old folder yourself" would have deleted a grade's only copy."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from steno_dictation import jobsfolder
+
+    _, page = _settings(qtbot, tmp_path, monkeypatch)
+    source, dest = tmp_path / "outputs", tmp_path / "usual"
+    monkeypatch.setattr(page, "window", lambda: SimpleNamespace(close=lambda: None))
+    told = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: told.append(a[2]))
+    grade, wav = source / "practice" / "grade.json", source / "jobs" / "locked.wav"
+    page._move_finished(jobsfolder.Moved(dest, 3, 100, [grade, wav], not_copied=[grade]),
+                        (source, dest))  # fmt: skip
+    for text in (page.move_status.text(), told[0]):
+        assert str(grade.relative_to(source)) in text and "before you delete" in text
+        assert "locked.wav" not in text and "yourself" not in text
+
+
 # --- Pick a topic: adding sources -------------------------------------------------------------
 def _sources(qtbot, tmp_path):
     win = make_window(qtbot, tmp_path)

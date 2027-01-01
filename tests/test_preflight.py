@@ -121,7 +121,7 @@ def test_first_time_downloads_need_internet(ready, tmp_path):
     job = parse_job(JOB)
     got = pf.check(job, tmp_path, hardware=RTX, ollama=ollama_with("gemma4:26b"))
     assert len(got.problems) == 1 and "offline" in got.problems[0]
-    assert "about 9 GB" in got.problems[0]  # Qwen3-TTS plus Whisper
+    assert "about 5 GB" in got.problems[0]  # Qwen3-TTS plus Whisper, as Set up says
     ready.setattr(pf, "online", lambda: True)
     assert pf.check(job, tmp_path, hardware=RTX, ollama=ollama_with("gemma4:26b")).ok
 
@@ -131,7 +131,7 @@ def test_first_time_downloads_say_how_much_space_the_cache_has(ready, tmp_path):
     ready.setattr(pf, "online", lambda: True)
     ready.setattr(pf, "_free_gb", lambda path: 5.0 if path == pf.CACHE_DIR else 500.0)
     got = pf.check(parse_job(JOB), tmp_path, hardware=RTX, ollama=ollama_with("gemma4:26b"))
-    assert len(got.problems) == 1 and "only 5.0 GB is free" in got.problems[0]
+    assert len(got.problems) == 1 and "GB of free space, and 5.0 GB is free" in got.problems[0]
 
 
 def test_only_whisper_missing_is_a_small_download(ready, tmp_path):
@@ -233,17 +233,45 @@ def test_online_tries_a_connection(monkeypatch):
         def __exit__(self, *a):
             return False
 
-    tried = []
+    asked, tried = [], []
+
+    def lookup(host, port, **kw):
+        asked.append((host, port))
+        return [(0, 0, 0, "", ("10.0.0.1", 443))]
+
+    monkeypatch.setattr(pf.socket, "getaddrinfo", lookup)
     monkeypatch.setattr(pf.socket, "create_connection",
                         lambda addr, timeout: tried.append(addr) or Conn())  # fmt: skip
     assert pf.online()
-    assert tried == [("huggingface.co", 443)]  # where the models come from, over HTTPS
+    assert asked == [("huggingface.co", 443)]  # where the models come from, over HTTPS
+    assert tried == [("10.0.0.1", 443)]
 
     def no_network(addr, timeout):
         raise OSError("getaddrinfo failed")
 
     monkeypatch.setattr(pf.socket, "create_connection", no_network)
     assert not pf.online()
+
+
+def test_online_gives_up_in_time_however_many_addresses_there_are(monkeypatch):
+    """A firewall that drops connections: each address takes as long as it's given."""
+    import urllib.request
+
+    clock = [0.0]
+
+    def drops(addr, timeout):
+        clock[0] += timeout
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
+    monkeypatch.setattr(pf.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        pf.socket,
+        "getaddrinfo",
+        lambda *a, **k: [(0, 0, 0, "", (f"10.0.0.{i}", 443)) for i in range(8)],
+    )
+    monkeypatch.setattr(pf.socket, "create_connection", drops)
+    assert not pf.online(timeout=3.0) and clock[0] <= 3.0
 
 
 def test_behind_a_proxy_it_counts_as_online(monkeypatch):
@@ -265,11 +293,11 @@ def test_an_unreadable_proxy_setting_falls_back_to_a_direct_check(monkeypatch):
     def broken():
         raise ValueError("bad proxy entry in the registry")
 
-    def no_network(addr, timeout):
+    def no_network(*a, **k):
         raise OSError("getaddrinfo failed")
 
     monkeypatch.setattr(urllib.request, "getproxies", broken)
-    monkeypatch.setattr(pf.socket, "create_connection", no_network)
+    monkeypatch.setattr(pf.socket, "getaddrinfo", no_network)
     assert pf.online() is False
 
 
@@ -370,17 +398,17 @@ def test_the_disk_check_counts_the_recordings_length(ready, tmp_path):
     # an hour of recordings at 40 MB a minute is 2.4 GB, plus 2 GB to spare: 4.4 GB
     ready.setattr(pf, "_free_gb", lambda path: 4.2)
     got = pf.check(job, tmp_path, hardware=RTX, ollama=ollama_with("gemma4:26b"))
-    assert len(got.problems) == 1 and "about 4 GB is needed and 4.2 GB is free" in got.problems[0]
+    assert len(got.problems) == 1 and "about 4.4 GB is needed and 4.2 GB is free" in got.problems[0]
     assert f"with {tmp_path.anchor}. Free some space" in got.problems[0]  # names the disk
     ready.setattr(pf, "_free_gb", lambda path: 4.6)
     assert pf.check(job, tmp_path, hardware=RTX, ollama=ollama_with("gemma4:26b")).ok
 
 
 def test_downloads_need_their_size_plus_room_to_spare(ready, tmp_path):
-    ready.setattr(pf, "_hf_cached", lambda repo: False)  # Qwen3-TTS and Whisper: 9.2 GB
+    ready.setattr(pf, "_hf_cached", lambda repo: False)  # Qwen3-TTS and Whisper: 4.7 GB
     ready.setattr(pf, "online", lambda: True)
     job = parse_job(JOB)
-    for cache_free, ok in ((15.0, True), (10.0, False)):  # 9.2 GB + 2 GB to spare
+    for cache_free, ok in ((7.0, True), (6.4, False)):  # 4.7 GB + 2 GB to spare
         ready.setattr(pf, "_free_gb", lambda p, f=cache_free: f if p == pf.CACHE_DIR else 500.0)
         got = pf.check(job, tmp_path, hardware=RTX, ollama=ollama_with("gemma4:26b"))
         assert got.ok is ok, cache_free

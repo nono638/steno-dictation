@@ -11,6 +11,7 @@ recordings are made on a rented GPU: it asks RunPod about the key and the credit
 import os
 import shutil
 import socket
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,7 +20,6 @@ from steno_dictation._paths import CACHE_DIR
 
 MB_PER_MINUTE = 40  # a recording's files per minute of audio: WAV, MP3, video, pictures
 HEADROOM_GB = 2.0  # never fill a disk to the last byte
-QWEN_GB = 9.0  # Qwen3-TTS Base + tokenizer download (VoiceDesign isn't needed for runs)
 WHISPER_GB = 0.2
 # Less memory than a 16 GB computer: an estimate (2026-12-23), not measured. On the processor
 # the voice model alone takes about 8 GB (full precision), beside Windows and everything open.
@@ -52,11 +52,22 @@ def online(host: str = "huggingface.co", timeout: float = 3.0) -> bool:
             return True
     except Exception:  # noqa: BLE001 - an unreadable proxy setting: check directly
         pass
-    try:
-        with socket.create_connection((host, 443), timeout=timeout):
-            return True
+    deadline = time.monotonic() + timeout  # for all of it: a firewall that drops connections
+    try:  # would otherwise take that long for each of the host's addresses
+        found = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except OSError:
         return False
+    for n, (*_, address) in enumerate(found, 1):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        share = left / 2 if n < len(found) else left  # the last address gets all that's left
+        try:
+            with socket.create_connection(address[:2], timeout=share):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _free_gb(path: Path) -> float | None:
@@ -104,8 +115,13 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
     ))  # fmt: skip
     # recordings that write their own script (a run that only writes scripts writes these too)
     needs_writing = needs_writing or any(
-        not v.script and not v.draft and (will_write or not (
-            own := script_source(job, v, out_dir)).exists() or is_copy(layout.Take(own.parent)))
+        not v.script
+        and not v.draft
+        and (
+            will_write
+            or not (own := script_source(job, v, out_dir)).exists()
+            or is_copy(layout.Take(own.parent))
+        )
         for v in job.variants
     )
     if needs_writing and job.llm.provider == "ollama":
@@ -171,14 +187,14 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
                     f"‘{v.label()}’ isn't read at its script's speed. {off} To read it at "
                     "the script's speed, lock it in step 4, Pick voices & speed."
                 )
-        from steno_dictation.service.installer import model_finished
+        from steno_dictation.service.installer import MODEL_SIZES_GB, model_finished
 
         if (
             "qwen3tts" in engines
             and not rented
             and not (_hf_cached("Qwen/Qwen3-TTS-12Hz-1.7B-Base") and model_finished("qwen3tts"))
         ):  # a cancelled download in Set up leaves part of the model: still to download
-            downloads_gb += QWEN_GB
+            downloads_gb += MODEL_SIZES_GB["qwen3tts"]  # as Set up says: the tokenizer's in it
         if job.asr and not rented and not _hf_cached("Systran/faster-whisper-base.en"):
             downloads_gb += WHISPER_GB
         if job.mp3 or job.video:
@@ -199,7 +215,7 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
         if free is not None and free < need:
             out.problems.append(
                 f"There isn't enough disk space for these recordings: about "
-                f"{need:.0f} GB is needed and {free:.1f} GB is free on the disk "
+                f"{need:.1f} GB is needed and {free:.1f} GB is free on the disk "
                 f"with {out_dir.anchor or out_dir}. Free some space, then try "
                 "again."
             )
@@ -208,9 +224,19 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
             cache_free = _free_gb(CACHE_DIR)
             if cache_free is not None and cache_free < downloads_gb + HEADROOM_GB:
                 out.problems.append(
-                    f"The voice models need to be downloaded first (about "
-                    f"{size} GB) and only {cache_free:.1f} GB is free. "
-                    "Free some space, then try again."
+                    f"The voice models need to be downloaded first. That needs about "
+                    f"{downloads_gb + HEADROOM_GB:.1f} GB of free space, and {cache_free:.1f} GB "
+                    "is free. Free some space, then try again."
+                )
+            elif (
+                free is not None
+                and need <= free < need + downloads_gb
+                and out_dir.anchor == CACHE_DIR.anchor
+            ):  # each fits, but not both: the run would stop hours in
+                out.problems.append(
+                    f"There isn't enough disk space: these recordings and the voice models, which "
+                    f"are downloaded first (once), need about {need + downloads_gb:.1f} GB "
+                    f"together, and {free:.1f} GB is free. Free some space, then try again."
                 )
             elif not online():
                 out.problems.append(
@@ -259,13 +285,10 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
             from steno_dictation.service.recommend import card_problem
             from steno_dictation.tts.clone import QWEN_MIN_FREE_GB
 
-            voices = (
-                not scripts_only
-                and not rented
-                and any(
-                    s.env and s.id in {v.engine or job.engine for v in job.variants}
-                    for s in ENGINE_SPECS
-                )
+            records_here = not scripts_only and not rented and bool(job.variants)
+            voices = records_here and any(
+                s.env and s.id in {v.engine or job.engine for v in job.variants}
+                for s in ENGINE_SPECS
             )
             problem = card_problem(hw.gpu) if voices else None
             used = _vram_used_by_others()
@@ -282,7 +305,7 @@ def check(job, out_dir: Path, scripts_only: bool = False, hardware=None, ollama=
                 used is not None
                 and hw.vram_gb
                 and used > 0.4 * hw.vram_gb
-                and (not rented or (needs_writing and job.llm.provider == "ollama"))
+                and (records_here or (needs_writing and job.llm.provider == "ollama"))
             ):
                 out.warnings.append(
                     f"Other programs are using {used:.0f} GB of the graphics "

@@ -94,6 +94,10 @@ def test_the_version_without_a_usable_pyproject(tmp_path, monkeypatch, pyproject
     ("0.12.0", "v0.13.0-beta2", True),
     ("0.13.1", "v0.13.0-beta2", False),
     ("1.2.0", " v1.2 ", False),  # 1.2 is 1.2.0
+    ("1.2", "v1.2.0", False),
+    ("1", "v1.0", False),
+    ("1.0.4", "v1.0.5", True),  # a zero in the middle counts
+    ("1.0", "v1.0-rc.2", False),  # the 2 numbers the pre-release, not a 1.0.2
 ])  # fmt: skip
 def test_versions_compare_numerically(current, latest, newer):
     assert updates.Update(current, latest, "u").newer is newer

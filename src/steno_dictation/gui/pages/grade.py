@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from steno_dictation.errors import UserError
 from steno_dictation.grading import (
     KINDS,
     PRESET_NAMES,
@@ -36,9 +37,15 @@ from steno_dictation.grading import (
     history,
     view,
 )
-from steno_dictation.grading.files import TRANSCRIPT_TYPES, read_transcript
+from steno_dictation.grading.files import (
+    TRANSCRIPT_TYPES,
+    check_length,
+    check_text,
+    read_transcript,
+)
 from steno_dictation.grading.grade import percent
 from steno_dictation.grading.match import Candidate, Matcher, fingerprint, overlap
+from steno_dictation.gui.background import run_in_background
 from steno_dictation.gui.forms import rich_tip
 from steno_dictation.gui.grading_widgets import (
     Columns,
@@ -60,6 +67,11 @@ from steno_dictation.service.results import list_all_takes, list_takes
 OTHER_KEY = "__other__"
 MINE = "custom"  # the "My rules" tile
 SETTLE_MS = 500  # after the last keystroke, before the transcript is matched and graded again
+# Up to this much is read or compared at once (about 0.2 s: nothing flickers); more is done in
+# the background, with "Reading…" or "Grading…" on the button.
+QUICK_FILE = 200_000  # bytes of a .txt or .rtf file (PDF and Word are always in the background)
+QUICK_TEXT = 20_000  # characters of the transcript and its key together: about 1,800 words each
+MOST_MARKS = 2_000  # drawn in the window; a completely wrong hour would freeze it for seconds
 NEW_TEXT = 0.5  # sharing less than this with the text before: another transcript was pasted
 TILE_TIPS = {
     "exam": "The way NCRA-style certification tests are graded: words, periods and question "
@@ -77,6 +89,15 @@ def _made_at(folder: Path) -> float:
         return Take(folder).wav.stat().st_mtime
     except OSError:
         return 0.0
+
+
+class _Comparing:
+    """A transcript to compare with its key in the background. Only the newest one's answer
+    counts (the page keeps it in ``_comparing``)."""
+
+    def __init__(self, basis: tuple, recording, pressed: bool):
+        self.basis, self.recording, self.pressed = basis, recording, pressed
+        self.answered = False  # its answer came while the transcript was being edited
 
 
 TRANSCRIPT_FILTER = "Transcripts (" + " ".join(f"*{t}" for t in TRANSCRIPT_TYPES) + ")"
@@ -116,6 +137,9 @@ line above the button says which one that is."""
         super().__init__(state, parent)
         self._analysis: Analysis | None = None  # the transcript compared with the key
         self._basis: tuple = ()  # what it compared: (key, transcript, words, recording)
+        self._comparing: _Comparing | None = None
+        self._working = False  # the background is comparing (one at a time)
+        self._reading: object | None = None  # the file being opened, until it's in the box
         self._grade = None  # the picked tile's grade: what's shown, and what Save keeps
         self._graded: history.Recording | None = None  # what it was made against
         self._attempt = None  # the saved result, until something else is graded
@@ -164,12 +188,13 @@ line above the button says which one that is."""
         self.transcript.setMinimumHeight(160)
         self.transcript.textChanged.connect(self._edited)
         self.transcript.file_dropped.connect(self._file_dropped)
-        open_btn = button("Open a file…", "ghost", "ph.folder-open",
+        self.transcript.refused.connect(self._paste_refused)
+        self.open_btn = open_btn = button("Open a file…", "ghost", "ph.folder-open",
                           "Open the transcript your CAT software saved: text, RTF, Word, or "
                           "PDF. It's read as written and stays on this computer.")  # fmt: skip
         open_btn.clicked.connect(self._open_file)
         clear_btn = button("Clear", "ghost", "ph.eraser", "Empty the box to start over.")
-        clear_btn.clicked.connect(self.transcript.clear)
+        clear_btn.clicked.connect(self._clear)
         self.grade_btn = button("Grade", "primary", "ph.check",
                                 "Compare your transcript with the answer key and mark every "
                                 "error. Nothing is saved until you press Save to my "
@@ -388,7 +413,7 @@ line above the button says which one that is."""
         self.rec_info.setText(" · ".join(bits))
         self.rec_info.setVisible(bool(bits))
         self._update_button()
-        if self._analysis is not None:
+        if self._analysis is not None or self._comparing is not None:
             self._regrade()
 
     def _change_recording(self) -> None:
@@ -499,14 +524,54 @@ line above the button says which one that is."""
     def _file_dropped(self, path: str) -> None:
         self.load_file(Path(path))
 
+    def _paste_refused(self, why: UserError) -> None:
+        show_problem(self, "Couldn't paste the transcript", why)
+
+    def _clear(self) -> None:
+        """Empty the box (and give up on a file still being read)."""
+        self._set_reading(None)
+        self.transcript.clear()
+
     def load_file(self, path: Path) -> None:
+        """Put a file's text in the box: a small text file at once, others when they've been
+        read (a long PDF takes half a minute). If two are opened, the last one counts."""
+        path = Path(path)
         try:
-            text = read_transcript(path)
-            whole = self.transcript.textCursor()  # (setPlainText couldn't be undone)
-            whole.select(QTextCursor.SelectionType.Document)
-            whole.insertText(text)
-        except Exception as e:  # noqa: BLE001 - shown to the user, explained
-            show_problem(self, "Couldn't open the transcript", e)
+            quick = path.suffix.lower() in (".txt", ".rtf") and path.stat().st_size <= QUICK_FILE
+        except OSError:
+            quick = True  # not there: reading it says so
+        if quick:
+            try:
+                text, error = read_transcript(path), None
+            except Exception as e:  # noqa: BLE001 - shown to the user, explained
+                text, error = "", e
+            self._file_read(None, text, error)
+            return
+        reading = object()
+        self._set_reading(reading)
+        run_in_background(lambda: read_transcript(path),
+                          lambda text, error: self._file_read(reading, text, error))  # fmt: skip
+
+    def _file_read(self, reading: object | None, text: str, error) -> None:
+        if reading is not None and reading is not self._reading:
+            return  # another file was opened since, or Clear pressed
+        self._set_reading(None)
+        if error is not None:
+            show_problem(self, "Couldn't open the transcript", error)
+            return
+        whole = self.transcript.textCursor()  # (setPlainText couldn't be undone)
+        whole.select(QTextCursor.SelectionType.Document)
+        whole.insertText(text)
+
+    def _set_reading(self, reading: object | None) -> None:
+        """While a file is read, nothing can be typed that it would then replace."""
+        self._reading = reading
+        if reading is not None and (self.open_btn.hasFocus() or self.grade_btn.hasFocus()):
+            self.transcript.setFocus()  # they're turned off: the next Space mustn't press Clear
+        self.transcript.setReadOnly(reading is not None)
+        self.open_btn.setEnabled(reading is None)
+        self.open_btn.setText("Open a file…" if reading is None else "Reading…")
+        self._update_button()
 
     def _edited(self) -> None:
         self._update_button()
@@ -516,18 +581,23 @@ line above the button says which one that is."""
     def _settled(self) -> None:
         self._timer.stop()
         self._match()
-        if self._analysis is not None:
+        if self._analysis is not None or self._comparing is not None:
             self._regrade()
 
     def _update_button(self) -> None:
         written = bool(self.transcript.toPlainText().strip())
-        missing = ("Paste or open your transcript." if not written else
+        missing = ("Reading the file… Press Clear to stop." if self._reading is not None else
+                   "Paste or open your transcript." if not written else
                    "" if self._recording else
                    "The recording you picked isn't there any more. Pick another in step 1."
                    if self._gone else
                    "Pick the recording you wrote from, in step 1.")  # fmt: skip
         # (without a recording, Grade still looks for the one that matches)
-        self.grade_btn.setEnabled(written and (self._recording is not None or bool(self._takes)))
+        # (still on while "Grading…": turned off, it would hand the keyboard to Clear)
+        self.grade_btn.setText("Grade" if self._comparing is None else "Grading…")
+        self.grade_btn.setEnabled(
+            self._reading is None and written and (self._recording is not None or bool(self._takes))
+        )
         self.why_not.setText(missing)
         self.why_not.setVisible(bool(missing))
 
@@ -603,13 +673,20 @@ line above the button says which one that is."""
             return
         self._picked = True
         self._regrade(pressed=True)
-        if self._analysis is not None:
-            QTimer.singleShot(0, self._scroll_to_result)  # once it's laid out
 
     def _regrade(self, pressed: bool = False) -> None:
         """Compare the transcript with the key. Nothing happens if neither changed, unless
-        Grade was ``pressed`` (then a saved result can be saved again)."""
+        Grade was ``pressed`` (then a saved result can be saved again). A long transcript is
+        compared in the background; until then nothing can be saved."""
         self._timer.stop()
+        before, self._comparing = self._comparing, None
+        pressed = pressed or (before is not None and before.pressed)  # edited since: go on
+        try:
+            self._compare(before, pressed)
+        finally:
+            self._update_button()
+
+    def _compare(self, before: _Comparing | None, pressed: bool) -> None:
         text, r = self.transcript.toPlainText(), self._recording
         if not text.strip():
             self._forget()
@@ -625,19 +702,72 @@ line above the button says which one that is."""
             self._forget()
             show_problem(self, "Couldn't read the answer key", e)
             return
+        try:
+            check_text(text)
+            check_length(text, key)
+        except UserError as e:
+            self._forget()
+            show_problem(self, "Couldn't grade the transcript", e)
+            return
         basis = (key, text, r.words, r.folder or r.key_file)
-        if basis != self._basis or pressed:
-            self._analysis = analyze(key, text, words=r.words)
-            self._basis = basis
-            self._graded = r
-            self._attempt = self._saved_rules = None
-            self.tags.set_names(history.tag_names())
-            self.result.show()
+        if basis == self._basis and not pressed:
+            self._render()
+            return
+        if before is not None and before.basis == basis and not before.answered:
+            before.pressed = pressed
+            self._comparing = before  # already on it
+            self._show_save()
+            return
+        job = _Comparing(basis, r, pressed)
+        if len(key) + len(text) <= QUICK_TEXT:
+            self._compared(job, analyze(key, text, words=r.words))
+            return
+        self._comparing = job
+        self._start_comparing()
+        self._show_save()
+
+    def _start_comparing(self) -> None:
+        """Hand the newest transcript to the background; if that's still busy with an older one,
+        it goes when that's done (typing on mustn't pile them up)."""
+        job = self._comparing
+        if job is None or self._working:
+            return
+        self._working = True
+        key, text, words, _ = job.basis
+        run_in_background(lambda: analyze(key, text, words=words),
+                          lambda analysis, error: self._answer(job, analysis, error))  # fmt: skip
+
+    def _answer(self, job: _Comparing, analysis: Analysis | None, error) -> None:
+        """The background has compared a transcript: used if it's still the one wanted."""
+        self._working = False
+        if job is not self._comparing:
+            self._start_comparing()
+            return
+        if self._timer.isActive():  # edited a moment ago: compared again when the typing stops
+            job.answered = True
+            return
+        self._comparing = None
+        self._update_button()
+        if error is not None:
+            self._forget()
+            show_problem(self, "Couldn't grade the transcript", error)
+            return
+        self._compared(job, analysis)
+
+    def _compared(self, job: _Comparing, analysis: Analysis) -> None:
+        self._analysis, self._basis, self._graded = analysis, job.basis, job.recording
+        self._attempt = self._saved_rules = None
+        self.tags.set_names(history.tag_names())
+        self.result.show()
         self._render()
+        if job.pressed:
+            QTimer.singleShot(0, self._scroll_to_result)  # once it's laid out
 
     def _forget(self) -> None:
-        """No result any more."""
+        """No result any more, nor one on its way."""
         self._timer.stop()
+        self._comparing = None
+        self._update_button()
         self._analysis = self._grade = self._graded = self._attempt = self._saved_rules = None
         self._basis = ()
         self.result.hide()
@@ -684,7 +814,8 @@ line above the button says which one that is."""
                   "muted": p.muted, "border": p.border, "pass": p.success,
                   "fail": p.danger}  # fmt: skip
         at = self.view.verticalScrollBar().value()
-        self.view.setHtml(view.html_page(g, r.title, colors=colors, header=False))
+        self.view.setHtml(view.html_page(g, r.title, colors=colors, header=False,
+                                         most=MOST_MARKS))  # fmt: skip
         self.view.verticalScrollBar().setValue(at)  # a rule ticked: still at the same place
         self._show_save()
 
@@ -698,7 +829,8 @@ line above the button says which one that is."""
             self._attempt = self._saved_rules = None  # deleted in Track progress
         this = f"<b>{PRESET_NAMES[self._tile]}, {percent(g.accuracy)}%</b>"
         saved = self._attempt is not None and g.rules == self._saved_rules
-        waiting = self._timer.isActive() or self._recording is None
+        updating = self._timer.isActive() or self._comparing is not None
+        waiting = updating or self._recording is None
         if saved:
             self.save_btn.setText("Saved")
             line = f"Saved as {this}"
@@ -710,7 +842,7 @@ line above the button says which one that is."""
             self.save_btn.setText("Save to my progress")
             line = f"Saves {this}"
         if waiting:
-            line = ("The transcript changed: updating the grade…" if self._timer.isActive()
+            line = ("The transcript changed: updating the grade…" if updating
                     else "Pick the recording you wrote from, in step 1.")  # fmt: skip
         self.saves.setText(line)
         self.save_btn.setEnabled(not saved and not waiting)
@@ -723,23 +855,26 @@ line above the button says which one that is."""
         g = self._grade
         if g is None or not self.save_btn.isEnabled():
             return
-        old, feeling = self._attempt, None
+        # all of it before asking: while the question is open, a run can end and what's on the
+        # page can change. What's saved is what was there when Save was pressed.
+        analysis, transcript, graded = self._analysis, self._basis[1], self._graded
+        old, tags, feeling = self._attempt, self.tags.selected(), None
         if old is None and self.state.settings.get("ask_feeling"):  # Settings → Grading
             feeling = ask_feeling(self)
         now = old.when if old else datetime.now()
-        html = view.html_page(g, self._graded.title, now)
+        html = view.html_page(g, graded.title, now)
         try:
             self.state.check_can_save()  # the jobs folder is being moved
             if old:
-                self._attempt = history.replace_grade(old.folder, g, html)
+                saved = history.replace_grade(old.folder, g, html, analysis)
             else:
-                self._attempt = history.save(g, self._basis[1], self._graded, html, now,
-                                             tags=self.tags.selected(), feeling=feeling,
-                                             analysis=self._analysis)  # fmt: skip
-        except OSError as e:
+                saved = history.save(g, transcript, graded, html, now, tags=tags,
+                                     feeling=feeling, analysis=analysis)  # fmt: skip
+        except (OSError, UserError) as e:
             show_problem(self, "Couldn't save the result", e)
             return
-        self._saved_rules = g.rules
+        if self._analysis is analysis:  # still the result on the page
+            self._attempt, self._saved_rules = saved, g.rules
         self._show_save()
 
     def _tags_changed(self) -> None:
@@ -749,7 +884,7 @@ line above the button says which one that is."""
         try:
             self.state.check_can_save()
             self._attempt = history.update(self._attempt.folder, tags=self.tags.selected())
-        except OSError as e:
+        except (OSError, UserError) as e:
             show_problem(self, "Couldn't change the tags", e)
 
     def _open_saved(self) -> None:

@@ -42,6 +42,13 @@ def _take(**kw):
     return TakeResult(**{**base, **kw})
 
 
+def _search(page, text):
+    """Type in the search box and press Enter (it looks by itself a moment after the last
+    letter)."""
+    page.search.setText(text)
+    page.search.returnPressed.emit()
+
+
 # --- Library ----------------------------------------------------------------------------------
 
 
@@ -75,12 +82,12 @@ def test_library_search_with_no_match_leaves_nothing_to_play_or_grade(qtbot, tmp
     _fake_recording(tmp_path, job=win.state.get("name"), name="fire-225")
     page = win.pages["results"]
     page.refresh()
-    page.search.setText("flood")
+    _search(page, "flood")
     assert page.table.rowCount() == 0
     assert page.empty.text.text() == "No recordings match the search."
     assert page._current() is None and page.now.text() == "Pick a recording above."
     assert not page.grade_btn.isEnabled() and not page.play_btn.isEnabled()
-    page.search.setText("")
+    _search(page, "")
     assert page.table.rowCount() == 1
 
 
@@ -232,11 +239,11 @@ def test_a_search_stops_what_is_playing_only_when_it_isnt_listed_any_more(qtbot,
     player = _FakePlayer(QUrl.fromLocalFile(str(page._current().audio)))
     page._player = SimpleNamespace(player=player)
     try:
-        page.search.setText("flood")  # its row moves up
+        _search(page, "flood")  # its row moves up
         assert not player.stopped and not player.file.isEmpty()
-        page.search.setText("no such recording")
+        _search(page, "no such recording")
         assert player.stopped and player.file.isEmpty()
-        page.search.setText("")
+        _search(page, "")
         assert page.play_btn.isEnabled() and not player.file.isEmpty()
     finally:
         page._player = None

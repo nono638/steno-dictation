@@ -491,9 +491,11 @@ def test_asking_again_during_a_check_of_the_computer_starts_no_second_one(qtbot,
     info.refresh()
     assert len(started) == 1 and info.busy
     info._probed(("hw", "ollama", {}), None)
-    assert not info.busy
+    assert len(started) == 2 and info.busy  # that look started too early: another follows it
+    info._probed(("hw", "ollama", {}), None)
+    assert len(started) == 2 and not info.busy
     info.refresh()
-    assert len(started) == 2
+    assert len(started) == 3
 
 
 def test_a_copy_of_a_draft_written_today_isnt_the_recordings_own_script(state):
@@ -506,7 +508,8 @@ def test_a_copy_of_a_draft_written_today_isnt_the_recordings_own_script(state):
     own.write_text("Q. Hi?\nA. Hi.\n", encoding="utf-8")
     assert state.script_status(own) == "session"
     layout.Take(own.parent).copied.write_text(
-        f'{{"text": "{_script_hash(read_script(own))}"}}', encoding="utf-8")
+        f'{{"text": "{_script_hash(read_script(own))}"}}', encoding="utf-8"
+    )
     assert state.script_status(own) == "earlier"
 
 
@@ -532,3 +535,16 @@ def test_a_list_changed_in_place_still_counts_as_an_edit(state):
     drafts[0]["minutes"] = 9
     state.set(("drafts",), drafts)
     assert state.dirty and state.can_undo()
+
+
+def test_a_job_with_an_api_key_in_it_isnt_saved(state, tmp_path):
+    """It was written to a file people share, which the app then refused to open."""
+    from steno_dictation.errors import UserError
+
+    path = tmp_path / "job.yaml"
+    state.save(path)
+    before = path.read_bytes()
+    state.set_many({"idea": "a fire sk-ant-" + "x" * 30})
+    with pytest.raises(OSError, match="API key") as e:
+        state.save()
+    assert isinstance(e.value, UserError) and path.read_bytes() == before and state.dirty

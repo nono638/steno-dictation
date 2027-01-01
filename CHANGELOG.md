@@ -4,6 +4,137 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 0.19.0 (2027-01-01)
+
+### Changed
+- A word to avoid now also rules out hyphenated words that contain it: avoiding "knife" also
+  rules out "knife-wielding". A required word still has to appear by itself.
+- Questions about replacing or deleting files, or renting a GPU, answer No (or Cancel) when Enter or Space
+  is pressed, so a second press of the key that opened them can't agree by accident.
+- Closing the app during an install or a download asks first.
+
+### Fixed
+**A safety check of the whole window** (fast clicks and key presses, and using the app while it's busy):
+- Opening a job file from Explorer while the app was asking something put the new job under the question:
+  the answer then renamed, overwrote, or recorded the wrong job, and in one case the app closed without a
+  word. The new job now waits until nothing is open.
+- A double-click no longer presses two buttons: on a trash button it deleted the next row too, on Install
+  it started and cancelled the install, and on Next it could press the next page's button.
+- Pressing Make on a slow or blocked network froze the window for up to 24 seconds. It now says what it's
+  checking, and can be cancelled.
+- Closing the app during a run left a frozen window for up to 16 seconds. The window goes
+  away at once now. Started again meanwhile, the app opens as soon as the old copy has finished (before,
+  nothing opened at all).
+- Typing was slow with a long pasted source (a second or more for each letter) or dozens of recordings.
+- Track progress and Play recordings took seconds, or minutes, to open with a hundred or more rows.
+- Long transcripts and PDFs froze the window while they were read and graded. Files that can't be a
+  transcript are refused, with the reason.
+- One damaged or locked file of a recording kept the app from starting.
+- A script whose file another program had locked could be saved over with a different script.
+- Review's list stopped answering if the job was saved by itself during "Discard your changes?".
+- "Don't save" didn't count if the job was saved by itself while the question was open.
+- A grade could be saved with the wrong score if its recording was made again during "How are you feeling?".
+- Changing the theme several times quickly froze the window for seconds.
+- An error that kept repeating opened a new window every time.
+- After the disk was full once, no run could start until the app was restarted.
+- Job files with absurdly large numbers froze the app.
+- A repeat number (seed) too long for the writer now gets a clear message (at most 18 digits).
+- A word-conflict warning could appear for words already removed, or for the last job.
+- Set up: "Check again" didn't check again, and Cancel couldn't stop a writer's download that had stalled.
+- Set up: an install whose result couldn't be saved left its row stuck. It says why now, and can be tried
+  again.
+- Rent a GPU: Enter in the key box opened a web page instead of checking the key.
+- Settings: moving the jobs folder after a move that was cut short was refused. It carries on now, and
+  keeps any file it doesn't recognise.
+- Closing the app during a writer's download could end in a Windows error.
+
+**A check of every part of the program** (about 29,000 small deliberate mistakes put into the code, to
+see which ones the tests miss; looking into those turned up these):
+
+*Grading*
+- Right answers that counted as errors: ordinals and fractions ("3rd" for "third"), "a hundred" for 100,
+  decimals ("three point five"), "two and a half", decades ("the eighties"), numbers said one digit at a
+  time (911, phone numbers), long numbers in words, and an "and" inside a number ("two hundred and five").
+- A name said aloud next to the same speaker's label ("Ready, Mr. Harris?" before "MR. HARRIS:") could be taken for
+  the label: even a perfect copy could get errors. A label with its colon missing, or left out,
+  costs what it should now.
+- A space inside "$ 5", "10 %", or "p. m." could cost an error under some rules of your own choice.
+- A decimal point could count as a period, and words in single quotes as different words.
+- Time stamps in the margin past 1:00 or with AM and PM, and the page number on a short last page, were
+  read as words. A line said three times could be taken for a page heading and dropped.
+- Word files: text that was hidden, moved away, or in a table inside a table could be read twice or
+  when it shouldn't be. RTF: accented letters and curly quotes came out wrong from some programs, and a
+  plain text file named .rtf lost its line breaks.
+- A damaged or password-locked Word or PDF file gets a plain message.
+
+*Writing scripts*
+- A script shortened to length could end on a question with no answer.
+- Questions and answers the writer had numbered or put in a bulleted list were lost, and `*stars*`
+  around a word stayed in the script.
+- "BY MR. ..." before "No questions", and a witness with no name, were handled wrongly.
+- Web pages that don't use the usual character set came out with "�" in them. Damaged files, empty pages, and
+  mistyped addresses get a plain message.
+- More of the brief failures of the writer (Ollama) are tried again.
+- RTF files as source material: an emoji or a Mac's letters stopped the run, and plain text named .rtf
+  lost its line breaks.
+
+*Recordings and videos*
+- `steno take`: an MP3 or video that was open in another program when its recording was made again stayed
+  the old one. It's replaced the next time.
+- Two recording folders sharing one MP3 and video (a copy made by hand): when the recording in one was
+  made again under a new name, the files the other still used were deleted.
+- A disk that filled up could leave a good file cut short.
+- "1:60.0" is now "2:00.0" in lengths.
+- "Try again by itself" switched off didn't count for recordings with a video.
+- The speech check counted many numbers that were read perfectly ("50%", "3.5", "$1,250", "8:30 a.m.") as
+  wrong words, so reports said the voice was heard less well than it was.
+- A repeat number (seed) below zero made every recording fail, after the scripts were written.
+- Checks before a run: they counted the voices' download at twice its size, and warned that the graphics
+  card was busy when it wasn't going to be used. The downloads and the recordings now have to fit on the
+  disk together, and a slow connection is no longer called offline.
+
+*Rented GPUs*
+- The cost shown was sometimes too low: recordings that failed or finished between two looks, that
+  were forgotten while the computer was asleep, or that were cancelled at the end weren't all counted.
+- Cancelling is tried again after a dropped connection, and one leftover that can't be put right no
+  longer keeps the others from being switched off.
+- A speech check that failed partway was paid for twice.
+- An antivirus or another program holding the app's own files for a moment no longer stops a run, or loses
+  a result that was just paid for.
+- Work that RunPod doesn't end at its time limit is cancelled after two minutes, not an hour, and counted whole.
+
+*The window*
+- Quick start could replace a set of recordings whose name started with "quick" without asking.
+- More questions that delete, replace, or close something now answer No when Enter is pressed: making
+  recordings again from Quick start, closing the app during a run, a changed script, resetting the panels, and removing what's on RunPod.
+- Settings: after moving the jobs folder, files that couldn't be copied were called leftovers
+  that are safe to delete. They're named now, and it says to copy them first.
+- Cancelling a move of the jobs folder could fail on a read-only or open file.
+- Opening a recording's file or summary that's gone gives a message.
+- Starting the app twice while the old copy was still closing opened two windows after 30 seconds.
+- A job double-clicked in Explorer while the app asked about unsaved changes on closing was forgotten. It opens now.
+- Two tags that swap names, saved again after a failed save, were swapped back on some results.
+- A required word's count left blank showed nothing while the job kept the old number.
+- View → Theme shows the theme chosen in Settings.
+- Set up says the right thing about the pictures' size, and shows only what's needed with a rented GPU.
+- A job with an API key pasted into its text isn't saved until the key is taken out. It was saved, in a file
+  people share, and the app then refused to open it.
+- A move of the jobs folder that was cut short goes on from there, whatever the folder's name.
+- Uninstalling keeps files that a cut-short move of the jobs folder had set aside.
+- A report of a problem could contain the name of your Windows user folder.
+
+*The command line*
+- `steno generate` without `--out` replaced the last script, and with a folder for `--out` lost the script.
+- `steno generate` finds out that its file can't be written before the writing, not after, and then
+  the script isn't lost.
+- `steno batch` saves whole paths with its recordings, so that job opens from anywhere. Job files saved as
+  UTF-16 or in older Windows text open too.
+- "Https://" with a capital is a web address, not text to write about.
+- An option given twice (`--set`, `--voices`) kept only the last one.
+- `steno video --out` was ignored, and `steno generate --include` didn't split words at commas.
+- Speeds and percentages that make no sense, missing files, and an `--out` that can't be used are refused
+  with the reason, before anything is made.
+
 ## 0.18.0 (2026-12-31)
 
 ### Added

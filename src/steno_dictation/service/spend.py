@@ -25,7 +25,7 @@ from pathlib import Path
 
 from steno_dictation import _paths
 from steno_dictation.errors import UserError
-from steno_dictation.fileio import atomic_write_text
+from steno_dictation.fileio import REPLACE_WAITS_S, atomic_write_text
 from steno_dictation.service.locks import FileLock, LockBusy
 
 log = logging.getLogger("steno.runpod")
@@ -63,13 +63,25 @@ def used() -> bool:
     return ledger_path().exists() or (folder() / "open-jobs.json").exists()
 
 
+def _read(path: Path) -> str:
+    """The text of one of the files. Antivirus or a backup may have it open for a moment (as in
+    ``fileio``): given up on at once, ``remember`` would start the open list over without the
+    other jobs, and ``add`` would leave out what was just spent."""
+    for wait in REPLACE_WAITS_S:
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            time.sleep(wait)
+    return path.read_text(encoding="utf-8")
+
+
 # --- spending ------------------------------------------------------------------------------------
 def _ledger() -> list[dict]:
     path = ledger_path()
     if not path.exists():
         return []
     try:
-        runs = json.loads(path.read_text(encoding="utf-8"))["runs"]
+        runs = json.loads(_read(path))["runs"]
         for r in runs:
             float(r["when"]), float(r["dollars"])
         return runs
@@ -124,7 +136,7 @@ def last_run() -> dict | None:
 # --- open jobs -----------------------------------------------------------------------------------
 def open_jobs() -> list[dict]:
     try:
-        jobs = json.loads((folder() / "open-jobs.json").read_text(encoding="utf-8"))["jobs"]
+        jobs = json.loads(_read(folder() / "open-jobs.json"))["jobs"]
         return [j for j in jobs if isinstance(j, dict) and j.get("token") and j.get("endpoint")]
     except FileNotFoundError:
         return []
@@ -187,7 +199,7 @@ def saved_choices() -> dict:
     from steno_dictation.service import runpod
 
     try:
-        saved = json.loads((folder() / "choices.json").read_text(encoding="utf-8"))
+        saved = json.loads(_read(folder() / "choices.json"))
     except (OSError, ValueError):
         saved = None
     return runpod.choices(saved if isinstance(saved, dict) else None)

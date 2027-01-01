@@ -358,7 +358,7 @@ class OllamaProvider:
             ) from e
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
             raise LLMUnavailable(NOT_RUNNING.format(host=self.host)) from e
-        except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError) as e:
+        except httpx.TransportError as e:  # a read or write failed, a proxy refused, ...
             raise _Transient(f"the connection dropped: {type(e).__name__}") from e
         if not final:
             raise _Transient("the reply ended early")

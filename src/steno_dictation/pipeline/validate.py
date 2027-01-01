@@ -7,6 +7,7 @@ Two independent measurements:
 The ASR side also finds gaps: key words in a row it didn't hear (a warning, never a failure).
 """
 
+import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -138,6 +139,21 @@ def _key_lines(take: Take) -> list[int]:
     return lines
 
 
+_REST_OF_WORD = re.compile(r"%|[.,:/]\w")
+
+
+def whole_words(heard: list[tuple[float, float, str]]) -> list[tuple[float, float, str]]:
+    """Whisper's words with the pieces of a number or abbreviation together again: it cuts "3.5"
+    into "3" and ".5", "50%" into "50" and "%", and "a.m." into "a" and ".m."."""
+    out: list[tuple[float, float, str]] = []
+    for s, e, w in heard:
+        if out and _REST_OF_WORD.match(w):
+            start, _, first = out.pop()
+            s, w = start, first + w
+        out.append((s, e, w))
+    return out
+
+
 def check_heard(take: Take, heard: list[tuple[float, float, str]]) -> HeardCheck:
     """Place the answer key's word counts at the times ASR heard them, and find the gaps.
 
@@ -164,7 +180,7 @@ def check_heard(take: Take, heard: list[tuple[float, float, str]]) -> HeardCheck
                 word_of += [len(words)] * len(p)
                 words.append((w, u.turn_index))
     hyp, hyp_t = [], []
-    for s, e, w in heard:
+    for s, e, w in whole_words(heard):
         for tok in normalize_words(w):
             hyp.append(tok)
             hyp_t.append((s + e) / 2)

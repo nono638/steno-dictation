@@ -64,10 +64,10 @@ def text(g: Grade, title: str = "") -> str:
     return "\n".join(lines) + "\n"
 
 
-def _marked(g: Grade, c: dict) -> str:
-    """The transcript as HTML with every mark in place."""
+def _marked(g: Grade, c: dict, marks: list[Mark]) -> str:
+    """The transcript as HTML with every one of ``marks`` in place."""
     out, pos = [], 0
-    for m in sorted(g.marks, key=lambda m: (m.attempt_span[0], m.attempt_span[1])):
+    for m in sorted(marks, key=lambda m: (m.attempt_span[0], m.attempt_span[1])):
         s, e = m.attempt_span
         if s < pos:  # overlaps the last mark (rare): show it as a note at the end of it
             s = e = max(pos, e)
@@ -93,13 +93,23 @@ def _marked(g: Grade, c: dict) -> str:
 
 
 def html_page(g: Grade, title: str = "", when: datetime | None = None,
-              colors: dict | None = None, header: bool = True) -> str:  # fmt: skip
-    """``header``: the title, rules, score, and notes on top (the app shows those itself)."""
+              colors: dict | None = None, header: bool = True,
+              most: int | None = None) -> str:  # fmt: skip
+    """``header``: the title, rules, score, and notes on top (the app shows those itself).
+    ``most``: mark only that many differences (and say so); the transcript is always whole."""
     c = {**LIGHT, **(colors or {})}
     verdict_color = c["pass"] if g.passed else c["fail"]
+    marks = g.marks[:most]
+    left_out = (
+        f"<p><b>There are too many errors to show them all here: only the first {len(marks):,} "
+        "differences are marked. The score counts every one, and so does the printable copy you "
+        "can open once this result is saved.</b></p>"
+        if len(marks) < len(g.marks)
+        else ""
+    )
     rows = "".join(
         f"<tr><td style='color:{c['error']}'>{m.n}</td><td>{escape(_describe(m))}</td></tr>"
-        for m in g.marks
+        for m in marks
         if m.counted
     )
     by_kind = ", ".join(f"{KINDS[k].lower()} {n}" for k, n in g.by_kind().items())
@@ -120,7 +130,8 @@ def html_page(g: Grade, title: str = "", when: datetime | None = None,
 <p style="color:{c["muted"]}">Red underline: what you wrote that's wrong; green [brackets]: what
 the answer key has; red strike-through: an added word; dotted gray: a difference that isn't
 counted with these rules. Numbers count the errors.</p>
+{left_out}
 <div style="font-family: Consolas, 'Courier New', monospace; font-size: 11pt; line-height: 160%;
-border: 1px solid {c["border"]}; padding: 10px">{_marked(g, c)}</div>
+border: 1px solid {c["border"]}; padding: 10px">{_marked(g, c, marks)}</div>
 {f"<h3>Errors</h3><table cellpadding='3'>{rows}</table>" if rows else "<h3>No errors.</h3>"}
 </body></html>"""

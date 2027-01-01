@@ -46,7 +46,8 @@ saved scores over time. See *Grading your transcript*.
 - **Several scripts on one topic**: Write script → **How many** (each script has new names, events,
   and dates).
 - **Vocabulary**: Pick a topic → **Words** → **Must include** makes every script use them (any
-  form: *testify* also matches *testified*, *testimony*). **Must avoid** keeps words out.
+  form: *testify* also matches *testified*, *testimony*). **Must avoid** keeps words out,
+  hyphenated words that contain them too (*knife* also rules out *knife-wielding*).
 - **Your own material**: Pick a topic → **Source material** (a web page, a file, or pasted text).
   The writer uses it as inspiration, or retells it closely, always in its own words.
 

@@ -6,6 +6,7 @@ missing: a recording won't start from a script that breaks the word rules)."""
 import json
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import QMessageBox, QPlainTextEdit, QVBoxLayout, QWidget
@@ -163,24 +164,47 @@ class ScriptViewer(QWidget):
     def modified(self) -> bool:
         return self.path is not None and self.text.toPlainText() != self._shown
 
-    def set_path(self, path: Path | None) -> bool:
-        """Show another script. Returns False if the user kept unsaved edits instead."""
+    def set_path(self, path: Path | None, quiet: bool = False) -> bool:
+        """Show another script. Returns False if the user kept unsaved edits instead, or its
+        file can't be read (the problem is shown unless ``quiet``)."""
         if path == self.path:
             return True
-        if self.modified and QMessageBox.question(
-                self, "Unsaved changes", f"Discard your changes to {self.path.parent.name}?"
-        ) != QMessageBox.StandardButton.Yes:  # fmt: skip
+        if self.modified and not self._ask(
+            "Unsaved changes", f"Discard your changes to {self.path.parent.name}?"
+        ):
             return False
-        self.path = Path(path) if path else None
-        self.reload()
-        return True
+        return self._show(Path(path) if path else None, quiet)
+
+    def _ask(self, title: str, text: str) -> bool:
+        """A yes or no question about the script shown. While it's open another job may open:
+        this viewer may be gone then, or show another script, and Yes wasn't about that. The
+        question belongs to the main window: a window that's deleted takes its open question
+        along, which crashes the program. No is what Enter or Space picks: Yes loses a text."""
+        window, path = self, self.path
+        while window.parentWidget() is not None:  # (a floating panel's own is the main window)
+            window = window.parentWidget()
+        sb = QMessageBox.StandardButton
+        yes = QMessageBox.question(window, title, text, sb.Yes | sb.No, sb.No) == sb.Yes
+        return yes and shiboken6.isValid(self) and self.path == path
 
     def reload(self) -> None:
-        self._disk = ""
-        m = {}
-        if self.path and self.path.exists():
-            self._disk = read_script(self.path)
-            m = script_meta(self.path)
+        self._show(self.path)
+
+    def _show(self, path: Path | None, quiet: bool = False) -> bool:
+        """Show the script at ``path`` as its file has it. If the file can't be read (another
+        program has it locked), what's shown stays, name and text together."""
+        disk, m = "", {}
+        if path and path.exists():
+            try:
+                disk = read_script(path)
+            except OSError as e:
+                if not quiet:
+                    from steno_dictation.gui.problems import show_problem
+
+                    show_problem(self, "Can't read the script", e)
+                return False
+            m = script_meta(path)
+        self.path, self._disk = path, disk
         name = self.path.parent.name if self.path else ""
         self.title.setText(f"{name}: {m['caption']}" if m.get("caption") else name)
         self.meta.setText(meta_line(m))
@@ -203,6 +227,7 @@ class ScriptViewer(QWidget):
         self.text.setPlaceholderText("Pick a script on the left." if self.path is None else "")
         self._update()
         self._check_words()
+        return True
 
     def _disk_maybe_changed(self) -> None:
         if not self.path or self.modified:
@@ -212,7 +237,7 @@ class ScriptViewer(QWidget):
         except OSError:
             return
         if now != self._disk:  # rewritten by a run or another viewer
-            self.reload()
+            self._show(self.path, quiet=True)
 
     def save(self) -> bool:
         """True once the edits are on disk; False if there was nothing to save there, the
@@ -225,10 +250,10 @@ class ScriptViewer(QWidget):
         try:
             self.state.check_can_save()  # the jobs folder is being moved
             on_disk = read_script(self.path) if self.path.exists() else ""
-            if on_disk != self._disk and QMessageBox.question(
-                self, "The script changed", "This script's file changed since you opened it. "
-                "Replace it with your version?",
-            ) != QMessageBox.StandardButton.Yes:  # fmt: skip
+            if on_disk != self._disk and not self._ask(
+                "The script changed",
+                "This script's file changed since you opened it. Replace it with your version?",
+            ):
                 return False
             atomic_write_text(self.path, self.text.toPlainText())
         except OSError as e:

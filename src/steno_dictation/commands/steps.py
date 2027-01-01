@@ -16,6 +16,7 @@ from pathlib import Path
 from steno_dictation import layout
 from steno_dictation.commands.common import (
     add_llm_args,
+    check_limits,
     log,
     plain_failure,
     print_json,
@@ -208,6 +209,7 @@ def cmd_take(args) -> int:
                f"them on this computer. Use: steno make --script \"{args.script}\" "
                f"--wpm {args.wpm:g}")  # fmt: skip
         return 1
+    check_limits(args, "wpm", "noise_dbfs")
     import json
 
     from steno_dictation.bench.passages import passage_path
@@ -653,9 +655,9 @@ def cmd_video(args) -> int:
     ai = {"yes": True, "no": False, "auto": None}[args.ai_note]
     plain = {"scenes": []} if args.no_pictures else {}
     folders, wrong = _named(args.takes)
-    out = Path(args.out) if args.out and len(args.takes) == len(folders) == 1 else None
-    if out is not None and folders:
-        out = _file_named(out, layout.Take(folders[0]).video.name)
+    out = None
+    if args.out and len(folders) == 1:
+        out = _file_named(Path(args.out), layout.Take(folders[0]).video.name)
     if args.out and len(folders) > 1:
         say("(--out is for one recording: each of these videos goes with its own recording.)")
 
@@ -742,6 +744,7 @@ def add(sub) -> None:
     t.add_argument(
         "--voice",
         nargs="+",
+        action="extend",
         help="speaker=voice overrides, e.g. A=irish_f (an attorney goes by the name in the script)",
     )
     t.add_argument("--count-designations", action="store_true", help="count Q/A etc. as words")

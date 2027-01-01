@@ -103,12 +103,15 @@ def _write_wav(files: TakeFiles, audio: np.ndarray, sample_rate: int) -> bool:
     alone: the speech check saves a recording again, and on Windows replacing a WAV the
     Play recordings player has open fails (2026-11-11). New audio first removes this recording's MP3
     and video, so neither can stay beside the new answer key made from the old audio (when
-    MP3s or videos are off now, or making them fails); export or the run makes them again."""
-    wav = files.wav
+    MP3s or videos are off now, or making them fails); export or the run makes them again.
+    Outside a job, ones another program had open then are noted (``stale``), so the same audio
+    saved again after that program is closed replaces them (2027-01-01)."""
+    wav, stale = files.wav, files.details / "old-media"
     tmp = wav.with_name(f".{wav.stem}.{uuid.uuid4().hex[:8]}.tmp{wav.suffix}")
     try:
         sf.write(tmp, audio, sample_rate)
-        if wav.is_file() and filecmp.cmp(tmp, wav, shallow=False):
+        same = wav.is_file() and filecmp.cmp(tmp, wav, shallow=False)
+        if same and not stale.is_file():
             return False
         stuck = [p for p in (files.mp3, files.video) if not _movable(p)]
         if stuck and files.media_name:
@@ -117,17 +120,21 @@ def _write_wav(files: TakeFiles, audio: np.ndarray, sample_rate: int) -> bool:
         if not stuck:
             for old in (files.mp3, files.video):
                 old.unlink(missing_ok=True)
-        _replace(tmp, wav)  # waits a moment for antivirus or a sync program to let go
+        if not same:
+            _replace(tmp, wav)  # waits a moment for antivirus or a sync program to let go
         if stuck:  # outside a job the names are fixed: the new WAV is safe, the rest can't be
+            stale.write_text("made from earlier audio\n", encoding="utf-8")
             raise UserError(f"The new recording is saved ({wav.name}), but {stuck[0].name} is "
                             "still the old one: another program has it open. Close that program, "
                             "then make the recording again.")  # fmt: skip
+        stale.unlink(missing_ok=True)
         return True
     finally:
         tmp.unlink(missing_ok=True)
 
 
 def _fmt_s(s: float) -> str:
+    s = round(s, 1)  # first: 119.97 s is 2:00.0, not 1:60.0
     return f"{int(s // 60)}:{s % 60:04.1f}"
 
 

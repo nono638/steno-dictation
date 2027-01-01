@@ -4,12 +4,14 @@ against, the three grades and My rules, and saving. Shares gui_helpers' fixtures
 import json
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QWheelEvent
+from PySide6.QtWidgets import QFileDialog
 
 from gui_helpers import (  # noqa: F401
     _job_file,
@@ -97,7 +99,6 @@ def test_a_run_that_ends_keeps_the_recording_of_a_transcript_already_pasted(two)
 
 
 def test_going_back_to_an_answer_key_file_after_a_switch(two, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QFileDialog
 
     p, mine = two.page, tmp_path / "mine.txt"
     mine.write_text(VAN[:150], encoding="utf-8")
@@ -282,6 +283,9 @@ def test_ticking_speakers_again_brings_the_names_back(two):
     assert not p.names.isChecked()  # picking a grade ticks nothing by itself
     p._apply_rules(history.Rules(names=False))
     assert p.speakers.isChecked() and not p.names.isChecked()
+    p.speakers.setChecked(False)
+    p.speakers.setChecked(True)
+    assert not p.names.isChecked()  # these rules had none to bring back
 
 
 def test_the_pass_mark_is_for_every_grade_and_the_last_grade_is_remembered(two, qtbot):
@@ -452,3 +456,287 @@ def test_opening_a_file_can_be_undone_and_an_empty_one_changes_nothing(two, tmp_
     assert box.toPlainText() == "Q. Hello?\nA. Hi.\n"
     box.undo()
     assert box.toPlainText() == "what I typed"
+
+
+# --- from the 2026-12-31 mutation sweep: which recording ----------------------------
+def _run_ends(page) -> None:
+    page._run_changed(SimpleNamespace(active=True))
+    page._run_changed(SimpleNamespace(active=False))
+
+
+def _list_again(two) -> None:
+    two.win.navigate("results")
+    two.win.navigate("grade")
+
+
+def test_with_nothing_written_a_new_recording_is_picked_even_over_a_choice(two):
+    """They'll write from the one just made; a run that made nothing leaves the choice alone."""
+    p = two.page
+    _pick(p, two.fire)
+    _run_ends(p)
+    assert p.recording.currentData() == str(two.fire)
+    p._run_changed(SimpleNamespace(active=True))
+    newer = _rec(two.van.parents[4], two.win.state.get("name"), "newer", FIRE, made=4_000_000_000)
+    p._run_changed(SimpleNamespace(active=False))
+    assert p.recording.currentData() == str(newer)
+    assert "made Oct 02, 2096" in p.rec_info.text()
+
+
+def test_the_recording_a_transcript_matched_stays_picked(two):
+    p = two.page
+    p.transcript.setPlainText(FIRE)
+    p._settled()  # switched to it
+    _list_again(two)
+    assert p.recording.currentData() == str(two.fire)
+    p.notice.action.click()  # back to the other
+    _list_again(two)
+    assert p.recording.currentData() == str(two.van)
+    _rec(two.van.parents[4], two.win.state.get("name"), "newer", FIRE, made=4_000_000_000)
+    for _ in range(2):  # a newer one comes first in the list: still the one picked
+        _list_again(two)
+        assert p.recording.currentData() == str(two.van)
+
+
+def test_another_jobs_recording_stays_picked_even_as_the_newest_of_all(two):
+    p = two.page
+    newest = _rec(two.van.parents[4], "old-job", "newest", FIRE, made=4_000_000_000)
+    _list_again(two)
+    assert p.recording.currentData() == str(two.van)  # only this job's is picked for you
+    _pick(p, newest)
+    _list_again(two)
+    assert p.recording.currentIndex() == 0 and p.recording.currentData() == str(newest)
+
+
+def test_a_deleted_choice_stays_gone_until_another_is_picked(two):
+    import shutil
+
+    p = two.page
+    _pick(p, two.fire)
+    shutil.rmtree(two.fire)
+    p.transcript.setPlainText("Q. Too short to match?")
+    for _ in range(2):  # however often the list is made again
+        _list_again(two)
+        assert p.recording.currentIndex() == -1 and "isn't there any more" in p.why_not.text()
+    _pick(p, two.van)
+    assert p.why_not.isHidden()
+
+
+def test_cancelling_the_answer_key_dialog_goes_back_to_what_was_picked(
+    two, tmp_path, monkeypatch
+):  # fmt: skip
+    p = two.page
+    answers = [("", ""), (str(tmp_path / "my answer key.txt"), ""), ("", "")]
+    (tmp_path / "my answer key.txt").write_text(VAN, encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: answers.pop(0))
+
+    def other_key():
+        p.recording.setCurrentIndex(p.recording.findText("Another answer key file…"))
+        p.recording.activated.emit(p.recording.currentIndex())
+
+    _pick(p, two.fire)
+    other_key()
+    assert p.recording.currentData() == str(two.fire)
+    other_key()
+    assert p.recording.currentText() == "my (answer key file)"
+    other_key()
+    assert p.recording.currentText() == "my (answer key file)"
+    p.recording.setCurrentIndex(-1)  # nothing picked
+    p._recording, answers[:] = None, [("", "")]
+    other_key()
+    assert p.recording.currentIndex() == -1 and p._recording is None
+
+
+@pytest.mark.parametrize("other", ["a-job", "zz-job"])
+def test_recordings_with_the_same_name_are_told_apart_by_their_job(qtbot, tmp_path, other):
+    """Two jobs' recordings of one script: this job's is meant, though the other is newer, and
+    the notice says which job and names the other one."""
+    win = make_window(qtbot, tmp_path)
+    job = win.state.get("name")
+    _rec(tmp_path, job, "van", VAN)
+    fire = _rec(tmp_path, job, "fire", FIRE, made=1_700_000_000)
+    _rec(tmp_path, other, "fire", FIRE, made=1_800_000_000)
+    win.navigate("grade")
+    p = win.pages["grade"]
+    p.transcript.setPlainText(FIRE)
+    p._settled()
+    assert p.recording.currentData() == str(fire)
+    said = p.notice.text.text()
+    assert f"matches <b>fire ({job})</b>" in said and "instead of <b>van</b>" in said
+    assert f"It fits <b>fire ({other})</b> just as well" in said
+
+
+def test_an_answer_key_file_is_called_by_its_title(two, tmp_path, monkeypatch):
+    p, mine = two.page, tmp_path / "mine answer key.txt"
+    mine.write_text(VAN[:150], encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(mine), ""))
+    p.recording.setCurrentIndex(p.recording.count() - 1)
+    p.recording.activated.emit(p.recording.currentIndex())
+    p.transcript.setPlainText(FIRE)
+    p._settled()
+    said = p.notice.text.text()
+    assert "matches <b>fire</b>" in said and "instead of <b>mine</b>" in said
+    assert "just as well" not in said
+
+
+def test_going_back_to_an_older_pick_lasts(two):
+    p = two.page
+    _pick(p, two.fire)
+    p.transcript.setPlainText(VAN)
+    p._settled()
+    assert p.recording.currentData() == str(two.van)  # switched
+    p.notice.action.click()
+    _list_again(two)  # this job's newest isn't put back in its place
+    assert p.recording.currentData() == str(two.fire)
+
+
+def test_a_graded_recording_stays_picked_when_a_newer_one_is_made(two):
+    p = two.page
+    kept = p.recording.currentData()
+    text = FIRE if kept == str(two.fire) else VAN
+    p.transcript.setPlainText(text)
+    p.run_grade()
+    _rec(two.van.parents[4], two.win.state.get("name"), "newer", text, made=4_000_000_000)
+    _list_again(two)
+    assert p.recording.currentData() == kept
+
+
+def test_grade_my_transcript_keeps_the_recording_it_was_pressed_on(two):
+    """An earlier transcript may still be in the box: it's only said to match another."""
+    p = two.page
+    p.transcript.setPlainText(VAN)
+    p._settled()
+    two.win.state.request_grade(two.fire)
+    p.shown()
+    assert p.recording.currentData() == str(two.fire)
+    assert "looks like <b>van" in p.notice.text.text() and not p.notice.isHidden()
+    p.shown()  # asked once: coming back later doesn't pick it again
+    assert p.recording.currentData() == str(two.fire)
+    _pick(p, two.van)
+    p.shown()
+    assert p.recording.currentData() == str(two.van)
+
+
+def test_an_answer_key_file_that_fits_is_kept(two, tmp_path, monkeypatch):
+    p, mine = two.page, tmp_path / "from my teacher.txt"
+    mine.write_text(VAN, encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(mine), ""))
+    p.recording.setCurrentIndex(p.recording.count() - 1)
+    p.recording.activated.emit(p.recording.currentIndex())
+    p.transcript.setPlainText(VAN)
+    p._settled()  # the recording of the same script fits just as well
+    assert p.recording.currentData() == str(mine) and p.notice.isHidden()
+
+
+def test_the_notice_stays_while_its_true_and_no_longer(two):
+    p = two.page
+    p.transcript.setPlainText(FIRE)
+    p._settled()
+    p.transcript.setPlainText(FIRE.replace("old radio", "older radio"))
+    p._settled()  # still matches: still says it switched
+    assert "matches <b>fire" in p.notice.text.text() and not p.notice.isHidden()
+    p.transcript.setPlainText(VAN)
+    _pick(p, two.fire)
+    assert "looks like <b>van" in p.notice.text.text() and not p.notice2.isHidden()
+    p.transcript.setPlainText(VAN.splitlines()[0])  # too little left to tell
+    p._settled()
+    assert p.notice.isHidden() and p.notice2.isHidden()
+
+
+def test_grade_says_what_is_missing(qtbot, tmp_path):
+    """The line under Grade, and whether the button works."""
+    win = make_window(qtbot, tmp_path)
+    win.navigate("grade")
+    p = win.pages["grade"]
+    assert p.why_not.text() == "Paste or open your transcript." and not p.grade_btn.isEnabled()
+    p.transcript.setPlainText(VAN)
+    assert p.why_not.text() == "Pick the recording you wrote from, in step 1."
+    assert not p.grade_btn.isEnabled()  # no recording at all: nothing to look through
+    _rec(tmp_path, "old-job", "fire", FIRE)
+    _list_again(SimpleNamespace(win=win))
+    assert p.recording.currentIndex() == -1 and p.grade_btn.isEnabled()  # it can be looked for
+    van = _rec(tmp_path, win.state.get("name"), "van", VAN)
+    _list_again(SimpleNamespace(win=win))
+    assert p.recording.currentData() == str(van)
+    assert p.why_not.isHidden() and p.why_not.text() == "" and p.grade_btn.isEnabled()
+    p._set_reading(object())
+    assert p.why_not.text() == "Reading the file… Press Clear to stop."
+    assert not p.grade_btn.isEnabled()
+
+
+def test_opening_a_long_file_keeps_the_keyboard_off_clear(two, tmp_path, qtbot, monkeypatch):
+    """Open and Grade are off while it's read: a second Space would press Clear instead."""
+    from steno_dictation.gui.pages import grade
+
+    monkeypatch.setattr(grade, "run_in_background", lambda fn, done: None)
+    two.win.show()
+    two.win.activateWindow()
+    p = two.page
+    for w in (p.open_btn, p.grade_btn):
+        p._set_reading(None)
+        p.transcript.setPlainText(VAN)
+        w.setFocus()
+        qtbot.waitUntil(w.hasFocus, timeout=5000)
+        p.load_file(tmp_path / "long.pdf")
+        assert p.focusWidget() is p.transcript and p.transcript.isReadOnly()
+    p._set_reading(None)
+    p.recording.setFocus()
+    p.load_file(tmp_path / "long.pdf")  # dropped on the box: the keyboard stays where it was
+    assert p.focusWidget() is p.recording
+
+
+# --- from the 2026-12-31 mutation sweep: the grades ----------------------------
+def test_miss_for_ms_counts_only_when_its_box_is_ticked(two):
+    p = two.page
+    assert not p.titles.isChecked() and p.rules().variants  # as on certification exams
+    p.titles.setChecked(True)
+    assert not p.rules().variants and p._tile == "custom"
+    p.select_tile("balanced")
+    assert not p.titles.isChecked()
+    p.select_tile("custom")
+    assert p.titles.isChecked() and not p.rules().variants
+
+
+def test_my_rules_are_only_the_ones_ticked_by_hand(two):
+    p = two.page
+    p.transcript.setPlainText(SLIPPED)
+    p.run_grade()
+    for key in ("balanced", "words", "exam"):
+        p.select_tile(key)
+        assert p._mine is None and p.tiles["custom"].isHidden()
+        assert [k for k, t in p.tiles.items() if t.isChecked()] == [key]
+    p.select_tile("custom")  # there are none yet: nothing changes
+    assert p._tile == "exam"
+    p.numbers.setChecked(not p.numbers.isChecked())
+    mine = p._mine
+    assert mine == p.rules() and not p.tiles["custom"].isHidden()
+    p.select_tile("words")
+    assert p._mine == mine  # picking a grade leaves them
+
+
+def test_the_result_names_the_job_and_says_a_mismatch_once(two):
+    p = two.page
+    p.transcript.setPlainText(VAN)
+    _pick(p, two.fire)
+    p.run_grade()
+    assert p.against.text() == "Checked against <b>fire</b> · old-job"
+    assert "more than half the words differ" in p.mismatch.text.text()
+    assert "More than half" not in p.notes.text.text()  # the same thing, in the notes
+    assert "fire" not in p.view.toPlainText().splitlines()[0]  # the page's heading has it
+    g = p._grade
+    p._grade = None
+    notes = ["More than half the words differ.", "The transcript stops early."]
+    p._analysis = SimpleNamespace(mismatched=True, grade=lambda rules: replace(g, notes=notes))
+    p._render()
+    assert p.notes.text.text() == "The transcript stops early."
+
+
+def test_pressing_grade_again_is_a_new_try_and_coming_back_isnt(two):
+    p = two.page
+    p.transcript.setPlainText(VAN)
+    p.run_grade()
+    p.save_result()
+    (first,) = history.attempts()
+    _list_again(two)  # nothing changed: still the saved result
+    assert p.save_btn.text() == "Saved" and p._attempt.folder == first.folder
+    p.run_grade()  # Grade pressed again: a new try, to save on its own
+    assert p.save_btn.text() == "Save to my progress" and p.save_btn.isEnabled()

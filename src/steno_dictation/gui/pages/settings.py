@@ -72,6 +72,21 @@ class _MoveDialog(QDialog):
 THEMES = (("system", "Same as Windows"), ("light", "Light"), ("dark", "Dark"))
 
 
+def _left_behind(moved, source: Path, dest: Path) -> str:
+    """What to do about the old files that are still there after a move. Some may be the only
+    copy: saved during the move, and not copied (2027-01-01)."""
+    if only := [str(f.relative_to(source)) for f in moved.not_copied]:
+        names = ", ".join(only[:5]) + (f", and {len(only) - 5} more" if only[5:] else "")
+        return (f" But {len(only)} file(s) saved during the move couldn't be copied: {names}. "
+                f"Copy them from {source} to the same place in {dest} before you delete the "
+                "old folder.")  # fmt: skip
+    if moved.left_behind:
+        return (
+            f" {len(moved.left_behind)} old file(s) couldn't be deleted; delete {source} yourself."
+        )
+    return ""
+
+
 @register
 class SettingsPage(Page):
     page_id = "settings"
@@ -90,7 +105,7 @@ faster.
 **Where jobs are saved**: every job's scripts, recordings, and videos, and your grades, in a
 folder OneDrive doesn't sync (recordings take gigabytes). Jobs from earlier versions in
 Documents stay there until you move them; *Move my jobs* copies everything, checks it, and
-only then deletes the old folder. The app then starts again to use the new folder.
+only then deletes the old folder. The app then closes: open it again to use the new folder.
 
 **Earlier scripts** are the scripts of past sessions. They stay on disk until this setting
 deletes them (checked each time the app starts). Recordings are never deleted.
@@ -438,7 +453,7 @@ for those steps."""
     def _theme(self, i: int) -> None:
         mode = THEMES[i][0]
         self.state.settings["theme"] = mode
-        THEME.apply(mode)
+        THEME.apply_soon(mode)
 
     def _commercial(self, on: bool) -> None:
         self.state.settings["commercial"] = on
@@ -473,7 +488,13 @@ for those steps."""
         from steno_dictation.gui import state as state_mod
 
         folder = state_mod.OUTPUT_DIR / "jobs"
-        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:  # its drive isn't connected, say
+            from steno_dictation.gui.problems import show_problem
+
+            show_problem(self, "Can't open the jobs folder", e)
+            return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     # --- where jobs are saved (2026-11-11: out of OneDrive) ----------------------------------
@@ -581,14 +602,20 @@ for those steps."""
         from steno_dictation import jobsfolder
 
         source = self._jobs_folder()
-        why = ("Recordings are being made. Move the jobs folder when the run has finished."
-               if self.state.locked else jobsfolder.problem(source, dest))  # fmt: skip
+        setup = getattr(self.window(), "pages", {}).get("setup")
+        if self.state.locked:
+            why = "Recordings are being made. Move the jobs folder when the run has finished."
+        elif setup is not None and setup.downloading():  # the app closes after the move
+            why = ("Set up is still installing or downloading. Move the jobs folder when that's "
+                   "done, because the app closes afterwards.")  # fmt: skip
+        else:
+            why = jobsfolder.problem(source, dest)
         if why or self._moving is not None:
             self.move_status.setText(why or "")
             self.move_status.setProperty("tone", "danger")
             self.move_status.setVisible(bool(why))
             return False
-        if not self._keep_script_edits():
+        if not self._keep_script_edits() or self.state.locked or self._moving is not None:
             return False
         self._moving = threading.Event()
         self.state.hold_saves(True)
@@ -622,19 +649,21 @@ for those steps."""
         from steno_dictation.gui.app import commit_typing
 
         commit_typing()
-        viewers = getattr(self.window(), "viewers", list)()
-        edited = [v for v in viewers if v.modified]
-        if not edited:
+
+        def edited():
+            return [v for v in getattr(self.window(), "viewers", list)() if v.modified]
+
+        if not edited():
             return True
         sb = QMessageBox.StandardButton
         r = QMessageBox.question(
             self, "Unsaved script edits",
             "A script has edits that aren't saved. Save them before your jobs are moved?",
             sb.Save | sb.Discard | sb.Cancel)  # fmt: skip
-        if r == sb.Save:
-            return all([v.save() for v in edited])
+        if r == sb.Save:  # as they are now: one may have been closed while the question was open
+            return all([v.save() for v in edited()])
         if r == sb.Discard:
-            for v in edited:
+            for v in edited():
                 v.reload()
             return True
         return False
@@ -687,8 +716,9 @@ for those steps."""
         recent = self.state.settings.get("recent_jobs", [])
         self.state.settings["recent_jobs"] = [str(jobsfolder.rebase(Path(p), source, dest))
                                               for p in recent]  # fmt: skip
-        left = (f" {len(result.left_behind)} old file(s) couldn't be deleted; delete {source} "
-                "yourself." if result.left_behind else "")  # fmt: skip
+        aside = (f" Files left by an earlier move that was cut short are in {result.set_aside}; "
+                 "delete it if you don't need them." if result.set_aside else "")  # fmt: skip
+        left = _left_behind(result, source, dest) + aside
         self.move_status.setProperty("tone", "success")
         self.move_status.setText(f"Your jobs are now in {dest}.{left} Close the app and open "
                                  "it again to use the new folder.")  # fmt: skip

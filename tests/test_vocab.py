@@ -2,6 +2,7 @@ import pytest
 
 from steno_dictation.errors import UserError
 from steno_dictation.vocab import KeywordRule, check_keywords, expand, families
+from steno_dictation.vocab.check import conflicts
 
 
 def test_any_form_expands_to_the_same_family():
@@ -147,6 +148,9 @@ def test_a_word_list_that_cant_be_downloaded_is_a_plain_message(no_word_list, mo
     ("Lt. Moore", "Lt. Moore, then Lt Moore.", ["Lt. Moore", "Lt Moore"]),
     ("J.R. Ewing", "J.R. Ewing left.", ["J.R. Ewing"]),
     ("Dr. Bell", "Dr. Bell and Dr Bell.", ["Dr. Bell", "Dr Bell"]),
+    ("Dr Bell", "Dr. Bell and Dr Bell.", ["Dr. Bell", "Dr Bell"]),
+    ("Ulysses S Grant", "Ulysses S. Grant won.", ["Ulysses S. Grant"]),
+    ("no Bell", "He said no. Bell left.", []),  # not an initial or a title
     ("blood spatter", "There was blood. Spatter covered the wall.", []),  # two sentences
 ])  # fmt: skip
 def test_apostrophes_and_abbreviations_are_found_as_written(term, text, found):
@@ -168,3 +172,46 @@ def test_apostrophes_and_abbreviations_are_found_as_written(term, text, found):
 def test_marks_around_a_word_dont_hide_it(word, text, found):
     """2026-12-30: a forbidden word before "--" was recorded; a required "drivers'" refused."""
     assert expand(word).find(text) == found
+
+
+@pytest.mark.parametrize("word, text, found", [
+    ("knife", "The knife-wielding man had a knife.", ["knife-wielding", "knife"]),
+    ("knife", "A Pocket-Knife, and two jack-knives.", ["Pocket-Knife", "jack-knives"]),
+    ("lantern", "the jack-o'-lantern's light", ["jack-o'-lantern's"]),
+    ("side", "a driver's-side-door dent", ["driver's-side-door"]),
+    ("knife", "it--knife and all--was gone", ["knife"]),  # a dash isn't a hyphen
+    ("blood spatter", "a blood-spatter-covered wall", ["blood-spatter-covered"]),
+    ("clock", "at nine o'clock", []),
+    ("knife", "the penknife-shaped key", []),  # only a whole part of the word counts
+])  # fmt: skip
+def test_a_word_to_avoid_counts_inside_a_hyphenated_word(word, text, found):
+    """Noah, 2026-12-31: avoiding "knife" also disallows "knife-wielding"."""
+    assert KeywordRule(word, exclude=True).family().find(text) == found
+
+
+def test_a_required_word_must_still_appear_by_itself():
+    text = "The knife-wielding man."
+    required, avoided = KeywordRule("knife"), KeywordRule("knife", exclude=True)
+    assert check_keywords(text, [required]).missing == [("knife", 0, 1)]
+    assert check_keywords(text, [avoided]).forbidden == {"knife": ["knife-wielding"]}
+
+
+def test_an_unchecked_form_is_allowed_in_a_hyphenated_word_too():
+    rule = KeywordRule("knife", exclude=True, removed_forms=("knives",))
+    assert rule.family().find("jack-knives and a jack-knife") == ["jack-knife"]
+
+
+def test_requiring_a_hyphenated_word_with_an_avoided_one_in_it_is_a_conflict():
+    assert conflicts(["knife-wielding"], ["knife"]) == [("knife-wielding", "knife")]
+    assert conflicts(["knife"], ["knife-wielding"]) == []
+
+
+def test_word_families_can_be_asked_for_from_any_thread():
+    """The word list works only on the thread that opened it."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    words = ["harvest", "lantern", "whisper"]
+    first = expand(words[0]).forms
+    with ThreadPoolExecutor(1) as pool:
+        others = list(pool.map(lambda w: expand(w).forms, words[1:]))
+    assert all(f"{w}s" in forms for w, forms in zip(words, [first, *others], strict=True))

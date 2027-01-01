@@ -18,9 +18,13 @@ def _replace(src: Path, dest: Path) -> None:
             os.replace(src, dest)
             return
         except PermissionError:
-            if wait is None:
+            if wait is None or _read_only(dest):  # that doesn't pass by waiting
                 raise
             time.sleep(wait)
+
+
+def _read_only(path: Path) -> bool:
+    return Path(path).is_file() and not os.access(path, os.W_OK)
 
 
 @contextmanager

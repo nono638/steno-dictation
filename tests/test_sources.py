@@ -326,6 +326,7 @@ def test_a_redirect_to_a_public_host_is_followed_and_reported_as_the_origin(net)
     [(404, "there is no page at .*error 404.*Check the address"),
      (410, "there is no page at .*error 410"),
      (400, "wouldn't send .*error 400"),
+     (451, "wouldn't send .*error 451"),
      (401, "won't give .*error 401.*login"),
      (403, "won't give .*error 403.*login")],
 )  # fmt: skip
@@ -785,6 +786,7 @@ def system_proxies(monkeypatch):
      ({"https": "proxy.school:8080"}, "https://intranet/", None),  # bypassed
      ({}, "https://example.com/", None),
      ({"http": "https://secure.proxy:443"}, "http://example.com/", "https://secure.proxy:443"),
+     ({"http": "a:80", "https": "b:80"}, "http://example.com/", "http://a:80"),  # each its own
      ({"http": "plain.proxy:80"}, "ftp://example.com/", "http://plain.proxy:80")],
 )  # fmt: skip
 def test_the_system_proxy_setting_is_read(system_proxies, setting, url, want):
@@ -858,3 +860,89 @@ def test_a_saved_page_is_read_in_its_own_character_set(tmp_path, charset, says):
     page.write_bytes(f"<html><head>{says}</head><body>{body}</body></html>".encode(charset))
     text = sources.read_file(page).text
     assert name in text and "“it’s over”" in text and "café" in text and "�" not in text
+
+
+# --- found in the mutation sweep of 2026-12-31 -----------------------------------------------
+@pytest.mark.parametrize("address, public", [
+    ("::ffff:93.184.216.34", True), ("::ffff:10.0.0.1", False), ("fe80::1%12", False),
+])  # fmt: skip
+def test_an_ipv6_spelling_of_an_address_is_judged_by_what_it_is(net, address, public):
+    net.dns["example.com"] = [address]
+    net.routes["https://example.com/a.txt"] = httpx.Response(
+        200, text="Some testimony.", headers={"content-type": "text/plain"}
+    )
+    if public:
+        assert fetch_url("https://example.com/a.txt").text == "Some testimony."
+    else:
+        with pytest.raises(SourceError, match="its own network"):
+            fetch_url("https://example.com/a.txt")
+        assert net.requests == []
+
+
+CURLY = "The witness didn’t recall the café’s name, she said, and nobody asked her twice."
+
+
+@pytest.mark.parametrize("encoding, header, meta", [
+    ("cp1252", "text/html", ""), ("cp1252", "text/html; charset=ISO-8859-1", ""),
+    ("cp1252", "text/html", "windows-1252"), ("utf-8", "text/html", ""),
+    ("cp1252", "text/plain", ""), ("cp1252", "text/plain; charset=iso-8859-1", ""),
+    ("utf-16", "text/plain; charset=utf-16", ""), ("cp1252", "text/html; charset=nonsense", ""),
+    ("mac_roman", "text/html", "macintosh"), ("mac_roman", "text/plain; charset=macintosh", ""),
+])  # fmt: skip
+def test_a_page_is_read_as_written_whatever_it_says_about_its_characters(
+    net, encoding, header, meta
+):
+    """2027-01-01: a page that didn't name its character set gave the writer "didn�t"."""
+    said = f'<meta charset="{meta}">' if meta else ""
+    body = CURLY if "plain" in header else (
+        f"<html><head>{said}<title>T</title></head><body><article><p>{CURLY}</p>"
+        f"<p>{CURLY}</p></article></body></html>")  # fmt: skip
+    net.routes["https://example.com/p"] = httpx.Response(
+        200, content=body.encode(encoding), headers={"content-type": header}
+    )
+    assert CURLY in fetch_url("https://example.com/p").text
+
+
+@pytest.mark.parametrize("url", [
+    "http://example.com:abc/", "http://[::1/", "https://exam\tple.com/",
+])  # fmt: skip
+def test_an_address_with_a_typo_in_it_is_a_plain_error(net, url):
+    with pytest.raises(SourceError, match="isn't a web address"):
+        fetch_url(url)
+    assert net.requests == []
+
+
+def test_a_name_that_cant_be_a_website_is_a_plain_error(net, monkeypatch):
+    def getaddrinfo(host, *a, **k):
+        host.encode("idna")  # what Python's own does first
+        raise socket.gaierror(11001, "getaddrinfo failed")
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    with pytest.raises(SourceError, match="couldn't find the website a..b"):
+        fetch_url("http://a..b/")
+
+
+@pytest.mark.parametrize("name, body", [
+    ("login.pdf", b"<html>Please log in</html>"), ("empty.pdf", b""),
+    ("half.pdf", tiny_pdf("Hello court")[:200]), ("old-word-file.docx", b"\xd0\xcf\x11\xe0" * 99),
+    ("empty.docx", b""),
+])  # fmt: skip
+def test_a_damaged_file_says_what_to_do(tmp_path, name, body):
+    """2027-01-01: these said only "Something unexpected went wrong"."""
+    (tmp_path / name).write_bytes(body)
+    with pytest.raises(SourceError, match=f"{name} can't be read: .*paste it in"):
+        read_file(tmp_path / name)
+
+
+def test_a_login_page_instead_of_a_pdf_names_the_address(net):
+    net.routes["https://example.com/brief.pdf"] = httpx.Response(200, text="<html>Log in</html>")
+    with pytest.raises(SourceError, match="https://example.com/brief.pdf can't be read"):
+        fetch_url("https://example.com/brief.pdf")
+
+
+def test_an_address_with_nothing_at_it_is_an_error_not_an_empty_source(net):
+    net.routes["https://example.com/a.txt"] = httpx.Response(
+        200, text=" \n", headers={"content-type": "text/plain"}
+    )
+    with pytest.raises(SourceError, match="There's no text at https://example.com/a.txt"):
+        fetch_url("https://example.com/a.txt")

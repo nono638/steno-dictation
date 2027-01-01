@@ -43,10 +43,13 @@ class FileLock:
                     os.close(fd)
                     raise LockBusy(self.holder() or "in use") from None
                 time.sleep(0.1)
-        os.ftruncate(fd, 0)
-        os.write(fd, f"process {os.getpid()}: {what} (since {time.strftime('%H:%M')})"
-                 .encode())  # fmt: skip
-        self._fd = fd
+        self._fd = fd  # it's ours from here on, so ``release`` lets go of it whatever follows
+        try:
+            os.ftruncate(fd, 0)
+            os.write(fd, f"process {os.getpid()}: {what} (since {time.strftime('%H:%M')})"
+                     .encode())  # fmt: skip
+        except OSError:
+            pass  # a full disk: only the name another program would show is missing
 
     def release(self) -> None:
         fd, self._fd = self._fd, None

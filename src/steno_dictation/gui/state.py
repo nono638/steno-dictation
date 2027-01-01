@@ -113,6 +113,18 @@ class SavesHeld(UserError, OSError):
     ``OSError``, so whatever already copes with a file that can't be written copes with this."""
 
 
+class KeyInJob(UserError, OSError):
+    """The job has an API key in its text: saved, it would be in a file people share, which the
+    app then refuses to open. An ``OSError`` too, as ``SavesHeld`` is."""
+
+    def __init__(self):
+        super().__init__(
+            "There's an API key somewhere in this job (its topic, notes, or source text), so it "
+            "wasn't saved: job files get shared. Take the key out, then save again. Keys for "
+            "Claude and ChatGPT go in Settings, and RunPod's on the Rent a GPU page."
+        )
+
+
 def repair_job(data: dict) -> tuple[dict, list[str]]:
     """``data`` (a job file, perhaps edited by hand) in the shape the pages expect, and what
     had to be left out, for the user. Only values of the wrong kind go ("drafts: [qa]"): one
@@ -188,6 +200,20 @@ def _fit(cls, data: dict, where: str, skip=()) -> tuple[dict, list[str]]:
     return out, dropped
 
 
+def _same(a, b) -> bool:
+    """The same job settings, exactly: 1, 1.0, and True are equal in Python, but not to
+    ``parse_job``, and its first complaint depends on the order."""
+    if a is b:
+        return True
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return list(a) == list(b) and all(_same(v, b[k]) for k, v in a.items())
+    if isinstance(a, list):
+        return len(a) == len(b) and all(map(_same, a, b))
+    return a == b
+
+
 class AppState(QObject):
     job_changed = Signal(str)  # who changed it (a pane's object name), so it can skip the echo
     job_reset = Signal()  # a new or opened job replaced the whole job: start every page over
@@ -233,6 +259,7 @@ class AppState(QObject):
         self._undo: list[dict] = []
         self._redo: list[dict] = []
         self._last_edit: tuple = ((), 0.0)
+        self._parsed: tuple | None = None  # (settings, their Job, or its error): ``parsed``
         self._validate_timer = QTimer(self, singleShot=True, interval=250)
         self._validate_timer.timeout.connect(self.validate)
         self.validate()
@@ -379,13 +406,34 @@ class AppState(QObject):
 
         spend.save_choices(runpod.choices(self.settings.get("runpod")))
 
+    def parsed(self):
+        """The job as run (``parse_job(job_yaml())``), worked out once per change: every page
+        asks at every key press. Everyone gets the same ``Job``: read it, never change it.
+        Raises ``JobError``. It's compared with the settings it came from each time, so it
+        can't be out of date, whoever changed them (comparing texts that are the same object,
+        such as a long pasted source, takes no time)."""
+        from steno_dictation.jobs import JobError, job_from_data
+
+        data = {**self.job, **self.app_choices()}
+        if self._parsed is None or not _same(self._parsed[0], data):
+            data, job, error = copy.deepcopy(data), None, ""
+            try:
+                job = job_from_data(copy.deepcopy(data))
+            except JobError as e:
+                error = str(e)
+            self._parsed = (data, job, error)
+        _, job, error = self._parsed
+        if job is None:
+            raise JobError(error)
+        return job
+
     def job_yaml(self) -> str:
         """The job as run and saved: its settings plus the app's (``app_choices``)."""
         data = {**self.job, **self.app_choices()}
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
     def validate(self) -> str:
-        from steno_dictation.jobs import JobError, parse_job
+        from steno_dictation.jobs import JobError
 
         name = str(self.job.get("name") or "")
         try:
@@ -394,9 +442,9 @@ class AppState(QObject):
                     "job name: use letters, digits, - _ . (it names the output folder); "
                     "rename the job with the pencil next to its name"
                 )
-            parse_job(self.job_yaml(), "job")
+            self.parsed()
             error = ""
-        except (JobError, yaml.YAMLError) as e:
+        except JobError as e:
             error = friendly(str(e))
         if error != self.error:
             self.error = error
@@ -415,12 +463,12 @@ class AppState(QObject):
     def planned_scripts(self) -> list[tuple[str, Path]]:
         """Every script the job asks for (drafts, then takes that write their own), by name
         and where it is (or will be) on disk."""
-        from steno_dictation.jobs import JobError, parse_job
+        from steno_dictation.jobs import JobError
 
         out_dir = self.output_dir()
         try:
-            job = parse_job(self.job_yaml())
-        except (JobError, ValueError):
+            job = self.parsed()
+        except JobError:
             found = sorted(layout.scripts_dir(out_dir).glob(f"*/{layout.SCRIPT}"))
             return [(p.parent.name, p) for p in found if self.script_status(p) == "session"]
         from steno_dictation.jobs import script_source
@@ -454,11 +502,11 @@ class AppState(QObject):
         job still has: it stays in use (a new one would replace the finished recording)."""
         if path.parent.parent != layout.recording_dir(self.output_dir(), "x").parent:
             return False
-        from steno_dictation.jobs import JobError, own_script_fits, parse_job, script_source
+        from steno_dictation.jobs import JobError, own_script_fits, script_source
 
         try:
-            job = parse_job(self.job_yaml())
-        except (JobError, ValueError):
+            job = self.parsed()
+        except JobError:
             return False
         out_dir = self.output_dir()
         return any(own_script_fits(job, v, out_dir) for v in job.variants
@@ -507,9 +555,9 @@ class AppState(QObject):
         else loads, even if invalid, so it can be fixed here (the problems show as usual).
         Settings of the wrong kind are left out and named in ``left_out`` (``repair_job``).
         ``template`` (an example): it isn't this job's file, so Save goes to the job folder."""
-        from steno_dictation.jobs import check_no_credentials
+        from steno_dictation.jobs import check_no_credentials, read_job_text
 
-        text = Path(path).read_text(encoding="utf-8-sig")
+        text = read_job_text(path)
         data = check_no_credentials(text, str(path))
         if not isinstance(data, dict):
             raise ValueError(f"{path} is not a job file (expected a mapping)")
@@ -544,6 +592,11 @@ class AppState(QObject):
 
     def save(self, path: Path | None = None) -> Path:
         self.check_can_save(moved_ok=True)
+        from steno_dictation.credentials import looks_like_key
+
+        text = self.job_yaml()
+        if looks_like_key(text):
+            raise KeyInJob
         path = Path(path) if path else self.save_target()
         if self._moved:  # the folder in use now is the old one: save in the new one
             from steno_dictation.jobsfolder import rebase
@@ -551,7 +604,7 @@ class AppState(QObject):
             path = rebase(path, *self._moved)
         from steno_dictation.fileio import atomic_write_text
 
-        atomic_write_text(path, self.job_yaml())
+        atomic_write_text(path, text)
         self.path = path
         self._set_dirty(False)
         self.path_changed.emit()
@@ -594,22 +647,29 @@ class AppState(QObject):
     def run(self) -> RunInfo:
         return self.service.info
 
-    def preflight(self, scripts_only: bool, regenerate: bool = False, rerecord: bool = False):
+    def preflight(self, scripts_only: bool, regenerate: bool = False, rerecord: bool = False,
+                  run=None):  # fmt: skip
         """What would stop (or slow) a run now: ``service.preflight.check`` on this job.
         Scripts will be written (so the writer must be there) when they're rewritten, or when
-        earlier-session scripts are about to be moved away (``archive_earlier_drafts``)."""
-        from steno_dictation.jobs import parse_job
+        earlier-session scripts are about to be moved away (``archive_earlier_drafts``).
+        ``run(check)`` makes the check, a call without arguments, and returns its answer: the
+        window makes it on another thread, so the check gets a parsed job of its own, and
+        everything read from this object is read first."""
         from steno_dictation.service import preflight
 
-        job = parse_job(self.job_yaml(), "job")
+        job = copy.deepcopy(self.parsed())
         if job.compute == "runpod":
             self.save_rental_choices()
         writes = regenerate or any(
             self.script_status(p) == "earlier" for _, p in self.planned_scripts()
         )
-        return preflight.check(job, self.output_dir(), scripts_only, rerecord=rerecord,
-                               hardware=self.system.hw,
-                               will_write=writes)  # fmt: skip
+        out_dir, hardware = self.output_dir(), self.system.hw
+
+        def check():
+            return preflight.check(job, out_dir, scripts_only, rerecord=rerecord,
+                                   hardware=hardware, will_write=writes)  # fmt: skip
+
+        return run(check) if run else check()
 
     def start_run(self, scripts_only: bool, regenerate: bool = False,
                   rerecord: bool = False) -> int:  # fmt: skip

@@ -1,6 +1,7 @@
 """The ``steno`` command line, run in-process: commands that need no GPU, network, or models."""
 
 import json
+import os
 
 import httpx
 import pytest
@@ -931,3 +932,117 @@ def test_grade_reads_a_key_saved_by_an_older_windows_program(tmp_path, capsys):
     assert main(["grade", str(key), str(mine)]) == 0
     key.write_bytes(text.encode("utf-16"))
     assert main(["grade", str(key), str(mine)]) == 0
+
+
+# --- from the 2026-12-31 mutation sweep ----------------------------------------------------------
+def _scripts(tmp_path):
+    return sorted(p.name for p in (tmp_path / "outputs" / "scripts").glob("*")
+                  if not p.name.endswith(".json"))  # fmt: skip
+
+
+def test_generate_never_replaces_the_script_before_it(writer, tmp_path, capsys):
+    """Without --out, a second idea's script was written over the first, edits and all."""
+    assert main(["generate", "--idea", "a fire"]) == 0
+    first = tmp_path / "outputs" / "scripts" / "qa_0.txt"
+    first.write_text("Q. My own changes?\n", encoding="utf-8")
+    for _ in range(2):
+        assert main(["generate", "--idea", "a theft"]) == 0
+    assert first.read_text(encoding="utf-8") == "Q. My own changes?\n"
+    assert _scripts(tmp_path) == ["qa_0-2.txt", "qa_0-3.txt", "qa_0.txt"]
+    assert first.with_name("qa_0-3.json").is_file() and "qa_0-3.txt" in capsys.readouterr().out
+
+
+def test_generate_out_can_be_a_folder_and_a_file_is_replaced(writer, tmp_path, capsys):
+    """A folder there was "another program may have it open", after the writer had finished."""
+    folder = tmp_path / "my scripts"
+    folder.mkdir()
+    assert main(["generate", "--idea", "a fire", "--out", str(folder)]) == 0
+    script = folder / "qa_0.txt"
+    assert script.is_file() and [p.name for p in tmp_path.glob("*.json")] == []
+    assert f'steno take "{script}" --wpm 225' in capsys.readouterr().out  # ready to paste
+    script.write_text("old", encoding="utf-8")
+    assert main(["generate", "--idea", "a fire", "--out", str(script)]) == 0
+    assert script.read_text(encoding="utf-8") == "Q. Hi?\nA. Hello.\n"
+
+
+@pytest.mark.parametrize("option, value, said", [
+    ("--minutes", "0", "0 isn't between 0.5 and 60"),
+    ("--minutes", "nan", "nan isn't between 0.5 and 60"),
+    ("--wpm", "1000", "1000 isn't between 60 and 350"),
+    ("--temperature", "9", "9 isn't between 0 and 2"),
+    ("--include", "room 12", "'room 12': Numbers can't be keywords"),
+])  # fmt: skip
+def test_generate_has_the_limits_a_job_has(writer, capsys, option, value, said):
+    assert main(["generate", "--idea", "a fire", option, value]) == 1
+    out, err = capsys.readouterr()
+    assert f"{option}: {said}" in out + err and FakeGenerator.requests == []
+
+
+def test_every_word_and_source_given_to_generate_counts(writer, tmp_path):
+    argv = ["generate", "--idea", "a fire", "--include", "smoke", "--include", "ash,ember",
+            "--exclude", "murder", "--exclude", "arson", "--source", "The store closed at nine.",
+            "--source", "The alarm rang at ten."]  # fmt: skip
+    assert main(argv) == 0
+    (req,) = FakeGenerator.requests
+    assert [k.term for k in req.keywords if k.exclude] == ["murder", "arson"]
+    assert "smoke" in [k.term for k in req.keywords] and len(req.sources) == 2
+
+
+def test_a_script_says_who_wrote_it_and_what_about(writer, tmp_path):
+    assert main(["generate", "--idea", "a fire", "--seed", "7"]) == 0
+    meta = json.loads((tmp_path / "outputs" / "scripts" / "qa_7.json").read_text("utf-8"))
+    assert (meta["topic"], meta["caption"], meta["category"]) == ("Burglary", "State v. Doe", "qa")
+    assert meta["seed"] == 7 and meta["words"] == 1125
+
+
+@pytest.mark.parametrize("argv, said", [
+    (["count", "{tmp}/gone.txt"], "There's no file"),
+    (["count", "{tmp}"], "There's no file"),
+    (["family", ""], "Type a word"),
+    (["family", "fire", "  "], "Type a word"),
+    (["batch", "{tmp}/gone.yaml"], "There's no file"),
+])  # fmt: skip
+def test_what_isnt_there_is_said_plainly(tmp_path, capsys, argv, said):
+    """Not a Python error."""
+    assert main([a.format(tmp=tmp_path) for a in argv]) == 1
+    out, err = capsys.readouterr()
+    assert said in out + err and "Errno" not in out + err and "Traceback" not in out + err
+
+
+def test_generate_finds_out_first_that_its_file_cant_be_written(writer, tmp_path, capsys):
+    """A script that took minutes, or money, was thrown away at the end."""
+    held, a_file = tmp_path / "held.txt", tmp_path / "file"
+    for f in (held, a_file):
+        f.write_text("old", encoding="utf-8")
+    with held.open("rb"):  # another program has it open
+        outs = [a_file / "x.txt"] + ([held, tmp_path / "bad?.txt"] if os.name == "nt" else [])
+        for out in outs:
+            assert main(["generate", "--idea", "a fire", "--out", str(out)]) == 1
+            assert "can't be written" in capsys.readouterr().out
+    theirs = tmp_path / "week3.json"
+    theirs.write_text('{"mine": 1}', encoding="utf-8")
+    assert main(["generate", "--idea", "a fire", "--out", str(tmp_path / "week3.txt")]) == 1
+    assert "is another file" in capsys.readouterr().out
+    assert FakeGenerator.requests == [] and theirs.read_text(encoding="utf-8") == '{"mine": 1}'
+    assert held.read_text(encoding="utf-8") == "old" and not (tmp_path / "held.json").exists()
+    assert not list(tmp_path.glob(".*"))  # nothing left from trying
+
+
+def test_a_script_whose_file_is_taken_meanwhile_is_saved_elsewhere(
+    writer, tmp_path, capsys, monkeypatch
+):
+    import steno_dictation.fileio as fileio
+
+    real, out = fileio.atomic_write_text, tmp_path / "mine.txt"
+
+    def taken(dest, text):
+        if dest == out:
+            raise PermissionError(13, "in use")
+        real(dest, text)
+
+    monkeypatch.setattr(fileio, "atomic_write_text", taken)
+    assert main(["generate", "--idea", "a fire", "--out", str(out)]) == 0
+    saved = tmp_path / "outputs" / "scripts" / "qa_0.txt"
+    assert saved.read_text(encoding="utf-8") == "Q. Hi?\nA. Hello.\n"
+    assert saved.with_suffix(".json").is_file() and not out.exists()
+    assert str(saved) in capsys.readouterr().out

@@ -433,9 +433,20 @@ def _feeling(text: str) -> int:
     return int(text)
 
 
+def _percent(text: str) -> float:
+    """A pass mark: more than 0, at most 100."""
+    try:
+        percent = float(text)
+    except ValueError:
+        percent = 0.0
+    if not 0 < percent <= 100:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a percentage, e.g. 95")
+    return percent
+
+
 def _add_filters(p, **kw) -> None:
-    p.add_argument("--tag", nargs="+", metavar="TAG", help="only those with one of these tags",
-                   **kw)  # fmt: skip
+    p.add_argument("--tag", nargs="+", action="extend", metavar="TAG",
+                   help="only those with one of these tags", **kw)  # fmt: skip
     p.add_argument("--since", type=_date, metavar="DATE",
                    help="only those graded on this day (2026-11-30) or later", **kw)  # fmt: skip
     p.add_argument("--last", type=positive, metavar="N", help="only the latest N", **kw)
@@ -478,8 +489,10 @@ def _add_progress(sub) -> None:
                             description="Change what you can say about a result. The score and "
                             "the errors stay as graded.")  # fmt: skip
     ed.add_argument("ids", nargs="+", metavar="ID", help=an_id)
-    ed.add_argument("--add-tag", nargs="+", metavar="TAG", help="tags to add, e.g. Serious")
-    ed.add_argument("--remove-tag", nargs="+", metavar="TAG", help="tags to take off")
+    ed.add_argument("--add-tag", nargs="+", action="extend", metavar="TAG",
+                    help="tags to add, e.g. Serious")  # fmt: skip
+    ed.add_argument("--remove-tag", nargs="+", action="extend", metavar="TAG",
+                    help="tags to take off")  # fmt: skip
     ed.add_argument("--feeling", type=_feeling, metavar="N",
                     help="how you felt, 1 (rough) to 10 (great); none removes it")  # fmt: skip
     ed.add_argument("--note", metavar="TEXT", nargs="?", const="",
@@ -527,7 +540,7 @@ def add(sub) -> None:
     gr.add_argument("--any-attorney-name", action="store_true",
                     help="bylines and attorney names don't count (\"BY PLAINTIFF'S COUNSEL:\" "
                     "for \"BY MR. JONES:\")")  # fmt: skip
-    gr.add_argument("--pass-percent", type=float, help="passing accuracy (default 95)")
+    gr.add_argument("--pass-percent", type=_percent, help="passing accuracy (default 95)")
     gr.add_argument("--save", action="store_true", help="keep it in the progress history")
     gr.add_argument("--html", metavar="FILE.html", help="also save the transcript with every error "
                     "marked, as a web page to read or print (replaced if it's there)")  # fmt: skip

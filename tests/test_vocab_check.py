@@ -107,6 +107,9 @@ def test_conflicts_leave_out_the_forms_the_user_unchecked():
         def find(self, text):
             return [f for f in self.forms if f in text.split()]
 
+        def to_avoid(self):
+            return self
+
     class Rule:
         def __init__(self, term, *forms):
             self.term, self._family = term, Family(forms)

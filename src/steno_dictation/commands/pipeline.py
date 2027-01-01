@@ -161,6 +161,11 @@ def _set_value(raw: str, kind: str, key: str):
         quoted = len(raw) > 1 and raw[0] == raw[-1] and raw[0] in "'\""
         if not quoted:
             return None if raw.strip().lower() in ("", "null", "~") else raw
+        try:
+            value = yaml.safe_load(raw)
+        except yaml.YAMLError:  # "Fire!" she said, "Run!"
+            return raw
+        return value if isinstance(value, str) else raw
     try:
         return yaml.safe_load(raw)
     except yaml.YAMLError:
@@ -352,14 +357,14 @@ def dry_run(job, out: Path, args) -> int:
 # --- steno batch ---------------------------------------------------------------------------------
 def _load_batch(args):
     """The job file, with ``--set`` applied before it's checked."""
-    from steno_dictation.jobs import check_no_credentials, load_job, parse_job
+    from steno_dictation.jobs import check_no_credentials, load_job, parse_job, read_job_text
 
     path = Path(args.job)
     if not args.set:
         return load_job(path)
     import yaml
 
-    data = check_no_credentials(path.read_text(encoding="utf-8-sig"), str(path))
+    data = check_no_credentials(read_job_text(path), str(path))
     if isinstance(data, dict):  # else parse_job says what's wrong with it
         apply_settings(data, args.set)
     return parse_job(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), str(path))
@@ -372,10 +377,17 @@ def cmd_batch(args) -> int:
     from steno_dictation.jobs import JobError
 
     try:
+        if not Path(args.job).is_file():
+            raise JobError(f"There's no file {args.job}. Check its name and folder.")
         job = _load_batch(args)
     except (JobError, OSError, yaml.YAMLError) as e:
         refuse(f"job file problem: {e}", sys.stdout)
         return 1
+    # the run saves the job in its own folder, to be opened or run again from anywhere
+    for v in job.variants:
+        v.script = v.script and str(Path(v.script).resolve())
+    for s in job.sources:
+        s.file = s.file and str(Path(s.file).resolve())
     if args.engine:
         job.engine = args.engine
     if args.llm_provider:
@@ -403,6 +415,8 @@ def cmd_batch(args) -> int:
 def _check_not_theirs(out: Path) -> None:
     """A run tidies its folder (``layout.migrate_job`` moves scripts and recordings from earlier
     versions), so it never starts in a folder of the person's own files."""
+    if out.is_file():
+        raise UserError(f"--out: {out} is a file. Give it a folder, which can be a new one.")
     if not out.is_dir() or (out / layout.JOB_FILE).is_file() or out.parent == layout.jobs_dir():
         return
     ours = {layout.SCRIPTS, layout.RECORDINGS, layout.MEDIA, layout.SOURCES, layout.LOGS,

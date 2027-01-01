@@ -241,3 +241,30 @@ def test_a_dash_between_missed_words_is_not_a_word():
     assert check_heard(take, without(heard, "there", "--", "to")).gaps == []  # two words
     (g,) = check_heard(take, without(heard, "go", "there", "--", "to")).gaps
     assert (g.line, g.words, g.text) == (1, 3, "go there to")
+
+
+def test_numbers_whisper_cuts_into_pieces_are_heard_whole():
+    """The pieces are what faster-whisper's own tokenizer gives for these words: read one at a
+    time, a perfect reading had a quarter of its words "wrong"."""
+    from steno_dictation.pipeline.validate import check_heard
+
+    take, _ = spoken_take(
+        ["A. The tank was 50% full at 8:30 a.m. and I paid $1,250,000 for 3.5 miles on 9/11."]
+    )
+    pieces = (
+        "The tank was 50 % full at 8 :30 a .m. and I paid $1 ,250 ,000 for 3 .5 miles on 9 /11."
+    )
+    heard = [(0.5 * i, 0.5 * i + 0.5, w) for i, w in enumerate(pieces.split())]
+    got = check_heard(take, heard)
+    assert got.wer == 0 and got.matched == 1 and got.gaps == []
+    wrong = [(s, e, {".5": ".7"}.get(w, w)) for s, e, w in heard]
+    assert check_heard(take, wrong).wer > 0
+
+
+def test_a_lone_mark_heard_first_is_no_word():
+    from steno_dictation.pipeline.validate import whole_words
+
+    assert whole_words([(0.0, 0.1, ".5"), (0.2, 0.3, "%"), (0.4, 0.5, "...")]) == [
+        (0.0, 0.3, ".5%"),
+        (0.4, 0.5, "..."),
+    ]

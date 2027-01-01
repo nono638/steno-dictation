@@ -78,7 +78,7 @@ A web page you give as a source is fetched by the app itself, from this computer
   safer and more conventional. High is more varied and surprising, with a little more risk
   of odd passages. When a set has several scripts, each gets a different variety, so you can
   pick the one you like in Review script.
-- **Repeat number (seed)** (Write script → **Options…**): the writer makes choices partly at
+- **Repeat number (seed)** (Write script → **More options** → **Options…**): the writer makes choices partly at
   random. The same number with the same settings gives the same scripts and recordings
   again. Change the number to get different ones from the same setup.
 

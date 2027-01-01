@@ -36,11 +36,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from steno_dictation.errors import UserError
 from steno_dictation.grading import KINDS, PRESET_NAMES, PRESETS, history
 from steno_dictation.grading.grade import percent
 from steno_dictation.gui.background import run_in_background
 from steno_dictation.gui.forms import rich_tip
-from steno_dictation.gui.grading_widgets import EditResult, ManageTags
+from steno_dictation.gui.grading_widgets import EditResult, ManageTags, filling
 from steno_dictation.gui.inputs import ComboBox
 from steno_dictation.gui.learn import LearnMore
 from steno_dictation.gui.pages.base import Page, register
@@ -346,6 +347,13 @@ on this computer, in the *practice* folder (link above)."""
         self._filter()
 
     def _fill_table(self) -> None:
+        with filling(self.table):
+            self._fill_rows()
+        if self._rows:
+            self.table.selectRow(0)
+        self._selection_changed()
+
+    def _fill_rows(self) -> None:
         rows = list(reversed(self._rows))  # newest first
         self.table.setRowCount(len(rows))
         muted = QColor(THEME.color("muted"))
@@ -370,9 +378,6 @@ on this computer, in the *practice* folder (link above)."""
                 elif c == RECORDING:
                     item.setToolTip(text)
                 self.table.setItem(r, c, item)
-        if rows:
-            self.table.selectRow(0)
-        self._selection_changed()
 
     # --- chart -----------------------------------------------------------------------------
     def _draw(self) -> None:
@@ -500,7 +505,7 @@ on this computer, in the *practice* folder (link above)."""
                     [t for t in a.tags if t != name or on]  # fmt: skip
                 if tuple(tags) != a.tags:
                     history.update(a.folder, tags=tags)
-        except OSError as e:  # a result folder removed or locked outside the app
+        except (OSError, UserError) as e:  # a result removed, locked, or damaged outside the app
             show_problem(self, "Couldn't change the tags", e)
         self._refresh_keeping_selection()
 
@@ -511,7 +516,7 @@ on this computer, in the *practice* folder (link above)."""
             self.state.check_can_save()
             for a in picked:
                 history.update(a.folder, discarded=not restore)
-        except OSError as e:
+        except (OSError, UserError) as e:
             show_problem(self, "Couldn't change the result", e)
         self._refresh_keeping_selection()
 
@@ -527,12 +532,13 @@ on this computer, in the *practice* folder (link above)."""
         first = picked[0]
         what = (f"the result from {first.when:%B %d, %Y %I:%M %p} ({percent(first.accuracy)}%)"
                 if len(picked) == 1 else f"these {len(picked)} results")  # fmt: skip
-        answer = QMessageBox.question(
+        sb = QMessageBox.StandardButton
+        answer = QMessageBox.question(  # No if Enter or Space is pressed: it can't be undone
             self, "Delete for good?",
             f"Are you sure you want to delete {what}? The transcript and the marked-up copy are "
             "deleted too, and this can't be undone. (To keep a result but leave it out of the "
-            "chart, use Discard instead.)")  # fmt: skip
-        if answer != QMessageBox.StandardButton.Yes:
+            "chart, use Discard instead.)", sb.Yes | sb.No, sb.No)  # fmt: skip
+        if answer != sb.Yes:
             return
         failed = None
         for a in picked:
@@ -542,6 +548,10 @@ on this computer, in the *practice* folder (link above)."""
                 if a.folder.exists():  # (already gone is what was asked for)
                     failed = e
         self.refresh()
+        # nothing picked, and the keyboard away from Delete: pressing it again mustn't go on to
+        # a result nobody chose
+        self.table.setFocus()
+        self.table.clearSelection()
         if failed is not None:
             show_problem(self, "Couldn't delete every result", failed)
 
@@ -549,6 +559,7 @@ on this computer, in the *practice* folder (link above)."""
         keep = {a.folder for a in self.selected()}
         self.refresh()
         newest_first = list(reversed(self._rows))
+        self.table.blockSignals(True)  # each row picked would look at the whole pick again
         self.table.clearSelection()
         mode = self.table.selectionMode()
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
@@ -556,6 +567,7 @@ on this computer, in the *practice* folder (link above)."""
             if a.folder in keep:
                 self.table.selectRow(r)
         self.table.setSelectionMode(mode)
+        self.table.blockSignals(False)
         self._selection_changed()
 
     def _open_selected(self) -> None:

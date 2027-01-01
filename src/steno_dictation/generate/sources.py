@@ -87,6 +87,10 @@ def _html_to_text(html: str, origin: str) -> tuple[str, str]:
     return title, text
 
 
+# Pages that say Latin-1 are Windows-1252 inside, and browsers read them so
+_LATIN = ("iso-8859-1", "iso8859-1", "latin-1", "latin1", "us-ascii", "ascii")
+
+
 def _page_text(data: bytes) -> str:
     """A saved web page's characters: UTF-8, or the character set the page says it's in."""
     from steno_dictation.grading.files import decode_text
@@ -97,23 +101,49 @@ def _page_text(data: bytes) -> str:
     except UnicodeDecodeError:
         pass
     try:
-        # (pages that say Latin-1 are Windows-1252 inside, and browsers read them so)
-        latin = not said or said[1].lower() in (b"iso-8859-1", b"iso8859-1", b"latin-1", b"latin1",
-                                                b"us-ascii", b"ascii")  # fmt: skip
-        return decode_text(data) if latin else data.decode(said[1].decode("ascii"))
+        name = said[1].decode("ascii").lower() if said else ""
+        return data.decode(name) if name and name not in _LATIN else decode_text(data)
     except (LookupError, UnicodeDecodeError):  # an unknown name, or the page is wrong about it
         return decode_text(data)
 
 
-def _pdf_to_text(path: Path) -> str:
+def _sent_text(body: bytes, charset: str, html: bool) -> str:
+    """A fetched page's characters. Many sites don't say the character set (or say Latin-1 for
+    everything): then it's found as for a file, or "didn’t" came out as "didn�t" (2027-01-01)."""
+    from steno_dictation.grading.files import decode_text
+
+    if charset and charset.lower() not in _LATIN:
+        try:
+            return body.decode(charset, errors="replace")
+        except LookupError:  # no such character set
+            pass
+    return _page_text(body) if html else decode_text(body)
+
+
+def _cant_read(name: str) -> SourceError:
+    return SourceError(
+        f"{name} can't be read: it may be damaged, locked with a password, or another kind of "
+        "file than its name says. If it opens in another program, copy the text there and paste "
+        "it in as the source."
+    )
+
+
+def _pdf_to_text(path: Path, name: str = "") -> str:
+    """``name``: what to call it in a message, if not by its file name."""
     import pdfplumber
 
-    with pdfplumber.open(path) as pdf:
-        pages = [p.extract_text() or "" for p in pdf.pages]
+    name = name or path.name
+    try:
+        with pdfplumber.open(path) as pdf:
+            pages = [p.extract_text() or "" for p in pdf.pages]
+    except (OSError, MemoryError):
+        raise
+    except Exception as e:  # noqa: BLE001 - whatever pdfminer makes of a file that isn't right
+        raise _cant_read(name) from e
     text = "\n\n".join(pages)
     if not text.strip():
         raise SourceError(
-            f"{path.name} has no text the app can read: it looks like a scan (pictures of "
+            f"{name} has no text the app can read: it looks like a scan (pictures of "
             "pages). Use a PDF with real text, or paste the text in as the source."
         )
     return text
@@ -139,22 +169,28 @@ def read_file(path: Path) -> SourceDoc:
             f"{path.name} is larger than {MAX_BYTES // 1_000_000} MB, too big for a source. Use a "
             "smaller file, or paste in the part you want."
         )
-    from steno_dictation.grading.files import _docx_text, decode_text
+    from steno_dictation.grading.files import _docx_text, _text_or_rtf
 
     title = path.stem.replace("_", " ")
-    if suffix in (".txt", ".md"):
-        text = decode_text(path.read_bytes())  # Notepad's "Unicode" and older Windows files too
+    if suffix in (".txt", ".md", ".rtf"):  # by what's in it, whatever its name says
+        try:
+            text = _text_or_rtf(path)  # Notepad's "Unicode" and older Windows files too
+        except (OSError, MemoryError):
+            raise
+        except Exception as e:  # noqa: BLE001 - a cut-off or damaged RTF file
+            raise _cant_read(path.name) from e
     elif suffix in (".html", ".htm"):
         t, text = _html_to_text(_page_text(path.read_bytes()), "")
         title = t or title
     elif suffix == ".pdf":
         text = _pdf_to_text(path)
-    elif suffix == ".docx":
-        text = _docx_text(path).replace("\n", "\n\n")  # tables too; paragraphs stay apart
-    else:  # .rtf
-        from striprtf.striprtf import rtf_to_text
-
-        text = rtf_to_text(path.read_text(encoding="utf-8", errors="replace"))
+    else:  # .docx
+        try:
+            text = _docx_text(path).replace("\n", "\n\n")  # tables too; paragraphs stay apart
+        except (OSError, MemoryError):
+            raise
+        except Exception as e:  # noqa: BLE001 - an older .doc renamed, a cut-off download, ...
+            raise _cant_read(path.name) from e
     text = normalize_text(text)
     if not text:
         raise SourceError(
@@ -181,7 +217,7 @@ def _check_host(host: str, allow_private: bool, unresolved_ok: bool = False) -> 
     except ValueError:
         try:
             infos = socket.getaddrinfo(host, None)
-        except socket.gaierror as e:
+        except (socket.gaierror, UnicodeError) as e:  # UnicodeError: "a..b" can't be a name
             if unresolved_ok:
                 return []
             raise SourceError(
@@ -281,8 +317,14 @@ def fetch_url(
     """``timeout_s`` bounds each read; ``deadline_s`` (default ``DEADLINE_S``) the whole fetch,
     so a server that sends a byte now and then can't keep it going. A page that doesn't come
     is asked for again (``FETCH_TRIES``)."""
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    import httpx
+
+    try:
+        parsed = urlparse(url)
+        httpx.URL(url)  # as strict as the request will be ("http://site.com:x", a stray tab)
+    except (ValueError, httpx.InvalidURL):
+        parsed = None
+    if parsed is None or parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise SourceError(
             f"That isn't a web address the app can open: {url}. Only http:// and https:// "
             "addresses work."
@@ -300,13 +342,16 @@ def fetch_url(
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "page.pdf"
             p.write_bytes(bytes(body))
-            text, title = _pdf_to_text(p), Path(parsed.path).stem or parsed.hostname
+            text, title = _pdf_to_text(p, str(final)), Path(parsed.path).stem or parsed.hostname
     elif ctype in ("text/plain", "text/markdown"):
-        text, title = bytes(body).decode(encoding, errors="replace"), parsed.hostname
+        text, title = _sent_text(bytes(body), encoding, html=False), parsed.hostname
     else:
-        title, text = _html_to_text(bytes(body).decode(encoding, errors="replace"), str(final))
+        title, text = _html_to_text(_sent_text(bytes(body), encoding, html=True), str(final))
         title = title or parsed.hostname
-    return SourceDoc(title, normalize_text(text), str(final))
+    text = normalize_text(text)
+    if not text:
+        raise SourceError(f"There's no text at {final}. Check the address. " + PASTE_INSTEAD)
+    return SourceDoc(title, text, str(final))
 
 
 class _TryAgain(SourceError):
@@ -315,7 +360,8 @@ class _TryAgain(SourceError):
 
 
 def _fetch_once(url: str, allow_private: bool, timeout_s: float, limit: float):
-    """One try at ``url``: (body, content type, encoding, final address)."""
+    """One try at ``url``: (body, content type, the character set the site names ("" if none),
+    final address)."""
     import httpx
 
     headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/pdf,text/plain"}
@@ -370,7 +416,7 @@ def _fetch_once(url: str, allow_private: bool, timeout_s: float, limit: float):
                 if _now() > deadline:
                     raise SourceError(too_slow)
             ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
-            encoding = r.encoding or "utf-8"
+            encoding = r.charset_encoding or ""
     except httpx.TimeoutException as e:
         if _now() >= deadline:  # a whole minute already: another wouldn't be kind
             raise SourceError(too_slow) from e

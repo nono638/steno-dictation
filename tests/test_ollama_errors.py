@@ -483,7 +483,7 @@ def test_memory_problem_warns_only_when_much_of_the_writer_spills():
     assert split(100).memory_problem() is None
     assert split(97).memory_problem() is None  # measured fine on a 16 GB card (2026-11-21)
     warning = split(60).memory_problem()
-    assert "40% in the computer's memory" in warning and "gemma4:26b" in warning
+    assert "is 40% in the computer's memory" in warning and "gemma4:26b" in warning
     assert "smaller writer" in warning
     assert "processor" in split(0).memory_problem()
     assert provider(server(ps=[])).memory_problem() is None  # not loaded: nothing to say
@@ -538,3 +538,15 @@ def test_a_server_address_works_without_http(typed, host):
 
     p._client = httpx.Client(base_url=p.host, transport=httpx.MockTransport(answer))
     assert p.version() == "1" and asked == [f"{host}/api/version"]
+
+
+def test_a_connection_that_fails_any_way_while_writing_is_a_plain_error(monkeypatch):
+    """2027-01-01: a write timeout or a proxy's refusal came out as a raw httpx error."""
+    monkeypatch.setattr(ol, "RETRY_PAUSE_S", 0.0)
+    for kind in (httpx.WriteTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.CloseError):
+
+        def fails(request, kind=kind):
+            raise kind("no luck", request=request)
+
+        with pytest.raises(LLMError, match="(?i)ollama"):
+            provider(fails).chat(HI)

@@ -814,11 +814,13 @@ def test_a_finished_job_can_be_run_again_from_its_own_job_file(studio, capsys):
 
 
 def test_the_run_options_batch_had_are_unchanged(ran, job_file):
-    """A job file without --set goes through as it always did: relative paths and all."""
+    """A job file without --set goes through as it is, its paths made whole."""
     job_file.write_text("name: r\nvariants: [{script: mine.txt}]\n", encoding="utf-8")
     assert main(["batch", str(job_file), "--regenerate"]) == 0
     (run,) = ran
-    assert run.job == parse_job(job_file.read_text("utf-8")) and run.regenerate
+    job = parse_job(job_file.read_text("utf-8"))
+    job.variants[0].script = str(Path("mine.txt").resolve())
+    assert run.job == job and run.regenerate
     assert run.log is cli._say and not hasattr(run, "events")
 
 
@@ -853,3 +855,491 @@ def test_a_rented_gpus_only_copy_rents_without_being_told_but_still_asks(
     (job := tmp_path / "j.yaml").write_text("name: j\nidea: x\nvariants: [{wpm: 180}]\n")
     assert main(["batch", str(job)]) == 1
     assert asked == ["runpod", "runpod"] and ran == []  # the answer was no
+
+
+# --- from the 2026-12-31 mutation sweep ----------------------------------------------------------
+@pytest.fixture
+def batch(tmp_path):
+    """Write a job file and give it to ``steno batch`` with these options; its exit code."""
+
+    def run(text: str, *argv) -> int:
+        path = tmp_path / "job.yaml"
+        path.write_text(text, encoding="utf-8")
+        return main(["batch", str(path), *argv])
+
+    return run
+
+
+@pytest.fixture
+def left(monkeypatch):
+    """Runs that leave only their job file behind, as one stopped before its first script does."""
+    import steno_dictation.jobs as jobs
+
+    runs = []
+
+    def run_job(job, out, *a, **kw):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / layout.JOB_FILE).write_text(jobs.job_to_yaml(job), encoding="utf-8")
+        runs.append(SimpleNamespace(job=job, out=out))
+
+    monkeypatch.setattr(jobs, "run_job", run_job)
+    return runs
+
+
+# --- options that must reach the job -------------------------------------------------------------
+@pytest.mark.parametrize(
+    "typed, taken",
+    [("''", ""), ('"null"', "null"), ("'007'", "007"), ("'40 hours!", "'40 hours!"),
+     ("'tis the season", "'tis the season"), ("'", "'"), ("No. 5: #1", "No. 5: #1"),
+     ('"Fire!" she said, "Run!"', '"Fire!" she said, "Run!"')],
+)  # fmt: skip
+def test_text_given_to_set_is_taken_as_typed_without_its_quotes(ran, typed, taken):
+    assert main(["make", "--idea", IDEA, "--set", f"guidance={typed}"]) == 0
+    assert ran[0].job.guidance == taken
+
+
+def test_writer_and_counting_options_reach_the_job(ran):
+    argv = ["make", "--idea", IDEA, "--temperature", "0.7", "--method", "syllabic"]
+    assert main([*argv, "--think", "--llm-url", "http://127.0.0.1:5"]) == 0
+    assert main([*argv[:-1], "actual"]) == 0 and main([*argv[:-1], "both"]) == 0
+    job, actual, both = (r.job for r in ran)
+    assert job.llm.think and job.llm.base_url == "http://127.0.0.1:5" and not actual.llm.think
+    assert [t for _, t, _ in job.draft_index().values()] == [0.7]  # one script, not two
+    assert (job.method, actual.method, both.method) == ("syllabic", "actual", "syllabic")
+    assert [v.method for v in both.variants] == ["syllabic", "actual"]
+
+
+def test_a_temperature_for_each_script_or_one_for_all(ran, capsys):
+    argv = ["make", "--idea", IDEA, "--scripts"]
+    assert main([*argv, "2", "--temperature", "0.5", "1"]) == 0
+    assert main([*argv, "20", "--temperature", "0.5"]) == 0
+    assert [t for _, t, _ in ran[0].job.draft_index().values()] == [0.5, 1]
+    assert [t for _, t, _ in ran[1].job.draft_index().values()] == [0.5] * 20
+    for more, said in (
+        (["2", "--temperature", "0.5", "1", "2"], "3 numbers for 2 scripts"),
+        (["0", "--temperature", "0.5"], "--scripts: 0 isn't between 1 and 20"),
+    ):
+        assert main([*argv, *more]) == 1 and said in capsys.readouterr().out
+
+
+def test_how_often_a_word_must_appear_goes_from_1_to_5(ran, capsys):
+    assert main(["make", "--idea", IDEA, "--include", "smoke:1", "ash:5"]) == 0
+    assert [(k.term, k.min) for k in ran[0].job.include] == [("smoke", 1), ("ash", 5)]
+    assert main(["make", "--idea", IDEA, "--include", "smoke:0"]) == 1
+    assert main(["make", "--idea", IDEA, "--include", "smoke:"]) == 1
+    out = capsys.readouterr().out
+    assert "1 to 5 times, not 0" in out and "--include: 'smoke:': Use letters only" in out
+
+
+def test_your_own_file_comes_before_a_built_in_passage_of_that_name(ran, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["make", "--script", "qa_testimony"]) == 0
+    (tmp_path / "qa_testimony").write_text(SCRIPT, encoding="utf-8")
+    assert main(["make", "--script", "qa_testimony"]) == 0
+    built_in, own = (r.job.variants[0].script for r in ran)
+    assert built_in.endswith("qa_testimony.txt") and own == str(tmp_path / "qa_testimony")
+
+
+def test_a_job_is_named_after_its_first_script_or_source(ran, tmp_path):
+    for name in ("harbor.txt", "bakery.txt"):
+        (tmp_path / name).write_text(SCRIPT, encoding="utf-8")
+    files = [str(tmp_path / n) for n in ("harbor.txt", "bakery.txt")]
+    assert main(["make", "--script", *files]) == 0
+    assert main(["make", "--source", *reversed(files)]) == 0
+    assert [r.job.name for r in ran] == ["harbor", "bakery"]
+
+
+def test_a_saved_job_file_keeps_its_letters_readable(tmp_path):
+    saved = tmp_path / "j.yaml"
+    assert main(["make", "--idea", "Señor Núñez's café fire", "--save-job", str(saved)]) == 0
+    assert "Señor Núñez's café fire" in saved.read_text(encoding="utf-8")
+
+
+# --- what is said before a run -------------------------------------------------------------------
+def test_a_problem_says_which_command_fixes_it(ran, monkeypatch, capsys):
+    import steno_dictation.service.recommend as rec
+
+    argv = ["make", "--idea", IDEA]
+    assert main(argv) == 0
+    assert "steno setup" not in capsys.readouterr().out
+    with monkeypatch.context() as m:
+        m.setattr(rec, "engine_installed", lambda spec: False)
+        assert main(argv) == 1
+    out = capsys.readouterr().out
+    assert "(Set up is `steno setup` on the command line.)" in out and "steno keys" not in out
+    assert main([*argv, "--llm-provider", "anthropic"]) == 1
+    out = capsys.readouterr().out
+    assert "steno keys set anthropic" in out and "steno setup" not in out
+
+
+def test_only_a_recording_that_reads_less_of_its_script_may_miss_the_words(ran, batch, capsys):
+    argv = ["make", "--idea", IDEA, "--include", "smoke", "--wpm", "225"]
+    assert main([*argv, "220"]) == 0  # near enough the whole script
+    assert "first part" not in capsys.readouterr().out
+    assert main([*argv, "200", "180"]) == 0
+    assert "qa-5min-200wpm, qa-5min-180wpm: read only the first part" in capsys.readouterr().out
+
+
+def test_a_picked_voice_is_looked_up_in_the_engine_that_uses_it(ran, batch, capsys):
+    job = "name: v\nidea: a fire\nvariants: [{{wpm: 180, engine: kokoro{}}}, {{wpm: 200{}}}]\n"
+    af, nobody = ", voices: {A: af_heart}", ", voices: {A: zorro}"
+    assert batch(job.format(af, ", voices: {A: irish_f}"), "--dry-run") == 0
+    capsys.readouterr()
+    assert batch(job.format("", nobody), "--dry-run") == 1  # the first has none picked
+    said = "no voice called 'zorro'. `steno voices --engine qwen3tts`"
+    assert capsys.readouterr().out.count(said) == 1
+    assert batch(job.format("", af), "--dry-run") == 1  # kokoro's, not this engine's
+    assert "no voice called 'af_heart'" in capsys.readouterr().out
+
+
+OWN = """name: own
+idea: a harbor fire
+drafts: [{name: qa, minutes: 2, wpm: 200}]
+variants:
+- {draft: qa, name: qa}
+- {script: 'SCRIPT', wpm: 190}
+- {minutes: 2, wpm: 180, method: both}
+- {minutes: 2, wpm: 160, category: literary}
+"""
+
+
+def test_a_dry_run_lists_each_script_it_would_write_once(ran, batch, tmp_path, capsys):
+    (tmp_path / "mine.txt").write_text(SCRIPT, encoding="utf-8")
+    job = OWN.replace("SCRIPT", str(tmp_path / "mine.txt"))
+
+    def scripts() -> dict[str, str]:
+        assert batch(job, "--dry-run") == 0
+        out = capsys.readouterr().out.split("Scripts (writer: ollama, its usual model):\n")[1]
+        lines = out.split("Recordings (")[0].splitlines()
+        found = {ln.split(":")[0].strip(): ln for ln in lines}
+        assert len(found) == len(lines)
+        return found
+
+    found = scripts()  # one for the set, one for the pair, one for the last; none for the file
+    assert list(found) == ["qa", "qa-2min-180wpm", "literary-2min-160wpm"]
+    assert all(ln.endswith("to write") for ln in found.values())
+    assert "2 speakers" in found["qa"] and "speakers" not in found["literary-2min-160wpm"]
+
+    # one that's there is used; a copy left by a recording of a script file is not this job's own
+    own, copy = (layout.Take(layout.recording_dir(layout.job_dir("own"), n))
+                 for n in ("qa-2min-180wpm", "literary-2min-160wpm"))  # fmt: skip
+    for files in (own, copy):
+        files.details.mkdir(parents=True)
+        files.script.write_text(SCRIPT, encoding="utf-8")
+    from steno_dictation.jobs import _script_hash
+
+    copy.copied.write_text(json.dumps({"text": _script_hash(SCRIPT)}), encoding="utf-8")
+    found = scripts()
+    assert found["qa-2min-180wpm"].endswith("already written, used as it is")
+    assert found["literary-2min-160wpm"].endswith("to write")
+
+
+def test_a_dry_run_says_what_the_job_is_about_and_what_it_leaves_out(ran, tmp_path, capsys):
+    argv = ["make", "--idea", IDEA, "--dry-run", "--llm-model", "gemma4:26b"]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert f"About: {IDEA}" in out and "(writer: ollama, gemma4:26b)" in out
+    assert "on this computer" in out and "Sources" not in out and "--surprise" not in out
+    assert main([*argv, "--scripts-only"]) == 0
+    out = capsys.readouterr().out
+    assert "Recordings: none in this run" in out and "to make" not in out
+
+    assert main(["make", "--source", "The store closed at nine.", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "Sources: 1" in out and "About" not in out
+    (tmp_path / "mine.txt").write_text(SCRIPT, encoding="utf-8")
+    assert main(["make", "--script", str(tmp_path / "mine.txt"), "--dry-run"]) == 0
+    assert "Scripts" not in capsys.readouterr().out
+    assert main(["make", "--surprise", "--dry-run"]) == 0
+    assert "--surprise picks another topic each time" in capsys.readouterr().out
+
+
+def test_a_dry_run_says_why_a_recording_would_be_made_again(studio, tmp_path, capsys):
+    f = tmp_path / "exam.txt"
+    text = "Q. Where were you all evening?\nA. At home, with my sister.\n" * 6
+    f.write_text(text, encoding="utf-8")
+    argv = ["make", "--script", str(f), "--name", "x", "--no-asr", "--wpm", "180", "--method",
+            "actual"]  # fmt: skip
+    assert main(argv) == 0
+    saved = str(layout.job_dir("x") / layout.JOB_FILE)
+    lines = studio.lines
+
+    def state(*more) -> str:
+        capsys.readouterr()
+        assert main(["batch", saved, *more, "--dry-run"]) == 0
+        (line,) = [ln for ln in capsys.readouterr().out.splitlines() if "180 WPM" in ln]
+        return line.split(": ")[-1]
+
+    assert state() == "already made, used again"
+    assert state("--set", "seed=8") == "already made, would be made again (its settings changed)"
+    for word in ("aunt", "boss", "cousin", "doctor", "editor", "father"):
+        f.write_text(text.replace("sister", word), encoding="utf-8")
+        assert state() == "already made, would be made again (its script changed)"
+    f.write_text(text, encoding="utf-8")
+    (rec,) = layout.recordings_dir(layout.job_dir("x")).iterdir()
+    layout.Take(rec).wav.unlink()
+    assert state() == "to make" and studio.lines == lines
+
+
+def test_a_recording_counted_both_ways_is_known_by_its_own_count(studio, tmp_path, capsys):
+    f = tmp_path / "exam.txt"
+    f.write_text("Q. Where were you all evening?\nA. At home, with my sister.\n" * 6, "utf-8")
+    argv = ["make", "--script", str(f), "--no-asr", "--wpm", "180", "--method", "both"]
+    assert main(argv) == 0
+    capsys.readouterr()
+    assert main([*argv, "--dry-run"]) == 0
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "180 WPM" in ln]
+    assert ["(NCRA)" in ln for ln in lines] == [True, False] and "(actual words)" in lines[1]
+    assert all(ln.endswith("already made, used again") for ln in lines)
+
+
+# --- renting -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("limit, said", [(25, "(limit $25)"), (0, "(no limit)")])
+def test_the_question_before_renting_says_what_was_spent_and_the_limit(
+    ran, rental, monkeypatch, capsys, limit, said
+):
+    from steno_dictation.service import runpod, spend
+
+    choices = {**runpod.choices(None), "monthly_limit": limit}
+    monkeypatch.setattr(spend, "saved_choices", lambda: choices)
+    monkeypatch.setattr(spend, "month_spent", lambda: 3.5)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    assert main(["make", "--idea", IDEA, "--compute", "runpod"]) == 1 and ran == []
+    assert f"Spent this month: $3.50 {said}." in capsys.readouterr().out
+
+
+def test_the_price_counts_the_syllables_of_your_own_script(ran, rental, tmp_path, monkeypatch):
+    """600 words of one syllable are 429 as NCRA counts: 2.1 minutes at 200 WPM, not 3."""
+    f = tmp_path / "short.txt"
+    f.write_text("Q. Where did the man go?\nA. Back to the old barn.\n" * 60, encoding="utf-8")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    argv = ["make", "--script", str(f), "--wpm", "200", "--compute", "runpod"]
+    assert main(argv) == 1 and ran == []
+    assert rental.minutes == [pytest.approx(600 / 1.4 / 200, rel=0.03)]
+
+
+def test_nobody_is_asked_to_rent_for_what_this_computer_makes(studio, rental, monkeypatch, capsys):
+    import steno_dictation.jobs as jobs
+
+    argv = ["make", "--idea", "a dispute", *FAST]
+    assert main(argv) == 0
+    runs = []
+    monkeypatch.setattr(jobs, "run_job", lambda *a, **kw: runs.append(kw["rent"]))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    argv += ["--compute", "runpod"]
+    main([*argv, "--video"])  # only the video is left
+    assert runs == [False] and rental.minutes == []
+    # its speech check is still to do (the run was stopped there): on the rented GPU
+    (rec,) = layout.recordings_dir(layout.job_dir("dispute")).iterdir()
+    state = layout.Take(rec).render
+    state.write_text(
+        state.read_text("utf-8").replace('"checked": true', '"checked": false'), "utf-8"
+    )
+    assert main([a for a in argv if a != "--no-asr"]) == 1
+    assert "Add --yes" in capsys.readouterr().out and runs == [False]
+
+
+# --- which folder --------------------------------------------------------------------------------
+@pytest.mark.parametrize("folder", ["Documents", "zebra/Documents"])
+def test_no_folder_of_the_persons_own_is_rearranged_wherever_it_is(ran, tmp_path, capsys, folder):
+    (tmp_path / folder / "homework").mkdir(parents=True)
+    assert main(["make", "--idea", IDEA, "--out", str(tmp_path / folder)]) == 1 and ran == []
+    assert "has other files in it" in capsys.readouterr().out
+
+
+def test_a_stopped_jobs_folder_goes_only_to_the_same_job(left, capsys):
+    """No script says yet what it's about: the job file does."""
+    argv = ["make", "--idea", "fire at the mill"]
+    assert main(argv) == 0
+    assert "continues the job" not in capsys.readouterr().out
+    assert main(argv) == 0 and left[1].out == left[0].out
+    assert "continues the job that's there" in (out := capsys.readouterr().out)
+    assert "--regenerate" in out and "is there already" not in out
+    for idea in ("fire at the mill?", "Fire at the mill"):  # before and after it in order
+        assert main(["make", "--idea", idea]) == 0
+    assert len({r.out for r in left}) == 3
+    for first, then in (("actual", "syllabic"), ("syllabic", "actual")):
+        named = [*argv, "--name", f"{first} first", "--method"]
+        assert main([*named, first]) == 0
+        capsys.readouterr()
+        assert main([*named, first]) == 0
+        assert "continues the job that's there" in capsys.readouterr().out
+        assert main([*named, then]) == 1
+        assert "a different way of counting words" in capsys.readouterr().out
+
+
+def test_a_folder_given_with_out_is_called_that(left, tmp_path, capsys):
+    argv = ["make", "--out", str(tmp_path / "mine"), "--idea"]
+    assert main([*argv, "a fire"]) == 0 and main([*argv, "a theft"]) == 1
+    out = capsys.readouterr().out
+    assert f"The folder {tmp_path / 'mine'} is there already" in out and "another --out" in out
+    assert "--name" not in out
+
+
+def test_script_files_with_the_same_names_are_never_mixed_up(left, tmp_path, capsys):
+    a, b = (tmp_path / d / "exam.txt" for d in "ab")
+    for f in (a, b):
+        f.parent.mkdir()
+        f.write_text(SCRIPT, encoding="utf-8")
+    cases = [([a], [b, a]), ([b], [a, b]), ([a, b], [b, a]), ([a], [b])]
+    for n, (first, then) in enumerate(cases):
+        argv = ["make", "--name", f"job {n}", "--script"]
+        assert main([*argv, *map(str, first)]) == 0
+        capsys.readouterr()
+        assert main([*argv, *map(str, first), "--wpm", "225", "180"]) == 0  # one speed more
+        out = capsys.readouterr().out
+        assert "continues the job" in out and "--regenerate" not in out  # no script was written
+        assert main([*argv, *map(str, then)]) == 1, n
+        assert "a different script file" in capsys.readouterr().out
+
+
+def test_the_same_seed_goes_on_and_another_writer_doesnt(studio, capsys):
+    argv = ["make", "--idea", "a dispute", "--scripts", "2", "--scripts-only", *FAST]
+    assert main([*argv, "--seed", "4"]) == 0 and studio.scripts == 2
+    assert main([*argv, "--seed", "4"]) == 0 and studio.scripts == 2  # both are there
+    named = [*argv, "--name", "dispute", "--llm-provider"]
+    for provider in ("openai", "anthropic"):
+        capsys.readouterr()
+        assert main([*named, provider]) == 1
+        assert "with a different writer" in capsys.readouterr().out
+    assert studio.scripts == 2
+
+
+def test_a_source_file_is_the_same_however_its_path_is_written(studio, tmp_path, monkeypatch,
+                                                               capsys):  # fmt: skip
+    (tmp_path / "article.txt").write_text("A bridge closed on Monday.", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(["make", "--source", "article.txt", "--scripts-only", *FAST]) == 0
+    saved = layout.job_dir("article") / layout.JOB_FILE
+    data = yaml.safe_load(saved.read_text(encoding="utf-8"))
+    assert data["sources"][0]["file"] == str(tmp_path / "article.txt")
+    data["sources"] = [{"file": "article.txt"}]
+    (tmp_path / "j.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["batch", "j.yaml", "--dry-run"]) == 0
+    assert "warning" not in capsys.readouterr().out
+
+
+def test_a_recordings_own_script_from_another_job_isnt_recorded(studio, batch, capsys):
+    job = "name: w\nidea: a {}\nasr: false\nvariants: [{{wpm: 180, minutes: 0.5}}]\n"
+    assert batch(job.format("fire"), "--scripts-only") == 0 and studio.scripts == 1
+    capsys.readouterr()
+    assert batch(job.format("fire"), "--dry-run") == 0
+    assert "warning" not in capsys.readouterr().out
+    assert batch(job.format("fire"), "--set", "guidance=sad", "--dry-run") == 0
+    assert "written with a different guidance, and are used" in capsys.readouterr().out
+    assert batch(job.format("ship")) == 1
+    assert "written with a different topic" in capsys.readouterr().out
+    own = ["--set", "variants=[{wpm: 180, minutes: 0.5}]", "drafts=[]", "asr=false"]
+    assert main(["make", "--name", "w", "--idea", "a fire", "--dry-run", *own]) == 0
+    assert main(["make", "--name", "w", "--idea", "a ship", *own]) == 1
+    assert "with a different script." in capsys.readouterr().out and studio.scripts == 1
+
+
+def test_scripts_can_be_written_beside_finished_recordings_with_other_voices(studio, capsys):
+    argv = ["make", "--idea", "a dispute", *FAST]
+    assert main([*argv, "--voice", "A=irish_f"]) == 0
+    before = studio.lines
+    assert main([*argv, "--scripts-only"]) == 0 and studio.lines == before
+
+
+def test_a_job_file_is_kept_aside_only_when_something_is_left_out(left, tmp_path):
+    argv = ["make", "--idea", "a dispute"]
+
+    def kept() -> int:
+        return len(list((layout.job_dir("dispute") / layout.LOGS).glob("job-*.yaml")))
+
+    assert main([*argv, "--scripts", "2"]) == 0
+    logs = layout.job_dir("dispute") / layout.LOGS
+    logs.mkdir()  # as every real run leaves it
+    assert main([*argv, "--scripts", "2"]) == 0 and kept() == 0  # the same
+    assert main([*argv, "--scripts", "2", "--wpm", "225", "180"]) == 0 and kept() == 0  # more
+    assert main([*argv, "--scripts", "3", "--wpm", "225", "180"]) == 0 and kept() == 0
+    assert main([*argv, "--scripts", "2", "--wpm", "225", "180"]) == 0 and kept() == 1
+    (old,) = logs.glob("job-*.yaml")
+    assert len(load_job(old).draft_index()) == 3 and len({r.out for r in left}) == 1
+
+
+# --- steno settings ------------------------------------------------------------------------------
+def test_settings_are_found_by_their_last_name_or_a_part_of_it(capsys):
+    assert main(["settings", "seed", "--json"]) == 0
+    found = [r["name"] for r in json.loads(capsys.readouterr().out)]
+    assert found == ["seed", "drafts.seed", "variants.seed"]
+    assert main(["settings", "noise"]) == 0
+    assert "variants.noise_dbfs: a number, -80 to -30 (default: none)" in capsys.readouterr().out
+
+
+def test_settings_fit_a_narrow_window_under_one_heading_each(monkeypatch, capsys):
+    from steno_dictation.commands.pipeline import _SECTIONS
+
+    monkeypatch.setenv("COLUMNS", "60")
+    assert main(["settings"]) == 0
+    out = capsys.readouterr().out
+    assert max(map(len, out.splitlines())) < 60  # a full line would wrap onto an empty one
+    once = " ".join(out.split())
+    assert all(once.count(text) == 1 for text in _SECTIONS.values())
+    assert not out.startswith("\n") and out.count("\n\n") == len(_SECTIONS) - 1
+
+
+def test_every_recordings_own_script_is_checked_not_just_the_first(studio, batch, capsys):
+    """In a job with a set of scripts too, whose recording comes first."""
+    job = ("name: w\nidea: a fire\nasr: false\ndrafts: [{{name: qa, minutes: 0.5, wpm: 180}}]\n"
+           "variants: [{{draft: qa}}, {{wpm: 180, minutes: 0.5, temperature: {}}}]\n")  # fmt: skip
+    assert batch(job.format(0.9), "--scripts-only") == 0
+    capsys.readouterr()
+    assert batch(job.format(0.5), "--dry-run") == 0
+    assert "written with a different temperature" in capsys.readouterr().out
+
+
+def test_the_end_names_every_recording_that_was_made(studio, capsys):
+    argv = ["make", "--idea", "a dispute", "--no-asr", "--minutes", "0.5", "--speakers", "2"]
+    assert main([*argv, "--wpm", "180"]) == 0
+    assert "Finished: 1 recording, with the answer key, in " in capsys.readouterr().out
+    assert main([*argv, "--wpm", "180", "150"]) == 0
+    out = capsys.readouterr().out.split("Finished: ")[1]
+    assert out.startswith("2 recordings, with the answer keys, in ")
+    names = [layout.Take(f).media_name
+             for f in layout.recordings_dir(layout.job_dir("dispute")).iterdir()]  # fmt: skip
+    assert len(names) == 2 and all(f"\n  {n}\n" in out for n in names)
+
+
+@pytest.mark.parametrize("command", ["make", "batch"])
+def test_out_names_a_folder_not_a_file(ran, tmp_path, job_file, capsys, command):
+    mine = tmp_path / "fire.txt"
+    mine.write_text("my notes", encoding="utf-8")
+    argv = ["make", "--idea", IDEA] if command == "make" else ["batch", str(job_file)]
+    assert main([*argv, "--out", str(mine)]) == 1 and ran == []
+    assert "is a file" in "".join(capsys.readouterr())
+    assert mine.read_text(encoding="utf-8") == "my notes"
+
+
+# --- from the sweep before 0.19.0 ----------------------------------------------------------------
+@pytest.mark.parametrize("more", [[], ["--set", "seed=2"]])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "cp1252"])
+def test_batch_keeps_whole_paths_and_reads_any_windows_text(ran, tmp_path, monkeypatch, encoding,
+                                                            more):  # fmt: skip
+    """The job saved with the recordings only worked from the folder it was run in."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "exam.txt").write_text(SCRIPT, encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("A fire at a café.", encoding="utf-8")
+    (tmp_path / "week3.yaml").write_text(
+        "name: week3\nidea: a café\nsources: [{file: notes.txt}]\n"
+        "variants: [{script: exam.txt, wpm: 180}]\n",
+        encoding=encoding,
+    )
+    assert main(["batch", "week3.yaml", *more]) == 0
+    (run,) = ran
+    assert run.job.idea == "a café"
+    assert run.job.variants[0].script == str(tmp_path / "exam.txt")
+    assert run.job.sources[0].file == str(tmp_path / "notes.txt")
+
+
+def test_a_source_that_cant_be_read_is_said_plainly(tmp_path, monkeypatch, capsys):
+    import steno_dictation.generate.sources as sources
+
+    def held(item):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(sources, "load_source", held)
+    assert main(["source", "x.txt"]) == 1
+    assert "Traceback" not in capsys.readouterr().out
